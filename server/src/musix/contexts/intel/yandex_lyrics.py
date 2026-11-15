@@ -64,7 +64,7 @@ async def tokens(sm: SM, prefer: uuid.UUID | None) -> list[tuple[uuid.UUID, str]
                 sa.select(L.account_id, L.token_enc)
                 .where(L.lyrics_ok.is_not(False))
                 .order_by(
-                    (L.account_id == prefer).desc() if prefer else sa.true(), L.linked_at.desc()
+                    *([(L.account_id == prefer).desc()] if prefer else []), L.linked_at.desc()
                 )
             )
         ).all()

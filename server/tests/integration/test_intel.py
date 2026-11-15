@@ -308,3 +308,22 @@ async def test_the_upgrade_pass_cleans_and_climbs(
             )
         ).one()
     assert (row.text, row.tier, row.sanitizer_version) == ("[Куплет 1]\nHello there", 1, 2)
+
+
+async def test_yandex_logins_are_listed_with_or_without_a_preferred_account(sm, listener) -> None:  # type: ignore[no-untyped-def]
+    """The library-wide pass asks with no account: the query must still run (it once
+    failed on `ORDER BY true`, 2026-11-15)."""
+    from musix.contexts.imports.models import yandex_links
+    from musix.contexts.intel import yandex_lyrics
+
+    _, acct, _ = listener
+    async with sm() as s:
+        await s.execute(sa.insert(yandex_links).values(account_id=acct, token_enc="x"))
+        await s.commit()
+    try:
+        for prefer in (None, acct):
+            assert isinstance(await yandex_lyrics.tokens(sm, prefer), list)
+    finally:
+        async with sm() as s:
+            await s.execute(sa.delete(yandex_links).where(yandex_links.c.account_id == acct))
+            await s.commit()
