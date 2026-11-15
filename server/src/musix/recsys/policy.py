@@ -2,9 +2,12 @@
 
 In order, each step narrowing the previous one:
 1. hard filters — heard or served today; «вода»-locked; the sound-preset band (relaxed
-   only when fewer than 5 candidates would remain);
+   only when fewer than 5 candidates would remain): the track's mood bit from the sound
+   space when the account has one (sound-presets design §5), else the CLAP energy band;
 2. the pool: the preset's pool with the largest deficit over the last 12 served tracks
-   (the pool is recorded at serve time, never recomputed);
+   (the pool is recorded at serve time, never recomputed); the service first scales each
+   share by the pool's supply (`effective_shares`), so a nearly empty pool does not
+   repeat its few tracks;
 3. artist rules — not an artist of the last 3 tracks, at most 2 per 10;
 4. genre fatigue and cap — leave a genre when its run reaches the listener's tolerance
    or 2 of its last 3 were skipped (unless an «огонёк» holds it), toward an adjacent
@@ -20,6 +23,9 @@ In order, each step narrowing the previous one:
 - `novelty`: an optimism bonus for unplayed tracks that fades with every serve and with
   the artist's listens, and a quota of the unplayed slots for artists never heard — those
   only when the jump from the current track stays within the «аккуратно» bound.
+
+The listener's sound taste (sound-presets design §4), whenever the account's model passed
+its gate: + w · z(P(heard to the end)) among the unplayed candidates.
 Pure: the same code runs online and inside `tools/recsys-eval`."""
 
 from __future__ import annotations
@@ -30,14 +36,19 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from musix.recsys.soundspace import Snd, jump
+from musix.recsys.soundspace import CALM, ENERGETIC, LIVE, Snd, jump
 
-POLICY_VERSION = "2026-11-15.1"
+POLICY_VERSION = "2026-11-15.2"
 WINDOW, ARTIST_GAP, ARTIST_PER_10, GENRE_CAP = 12, 3, 2, 5
 HOLD_FOR, VISITED_MEMORY, BAND_MIN = 10, 4, 5
 EXPLORE_EVERY, EXPLORE_TOP, EXPLORE_T = 10, 30, 0.5
 BRIDGE_W, TARGET_W, LESS_LIKE_W = 0.05, 0.1, 0.2
+# the sound taste's pull among unplayed candidates, per z: on a prod copy it moved the served
+# unplayed tracks from the 42nd to the 61st taste percentile (0.06: the 72nd — it took over)
+TASTE_W = 0.03
+SUPPLY_FULL = 40  # a pool with at least this many candidates keeps its whole share
 POOLS = ("familiar", "unplayed", "rediscover")
+MOOD_BIT = {"low": CALM, "high": ENERGETIC, "live": LIVE}
 
 
 @dataclass
@@ -99,7 +110,8 @@ class Ctx:
     pool_log: list[str]  # the pool of each served track, oldest first
     excluded: set[str]
     tolerance: int = 6
-    sound: str | None = None  # "low" | "high": the energy band of a sound preset
+    sound: str | None = None  # "low" | "high" | "live": the band of a sound preset
+    moods: bool = False  # the candidates' Snd carry mood bits (the account has a space)
     energy_p40: float | None = None
     energy_p60: float | None = None
     genre_vec: dict[str, np.ndarray] = field(default_factory=dict)
@@ -126,13 +138,40 @@ def _band(items: Sequence[Item], ok: np.ndarray, c: Ctx) -> np.ndarray:
     if c.sound is None:
         return ok
     e = np.array([np.nan if x.energy is None else x.energy for x in items])
-    if c.sound == "low" and c.energy_p40 is not None:
-        m = ok & (e <= c.energy_p40)
-    elif c.sound == "high" and c.energy_p60 is not None:
-        m = ok & (e >= c.energy_p60)
+    with np.errstate(invalid="ignore"):
+        if c.sound == "low" and c.energy_p40 is not None:
+            by_energy = e <= c.energy_p40
+        elif c.sound == "high" and c.energy_p60 is not None:
+            by_energy = e >= c.energy_p60
+        else:
+            by_energy = np.zeros(len(items), bool)
+    bit = MOOD_BIT.get(c.sound)
+    if c.moods and bit is not None:
+        # the mood bit; a track without a sound profile falls back to the energy band
+        m = ok & np.array(
+            [
+                bool(x.snd.mood & bit) if x.snd is not None else bool(by_energy[i])
+                for i, x in enumerate(items)
+            ]
+        )
+    elif c.sound in ("low", "high"):
+        m = ok & by_energy
     else:
         return ok
     return m if m.sum() >= BAND_MIN else ok
+
+
+def effective_shares(
+    shares: dict[str, float], supply: dict[str, int], full: int = SUPPLY_FULL
+) -> dict[str, float]:
+    """A pool's share scaled by min(1, its candidates / `full`), renormalised: a library
+    with 17 tracks to rediscover hears them in proportion, not at a fixed 20 % on repeat.
+    Unchanged when every pool is well stocked; unchanged when all are empty."""
+    scaled = {k: v * min(1.0, supply.get(k, 0) / full) for k, v in shares.items()}
+    total = sum(scaled.values())
+    if total <= 0:
+        return dict(shares)
+    return {k: v / total for k, v in scaled.items()}
 
 
 def is_explore_slot(served_in_session: int) -> bool:
@@ -150,6 +189,7 @@ def pick(items: Sequence[Item], c: Ctx, rng: np.random.Generator) -> Decision | 
         score = score + _drift(items, c.drift)
     if c.novelty is not None:
         score = score + _optimism(items, c.novelty)
+    score = score + _taste(items)
     ok = np.array([x.track not in c.excluded for x in items])
     if not ok.any():
         return None
@@ -241,6 +281,23 @@ def _drift(items: Sequence[Item], d: Drift) -> np.ndarray:
         out -= d.gamma * np.array(
             [max(0.0, jump(x.snd, last) - d.cliff) if x.snd is not None else 0.0 for x in items]
         )
+    return out
+
+
+def _taste(items: Sequence[Item]) -> np.ndarray:
+    """+ TASTE_W · z(P(heard to the end)) among the unplayed candidates that have it."""
+    v = np.array(
+        [
+            x.snd.taste
+            if "unplayed" in x.pools and x.snd is not None and x.snd.taste is not None
+            else np.nan
+            for x in items
+        ]
+    )
+    known = ~np.isnan(v)
+    out = np.zeros(len(items))
+    if known.sum() >= 2:
+        out[known] = TASTE_W * _zs(v[known])
     return out
 
 

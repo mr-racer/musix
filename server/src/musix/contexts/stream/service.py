@@ -8,6 +8,7 @@ import datetime as dt
 import json
 import logging
 import uuid
+from collections import Counter
 from typing import Any
 
 import numpy as np
@@ -92,8 +93,14 @@ async def next_chunk(
         cat = await presets(s)
         shares, band, fam, sound = _shares(snap.settings, cat)
         mix = await _mix(s, c.account_id, snap, fam, rng)
+        moods = snap.space is not None and snap.space.moods is not None
         props = await sources.collect(
-            c.sm, q, c.account_id, snap, near=mix.near() if mix is not None else None
+            c.sm,
+            q,
+            c.account_id,
+            snap,
+            near=mix.near() if mix is not None else None,
+            band=policy.MOOD_BIT.get(band or "", 0) if moods else 0,
         )
         rows = await state.candidates(s, c.account_id, list(props), now, snap.space)
         version, model = await ranker(s)
@@ -128,6 +135,8 @@ async def next_chunk(
     pool_log = [d.pool for d in snap.served]
     visited = [d.trigger.split(":", 1)[1] for d in snap.served if d.trigger and ":" in d.trigger]
     excluded = snap.today | snap.locked | set(snap.pending)
+    supply = Counter(k for x in items if x.track not in excluded for k in x.pools)
+    shares = policy.effective_shares(shares, supply)
     picked: list[tuple[int, policy.Decision, str | None]] = []
     steer: list[tuple[int | None, bool]] = []  # per pick: the compass region, toward it?
     for k in range(n):
@@ -139,6 +148,7 @@ async def next_chunk(
             excluded=excluded,
             tolerance=snap.tolerance,
             sound=band,
+            moods=moods,
             energy_p40=snap.energy_p40,
             energy_p60=snap.energy_p60,
             genre_vec=snap.genres,

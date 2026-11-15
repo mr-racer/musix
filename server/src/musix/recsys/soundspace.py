@@ -20,6 +20,19 @@ CLIFF_Q, CAREFUL_Q = 0.8, 0.5  # jump quantiles: the skip cliff, the «акку�
 POINT_ALPHA = 0.3  # the session point: an EMA over the heard tracks
 VOCAL = 17  # index of "vocal_share" in sound.derive.FEAT_NAMES
 
+# The sound presets (sound-presets design §5), as bits of `Space.moods`.
+CALM, ENERGETIC, LIVE = 1, 2, 4
+# «Напор»: how hard a track pushes — the mean z of drums share, hits per beat, attacks per
+# minute, pace, syncopation and fill (FEAT_NAMES 26, 15, 33, 14, 16, 19) + ½ vocal share.
+# CLAP energy alone let driven rap with a soft timbre into «Спокойное»: 299 such tracks
+# of the owner's library there before, 30 after.
+DRIVE = (26, 15, 33, 14, 16, 19)
+CALM_ENERGY, CALM_DRIVE = 0.4, 0.55  # the old band (p40), minus what pushes
+ENERGETIC_ENERGY, ENERGETIC_DRIVE = 0.6, 0.3  # loud, and not a slow wall of sound
+LIVE_ACOUSTIC = 0.4  # «Живой звук»: played, not programmed, and CLAP agrees
+PLAYED = frozenset({"guitar", "piano", "strings", "brass", "winds"})
+PROGRAMMED = frozenset({"drum_machine", "synth_bass", "bass_808"})
+
 
 @dataclass(frozen=True)
 class Snd:
@@ -29,6 +42,8 @@ class Snd:
     region: int
     vocal: float  # raw vocal_share, 0..1
     bpm: float | None  # felt_bpm
+    mood: int = 0  # CALM | ENERGETIC | LIVE bits; 0 also when the space has none
+    taste: float | None = None  # P(heard to the end) by the listener's sound taste
 
 
 @dataclass
@@ -42,6 +57,8 @@ class Space:
     cliff: float
     careful: float
     served_share: np.ndarray  # (k,) the region's share of «Поток» serves, 30 days
+    moods: np.ndarray | None = None  # (n,) uint8 mood bits
+    taste: np.ndarray | None = None  # (n,) float32, only when the taste model passed its gate
     index: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -57,7 +74,14 @@ class Space:
         if i is None:
             return None
         b = float(self.bpm[i])
-        return Snd(self.Z[i], int(self.regions[i]), float(self.vocal[i]), None if b != b else b)
+        return Snd(
+            self.Z[i],
+            int(self.regions[i]),
+            float(self.vocal[i]),
+            None if b != b else b,
+            0 if self.moods is None else int(self.moods[i]),
+            None if self.taste is None else float(self.taste[i]),
+        )
 
     def region_of(self, z: np.ndarray) -> int:
         return int(np.argmin(((self.centroids - z) ** 2).sum(axis=1)))
@@ -157,6 +181,51 @@ def fit(
         float(careful),
         share.astype(np.float32),
     )
+
+
+def _pct(v: np.ndarray) -> np.ndarray:
+    """Each value's percentile within `v` (0 the lowest, 1 the highest)."""
+    out: np.ndarray = np.argsort(np.argsort(v, kind="mergesort")) / max(1, len(v) - 1)
+    return out
+
+
+def moods(
+    Z: np.ndarray,
+    energy: Sequence[float | None],
+    acoustic: Sequence[float | None],
+    traits: Sequence[Sequence[str]],
+    drums: Sequence[str | None],
+) -> np.ndarray:
+    """The mood bits of each library row, by percentiles within the library itself, so a
+    library of ballads still has its «Бодрое». `energy` and `acoustic` are the CLAP axes
+    (None when unknown: such a track gets no bit that needs them)."""
+    n = len(Z)
+    drive = Z[:, list(DRIVE)].mean(axis=1) + 0.5 * Z[:, VOCAL] if n else np.zeros(0)
+    pd = _pct(drive)
+
+    def pct_known(v: Sequence[float | None]) -> np.ndarray:
+        a = np.array([np.nan if x is None else float(x) for x in v], float)
+        out = np.full(n, np.nan)
+        known = ~np.isnan(a)
+        if known.any():
+            out[known] = _pct(a[known])
+        return out
+
+    pe, pa = pct_known(energy), pct_known(acoustic)
+    out = np.zeros(n, np.uint8)
+    with np.errstate(invalid="ignore"):  # NaN compares False: no bit
+        out[(pe <= CALM_ENERGY) & (pd <= CALM_DRIVE)] |= CALM
+        out[(pe >= ENERGETIC_ENERGY) & (pd >= ENERGETIC_DRIVE)] |= ENERGETIC
+        played = np.array(
+            [
+                not (PROGRAMMED & set(t))
+                and ("drums_live" in t or (d is None and bool(PLAYED & set(t))))
+                for t, d in zip(traits, drums, strict=True)
+            ],
+            bool,
+        )
+        out[played & (pa >= LIVE_ACOUSTIC)] |= LIVE
+    return out
 
 
 def move_compass(space: Space, current: int, visited: set[int], rng: np.random.Generator) -> int:

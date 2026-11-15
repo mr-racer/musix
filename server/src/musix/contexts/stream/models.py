@@ -58,6 +58,9 @@ stream_regions = sa.Table(
     sa.Column("cliff", sa.Float, nullable=False),
     sa.Column("careful", sa.Float, nullable=False),
     sa.Column("served_share", ARRAY(sa.Float), nullable=False),
+    sa.Column("moods", sa.LargeBinary),  # uint8 (n,): CALM | ENERGETIC | LIVE bits
+    sa.Column("taste", sa.LargeBinary),  # float32 (dim + 1,): the sound-taste model
+    sa.Column("taste_auc", sa.Float),  # its held-out AUC; used at >= taste.MIN_AUC
     sa.Column("updated_at", TS, nullable=False),
 )
 stream_bandit_sessions = sa.Table(

@@ -169,6 +169,14 @@ def build(
             {"artist": artist},
             details,
         )
+    if sound == "live":
+        return Reason(
+            "preset_match",
+            "Под пресет: сыграно на живых инструментах"
+            if ru
+            else "For the preset: played on real instruments",
+            details=details,
+        )
     if sound:
         band = (
             ("спокойнее" if sound == "low" else "бодрее")
