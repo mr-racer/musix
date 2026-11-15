@@ -68,6 +68,14 @@ class Assistant:
         # The subject the last run settled on, so the route can echo it back to
         # the card without resolving it a second time.
         self.last_subject: Optional[Subject] = None
+        # The plan of the last run, for the assembler's knobs (plan.personal).
+        self.last_plan = None
+        # Set by the v2 turn: async (track_ids, cap, personal) -> track_ids — drops what
+        # this listener must not get and, for a big source, keeps what suits them best.
+        self.personal_filter = None
+        # Set by the v2 turn: async (message, plan) -> AudioResult | None — a playlist asked
+        # for an occasion or «для меня», built from the listener's taste instead of the web.
+        self.open_playlist = None
         # The branch that ran, so the caller can save its chunks as a turn
         # context without reaching back through the result contract.
         self.last_branch = None
@@ -205,6 +213,7 @@ class Assistant:
 
         with self.timings.span("llm.plan"):
             plan = await self.planner.plan(message)
+        self.last_plan = plan
         if plan is None:
             why = self.planner.last_failure or "the planner returned nothing usable"
             return GeneralResult(
@@ -252,6 +261,14 @@ class Assistant:
                 ]
 
         fetcher = PageFetcher(self.cfg, self.sink)
+        if plan.intent == "playlist" and self.open_playlist is not None:
+            try:
+                mine = await self.open_playlist(message, plan)
+            except Exception:  # noqa: BLE001 — the web branch still answers
+                logger.warning("[assistant] open playlist failed", exc_info=True)
+                mine = None
+            if mine is not None:
+                return mine
         if plan.intent == "playlist":
             from musix.assistant.branches.playlist import PlaylistBranch
 

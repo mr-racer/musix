@@ -250,7 +250,14 @@ async def answer(
     title, rows, source, caption = got
     if not rows:
         return None
-    rows = rows[: req.get("limit") or LIMIT]
+    want = req.get("limit") or LIMIT
+    personal = None
+    if kind == "best":
+        rows = rows[:want]  # «лучшее у X» is the listener's own most heard: nothing to drop
+    else:
+        rows, personal = await _personal(sm, account_id, req, kind, hint or {}, rows, want)
+        if not rows:
+            return None
     sink.on_status(
         {"stage": "library", "human": caption, "track_ids": [str(r["id"]) for r in rows[:8]]}
     )
@@ -276,11 +283,63 @@ async def answer(
         "playlist": {
             "title": title,
             "steps": [],
-            "tracks": [_track(r, source) for r in rows],
-            "blurb": blurb,
+            "tracks": [_track(r, source) | {"why": r.get("_why")} for r in rows],
+            "blurb": " ".join(x for x in (blurb, (personal or {}).get("note")) if x) or None,
             "source": source,
+            "next_album": (personal or {}).get("next_album"),
+            "personal": (personal or {}).get("info"),
         },
         "fast": kind,
+    }
+
+
+async def _personal(
+    sm: SM,
+    account_id: uuid.UUID,
+    req: dict[str, Any],
+    kind: str,
+    hint: dict[str, Any],
+    rows: list[dict[str, Any]],
+    want: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
+    """The assembler over a library list (assistant-personal design §2). «Хиты» keep the
+    chart's order; everything else is ordered for the listener."""
+    from dataclasses import replace
+
+    from musix.contexts.assistant import knobs as K
+    from musix.contexts.assistant import listener
+
+    k = K.resolve(req.get("message", ""))
+    if kind == "hits":
+        k = replace(k, pick="source", taste="off")
+    prev = [str(t) for t in ((req.get("slots") or {}).get("last_playlist_ids") or [])]
+    by_id = {str(r["id"]): r for r in rows}
+    pool = [{"track_id": t} for t in list(by_id)[: listener.pool_size(want)]]
+    try:
+        async with sm() as s:
+            got, asm, nxt = await listener.apply(
+                s,
+                account_id,
+                pool,
+                k,
+                want,
+                artist_named=bool(hint.get("artist_slug")) or kind in ("guest", "hits"),
+                extra_recent=prev,
+            )
+    except Exception:  # the plain list is still an answer
+        log.warning("[assistant] personal assembly failed (fast)", exc_info=True)
+        return rows[:want], None
+    out = [by_id[r["track_id"]] | {"_why": r.get("why")} for r in got]
+    return out, {
+        "note": listener.note(asm, nxt, req.get("lang") or "ru"),
+        "next_album": nxt,
+        "info": {
+            "knobs": K.as_dict(k),
+            "moment": asm.moment,
+            "bridge": asm.bridge,
+            "weight": round(asm.weight, 2),
+            "dropped": dict(asm.dropped),
+        },
     }
 
 

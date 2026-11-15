@@ -4,7 +4,7 @@
  * count only while playing and only when small — a seek or a gap in ticks is not listening.
  * The recommender must not tell a web listen from a native one.
  */
-export type ContextType = "stream" | "album" | "playlist" | "search" | "artist" | "queue";
+export type ContextType = "stream" | "album" | "playlist" | "search" | "artist" | "queue" | "assistant";
 
 export interface ListenItem {
   trackId: string;

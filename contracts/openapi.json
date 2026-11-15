@@ -3228,7 +3228,8 @@
                   "playlist",
                   "search",
                   "artist",
-                  "queue"
+                  "queue",
+                  "assistant"
                 ],
                 "type": "string"
               },

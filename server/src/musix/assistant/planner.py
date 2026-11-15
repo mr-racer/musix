@@ -470,6 +470,11 @@ class Planner:
             lyrics_query=lyrics_query,
             abbreviation=abbreviation,
             rationale=as_str(raw.get("rationale"), 200),
+            personal=(
+                raw["personal"]
+                if intent in ("audio_search", "playlist") and isinstance(raw.get("personal"), dict)
+                else {}
+            ),
         )
         if self.sink is not None:
             self.sink.put(

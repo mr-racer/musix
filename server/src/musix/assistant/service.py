@@ -105,6 +105,8 @@ async def run_assistant(
     collection_name: str,
     current_user,
     sink: EventSink | None = None,
+    personal_filter=None,
+    open_playlist=None,
 ) -> dict:
     """Run one message to completion and return the terminal payload.
 
@@ -127,6 +129,8 @@ async def run_assistant(
 
     agent_sink = AgentSink(sink.on_status if sink is not None else None)
     agent = Assistant(collection_name, config=cfg, sink=agent_sink, search_service=search_service)
+    agent.personal_filter = personal_filter
+    agent.open_playlist = open_playlist
 
     user_id = getattr(current_user, "id", None)
     context_id = getattr(req, "context_id", None)
@@ -148,12 +152,26 @@ async def run_assistant(
     )
 
     slots = _merge_slots(req.slots)
+    personal = dict(getattr(agent.last_plan, "personal", None) or {})
+    named = bool(getattr(getattr(agent.last_plan, "filters", None), "artist", None))
     if isinstance(result, LyricsResult):
         return _lyrics_payload(result, slots, lang)
     if isinstance(result, PlaylistResult):
-        return _playlist_payload(result, slots, lang)
+        out = _playlist_payload(result, slots, lang)
+        out["_personal"] = {
+            "model": personal,
+            "want": len(out["playlist"]["tracks"]),
+            "artist": named,
+        }
+        return out
     if isinstance(result, AudioResult):
-        return _audio_payload(result, slots, lang)
+        out = _audio_payload(result, slots, lang)
+        out["_personal"] = {
+            "model": personal,
+            "want": result.want or len(result.tracks),
+            "artist": named,
+        }
+        return out
     if isinstance(result, GeneralResult):
         payload = _answer_payload(
             result, slots, lang, sink=sink, collection_name=collection_name, catalog=agent.catalog

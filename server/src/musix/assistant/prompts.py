@@ -88,6 +88,17 @@ Fields:
   the user wrote it. neg is true when the user asked for the opposite ("without",
   "not too"). A name of a song or an artist is never a key. Use only these keys;
   a mood with no key here stays in style alone. [] when there is none.
+- personal: audio_search and playlist ONLY, otherwise null. How to ORDER the songs
+  for this listener — it never changes which songs fit. An object
+  {"taste": ..., "arc": ..., "moment": ...}:
+  taste: "strong" when the user asks for what they personally will like ("под меня",
+    "что мне понравится", "на мой вкус"); "off" when the request is a fixed list
+    with an order of its own (a soundtrack in order, a chart); otherwise "light".
+  arc: "rise" when the energy should build (workout, a run, getting going); "fall"
+    when it should settle (before sleep, winding down); "wave" for a party or a
+    long drive; otherwise "flat".
+  moment: "shift" when the user wants to change the mood they are in now; "follow"
+    when they want more of what is playing; otherwise null.
 - rationale: one short sentence, in the user's language, on what you understood.
 
 EXAMPLES
@@ -122,6 +133,7 @@ User: что-нибудь резкое и быстрое под пробежку
  "work": null, "abbreviation": null, "artist": null, "song": null, "count": null,
  "web_queries": [], "lyrics_query": null, "ce_query": null,
  "sound": [{"key": "energetic", "word": "быстрое", "neg": false}],
+ "personal": {"taste": "light", "arc": "rise", "moment": null},
  "rationale": "Резкое и быстрое звучание."}
 
 User: странное что-нибудь у Radiohead со скрипками, но не слишком медленное

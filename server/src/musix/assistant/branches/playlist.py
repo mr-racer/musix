@@ -174,6 +174,21 @@ class PlaylistBranch(WebBranch):
         with self.timings.span("sound.filter"):
             resolved, passed = await self._sound_filter(resolved, plan)
 
+        hook = getattr(self.agent, "personal_filter", None)
+        if hook is not None and resolved:
+            # what this listener must not get is gone before the model spends picks on it
+            with self.timings.span("personal.filter"):
+                try:
+                    keep = await hook([str(t.track_id) for t in resolved], cap, plan.personal)
+                    at = {t: i for i, t in enumerate(keep)}
+                    resolved = sorted(
+                        (t for t in resolved if str(t.track_id) in at),
+                        key=lambda t: at[str(t.track_id)],
+                    )
+                    self.sink.put("personal_filter", kept=len(resolved))
+                except Exception:  # noqa: BLE001 — personal order is a bonus, not the answer
+                    logger.warning("[playlist] personal filter failed", exc_info=True)
+
         if self.cfg.merge_triage_curate:
             with self.timings.span("llm.select"):
                 title, comment, resolved = await select_and_curate(

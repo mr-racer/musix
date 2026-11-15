@@ -225,7 +225,11 @@ async def _assistant(
     from musix.assistant.models import AssistantRequest, AssistantResponse
     from musix.assistant.search_adapter import SearchAdapter
     from musix.assistant.service import run_assistant
-    from musix.contexts.assistant import fast
+    from musix.contexts.assistant import fast, listener
+    from musix.contexts.assistant import knobs as K
+
+    # what this chat already gave is not given again («ещё» means other songs)
+    prev = [str(t) for t in ((req.get("slots") or {}).get("last_playlist_ids") or [])]
 
     try:
         quick = await fast.answer(sm, q, llm, account_id, req, sink)
@@ -235,6 +239,17 @@ async def _assistant(
     if quick is not None:
         return AssistantResponse(**quick).model_dump(mode="json")
 
+    async def personal_filter(ids: list[str], cap: int, model: Any) -> list[str]:
+        async with sm() as s:
+            return await listener.prefilter(
+                s,
+                account_id,
+                ids,
+                cap,
+                K.resolve(req.get("message", ""), model),
+                extra_recent=prev,
+            )
+
     hint = req.get("hint") or {}
     if hint.get("kind") == "about_artist" and hint.get("artist_slug"):
         req = {**req, "subject_artist_slug": req.get("subject_artist_slug") or hint["artist_slug"]}
@@ -242,20 +257,101 @@ async def _assistant(
         req = {**req, "subject_track_id": req.get("subject_track_id") or hint["track_id"]}
     body = {k: (str(v) if isinstance(v, uuid.UUID) else v) for k, v in req.items() if v is not None}
     areq = AssistantRequest.model_validate(body)
+    adapter = SearchAdapter(sm, q, ml, account_id)
+
+    async def open_playlist(message: str, plan: Any) -> Any:
+        """«плейлист на час для дороги»: nothing to search the web for — the pool is the
+        listener's own taste (design §6 в), the assembler orders it."""
+        import math
+
+        from musix.assistant.contracts import AudioResult
+
+        if not listener.is_open(message, plan):
+            return None
+        k = K.resolve(message, plan.personal)
+        want = plan.filters.count or req.get("limit") or 15
+        if k.minutes:
+            want = max(want, math.ceil(k.minutes * 60 / 210))
+        sink.on_status({"stage": "library", "human": "Собираю из того, что ты любишь"})
+        async with sm() as s:
+            pairs = await listener.open_pool(s, account_id, want, k)
+        if len(pairs) < 5:  # too little history to stand on: the web branch takes it
+            return None
+        hits = await adapter.track_hits([mf for _, mf in pairs])
+        at = {t: i for i, (t, _) in enumerate(pairs)}
+        hits.sort(key=lambda h: at.get(h.track.track_id, len(at)))
+        return AudioResult(
+            title="Для тебя",
+            comment="",
+            tracks=hits,
+            want=want,
+            notes=["open playlist from the listener's taste"],
+        )
+
     result = await run_assistant(
         areq,
-        search_service=SearchAdapter(sm, q, ml, account_id),
+        search_service=adapter,
         qdrant=None,
         collection_name=str(account_id),
         current_user=SimpleNamespace(id=account_id),
         sink=sink,
+        personal_filter=personal_filter,
+        open_playlist=open_playlist,
     )
+    meta = result.pop("_personal", None)
     out = AssistantResponse(**result).model_dump(mode="json")
+    if meta is not None:
+        try:
+            await _personal(sm, account_id, req, out, meta, prev)
+        except Exception:  # the branch's own list is still a good answer
+            log.warning("[assistant] personal assembly failed", exc_info=True)
     try:
         await _enrich(sm, llm, account_id, req, out)
     except Exception:  # the extras are decoration: never cost the answer
         log.warning("[assistant] enrich failed", exc_info=True)
     return out
+
+
+async def _personal(
+    sm: SM,
+    account_id: uuid.UUID,
+    req: dict[str, Any],
+    out: dict[str, Any],
+    meta: dict[str, Any],
+    prev: list[str],
+) -> None:
+    """The assembler over the agent's list (assistant-personal design §2): which of the
+    pool the listener gets, in what order, and the code-written line saying so."""
+    from musix.contexts.assistant import knobs as K
+    from musix.contexts.assistant import listener
+
+    pl = out.get("playlist") or {}
+    tracks = pl.get("tracks") or []
+    if not tracks:
+        return
+    message = req.get("message", "")
+    k = K.resolve(message, meta.get("model"))
+    want = int(meta.get("want") or len(tracks))
+    named = bool((req.get("hint") or {}).get("artist_slug")) or bool(meta.get("artist"))
+    async with sm() as s:
+        rows, asm, nxt = await listener.apply(
+            s, account_id, tracks, k, want, artist_named=named, extra_recent=prev
+        )
+    pl["tracks"] = rows
+    pl["next_album"] = nxt
+    pl["personal"] = {
+        "knobs": K.as_dict(k),
+        "moment": asm.moment,
+        "bridge": asm.bridge,
+        "weight": round(asm.weight, 2),
+        "dropped": dict(asm.dropped),
+    }
+    line = listener.note(asm, nxt, req.get("lang") or "ru")
+    if line:
+        pl["blurb"] = f"{pl['blurb']} {line}" if pl.get("blurb") else line
+    slots = out.get("slots") or {}
+    slots["last_playlist_ids"] = [r["track_id"] for r in rows] or None
+    out["slots"] = slots
 
 
 _SOURCE_LABEL = {

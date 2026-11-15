@@ -29,6 +29,7 @@ from musix.assistant.contracts import AudioResult, Plan
 from musix.assistant.llm import as_str_list
 from musix.assistant.prompts import CLAP_REPHRASE_SYSTEM
 from musix.assistant.library_catalog import filter_by_era
+from musix.contexts.assistant.listener import pool_size
 
 logger = logging.getLogger(__name__)
 
@@ -121,17 +122,19 @@ class AudioBranch:
 
         merged = _rrf(rankings, k=self.cfg.clap_rrf_k)
         # «собери из 10 треков» is honoured; otherwise the configured size
-        want = plan.filters.count or self.cfg.clap_result_count
-        tracks = [by_id[tid] for tid, _ in merged[: max(3, min(want, 40))]]
+        want = max(3, min(plan.filters.count or self.cfg.clap_result_count, 40))
+        # a deeper pool than is shown: the assembler picks for the listener
+        tracks = [by_id[tid] for tid, _ in merged[: pool_size(want)]]
         for rank, (tid, score) in enumerate(merged[: len(tracks)]):
             by_id[tid].score = float(score)
 
         self.sink.put("result", tracks=len(tracks), missing=0)
         return AudioResult(
             title=_title(plan.filters.style or message),
-            comment=_caption(len(tracks), artist, self.cfg.lang),
+            comment=_caption(min(want, len(tracks)), artist, self.cfg.lang),
             tracks=tracks,
             queries=queries,
+            want=want,
         )
 
     async def _run_with_profile(self, message: str, plan: Plan, service) -> AudioResult:
@@ -165,9 +168,16 @@ class AudioBranch:
         allowed = {tid for tid, p in profiles.items() if SQ.passes_all(p, hard)}
 
         style = plan.filters.style or message
-        with self.timings.span("llm.clap_rephrase"):
-            queries = await self._rephrase(style, artist)
-        self.sink.put("clap_rephrase", queries=queries)
+        # The profile is the measured sound: what the player's «Звук» side shows. When
+        # every sound word of the request is one of its keys, CLAP has nothing to add and
+        # the rephrasing call is skipped; CLAP stays for what has no column (a mood, a
+        # genre, «под дождь»).
+        rest = _uncovered(style, keys, names=(artist, plan.filters.song, plan.filters.work))
+        queries: list = []
+        if rest:
+            with self.timings.span("llm.clap_rephrase"):
+                queries = await self._rephrase(style, artist)
+        self.sink.put("clap_rephrase", queries=queries, uncovered=rest)
 
         if artist_slug or name_filter:
             # a name without a slug is filtered after the search: the pool must be deep
@@ -236,7 +246,9 @@ class AudioBranch:
         rest = _songs_first([tid for tid, _ in merged if hard and tid not in allowed], by_id)
         self.sink.put("sound_filter", pool=len(merged), passed=len(first), hard=len(hard))
         if len(first) >= min(want, 5):
-            picked, tiers = first[:want], [1] * min(want, len(first))
+            # a deeper pool than is shown: the assembler picks for the listener
+            picked = first[: pool_size(want)]
+            tiers = [1] * len(picked)
         else:
             fill = rest[: want - len(first)]
             picked, tiers = first + fill, [1] * len(first) + [2] * len(fill)
@@ -252,7 +264,7 @@ class AudioBranch:
 
         comment = _sound_caption(
             keys,
-            first=sum(1 for t in tiers if t == 1),
+            first=min(want, sum(1 for t in tiers if t == 1)),
             added=sum(1 for t in tiers if t == 2),
             artist=artist,
             lang=self.cfg.lang,
@@ -265,6 +277,7 @@ class AudioBranch:
             queries=queries,
             tiers=tiers,
             sound_keys=[("-" if k.neg else "") + k.key for k in keys],
+            want=want,
         )
 
     async def _run_like_track(self, message: str, plan: Plan, service) -> Optional[AudioResult]:
@@ -344,7 +357,8 @@ class AudioBranch:
         first = _songs_first([tid for tid, _ in merged if tid in allowed], by_id)
         rest = _songs_first([tid for tid, _ in merged if tid not in allowed], by_id)
         if len(first) >= min(want, 5):
-            picked, tiers = first[:want], [1] * min(want, len(first))
+            picked = first[: pool_size(want)]
+            tiers = [1] * len(picked)
         else:
             fill = rest[: want - len(first)]
             picked, tiers = first + fill, [1] * len(first) + [2] * len(fill)
@@ -354,8 +368,8 @@ class AudioBranch:
             by_id[tid].score = float(score[tid])
             tracks.append(by_id[tid])
 
-        first_n = sum(1 for t in tiers if t == 1)
-        added = len(tiers) - first_n
+        first_n = min(want, sum(1 for t in tiers if t == 1))
+        added = sum(1 for t in tiers if t == 2)
         return AudioResult(
             title=_like_title(seed["title"], keys, self.cfg.lang),
             comment=_like_caption(seed, keys, first_n, added, self.cfg.lang),
@@ -363,6 +377,7 @@ class AudioBranch:
             queries=queries,
             tiers=tiers,
             sound_keys=[("-" if k.neg else "") + k.key for k in keys] or ["like"],
+            want=want,
         )
 
     async def _rephrase(self, style: str, artist: Optional[str]) -> list:
@@ -581,6 +596,36 @@ _ASK = re.compile(
     r"(?:\s+(?:по\s+звучанию\s+)?похож\w*\s+на)?\s*",
     re.I,
 )
+
+
+# Words around a sound request that are not themselves about sound.
+_NOT_SOUND = frozenset(
+    "песен подборка подборки плейлиста трека треками музыкой хочется хотелось давай "
+    "собери сделай немного чуть очень такое такие такого какое нибудь сейчас "
+    "the of for some kind".split()
+)
+
+
+def _uncovered(style: str, keys, names=()) -> list:
+    """The words of `style` no sound key came from: what only CLAP can read. A word counts
+    as covered when it shares its first five letters with a key's word («спокойных» and
+    «спокойные»); a name of the artist, the song or the work is not sound either."""
+    from musix.contexts.assistant.fast import _SOUND_FILLER
+    from musix.contexts.search.normalize import fold
+
+    covered: set = set()
+    for k in keys:
+        covered |= set(fold(k.word).split())
+    for n in names:
+        covered |= set(fold(n or "").split())
+    out = []
+    for w in fold(style).split():
+        if len(w) <= 2 or w in _SOUND_FILLER or w in _NOT_SOUND or w in covered:
+            continue
+        if any(len(c) >= 4 and w[:5] == c[:5] for c in covered):
+            continue
+        out.append(w)
+    return out
 
 
 def _title(text: str) -> str:

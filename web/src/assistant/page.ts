@@ -350,6 +350,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     try {
       const acc = await ok(api.POST("/api/v2/assistant/turns", { body: body as Schemas["AssistantTurnIn"] }));
       if (my !== run) return;
+      playTurn = acc.turnId;
       turn = await follow_(acc.turnId, my);
     } catch (e) {
       failText = e instanceof ApiError && e.status === 403 ? "Владелец выключил ИИ для слушателей" : "Не получилось связаться с ассистентом";
@@ -636,6 +637,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
 
   /* ── the four answer cards (the owner: a card per answer type, «органично и к месту») ── */
   let playIds: string[] = []; // the list the answer's rows play from
+  let playTurn: string | null = null; // the turn they came from: listens carry it (context «assistant»)
   const tr = (id: string) => T.get(id)!;
   const rowHTML = (id: string, i: number) => { const t = tr(id); return `<div class="row rise" style="--d:${300 + i * 35}" data-play="${i}"><span class="no">${i + 1}</span><span class="cw"><img src="${cover(t.coverImageId, 44)}" alt=""><span class="pl">${icon("Play", 16)}</span></span><span class="t"><b>${esc(t.titleDisplay ?? t.title)}</b><span>${esc(t.artistDisplay)}${t.album ? " · " + esc(t.album) : ""}</span></span><span class="du">${dur(t.durationMs)}</span></div>`; };
   function mosaicOf(ids: string[]) {
@@ -662,6 +664,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     const title = scn.title && scn.title !== scn.q ? scn.title : scn.q.replace(/^что-нибудь\s*/i, "").replace(/^./, (c) => c.toUpperCase());
     scn.title = title;
     body.innerHTML = `<div class="snd-head rise" style="--d:80"><h1>${esc(title)}</h1><div class="sub">${ids.length} ${plural(ids.length, "песня", "песни", "песен")} из твоей библиотеки, близких по звуку</div>
+      ${scn.blurb ? `<p>${esc(scn.blurb)}</p>` : ""}
       <div class="acts"><button class="btn solid" type="button" data-play="0">${icon("Play", 16)}Слушать всё</button><button class="btn ${G}" type="button" data-save>${icon("Plus", 16)}Сохранить как плейлист</button></div></div>
       <div class="grid">${ids.map((id, i) => { const t = tr(id); return `<div class="tile" data-play="${i}"><div class="cw"><img src="${cover(t.coverImageId, 216)}" alt="" data-fly="12" data-cid="${t.coverImageId ?? ""}"><span class="wave">${bars(id)}</span><span class="pl">${icon("Play", 18)}</span></div><b>${esc(t.titleDisplay ?? t.title)}</b><span>${esc(t.artistDisplay)}</span></div>`; }).join("")}</div>`;
   }
@@ -799,7 +802,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
   function play(i: number, shuffle = false) {
     const ids = playIds.filter((id) => T.has(id));
     if (!ids.length) return;
-    let items = ids.map((id) => fromTrack(tr(id), "search"));
+    let items = ids.map((id) => fromTrack(tr(id), "assistant", playTurn));
     if (shuffle) { items = [...items].sort(() => Math.random() - 0.5); i = 0; }
     void player.playTracks(items, clamp(i, 0, items.length - 1));
   }

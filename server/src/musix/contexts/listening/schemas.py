@@ -18,7 +18,9 @@ class ListenIn(Model):
     interacted: JsonBool | None = None
     influence: JsonBool = True
     source: str | None = Field(default=None, max_length=64)  # pool label or "manual"
-    context_type: Literal["stream", "album", "playlist", "search", "artist", "queue"] | None = None
+    context_type: (
+        Literal["stream", "album", "playlist", "search", "artist", "queue", "assistant"] | None
+    ) = None
     context_id: str | None = Field(default=None, max_length=128)
 
 

@@ -198,6 +198,8 @@ class TrackMetadata(BaseModel):
 class AIPlaylistTrack(TrackMetadata):
     reason: Optional[str] = None  # why this track fits the wish (LLM, short)
     source_tool: Optional[str] = None  # which tool surfaced it
+    # The assembler's reason codes for this listener (bridge, fire_near, new…).
+    why: Optional[List[str]] = None
 
 
 class AIPlaylistResponse(BaseModel):
@@ -208,6 +210,10 @@ class AIPlaylistResponse(BaseModel):
     blurb: Optional[str] = None
     # How the list was built: credits | chart | listens | clap | web.
     source: Optional[str] = None
+    # The assembler (assistant-personal design): an album to hear whole after the list,
+    # and what was done — knobs, bridge length, what was left out.
+    next_album: Optional[Dict[str, Any]] = None
+    personal: Optional[Dict[str, Any]] = None
 
 
 class AssistantEvidenceItem(BaseModel):

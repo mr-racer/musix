@@ -227,6 +227,9 @@ class Plan:
     # lyrics_search only: what goes to the embedding, and what the cross-encoder
     # is asked. They differ on purpose — see planner.
     lyrics_query: str = ""
+    # The model's ordering knobs for this listener (taste / arc / moment), raw: the
+    # assembler (contexts.assistant.knobs.resolve) keeps only values from its closed sets.
+    personal: dict = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -331,3 +334,6 @@ class AudioResult:
     # keys, «-guitar» for a negated one. The caption in ``comment`` is then shown.
     tiers: list = field(default_factory=list)
     sound_keys: list = field(default_factory=list)
+    # How many tracks the listener is shown: ``tracks`` is a deeper pool (best first)
+    # the assembler picks from (assistant-personal design §2).
+    want: int = 0
