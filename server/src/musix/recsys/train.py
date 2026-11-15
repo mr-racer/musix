@@ -95,13 +95,19 @@ class Model:
     # the default pool cost 0.8–13 ms a call against a steady 2.7 ms on one thread.
     SERVE_THREADS = 1
 
+    def _cols(self, X: np.ndarray) -> np.ndarray:
+        """A model trained before the newest features reads only its own (first) columns."""
+        return X[:, : self.booster.num_feature()]
+
     def predict(self, X: np.ndarray) -> np.ndarray:
-        out: np.ndarray = self.booster.predict(X, num_threads=self.SERVE_THREADS)
+        out: np.ndarray = self.booster.predict(self._cols(X), num_threads=self.SERVE_THREADS)
         return out
 
     def contrib(self, X: np.ndarray) -> np.ndarray:
-        """(n, len(FEATURES) + 1): SHAP-style contributions, the last column the bias."""
-        out: np.ndarray = self.booster.predict(X, pred_contrib=True, num_threads=self.SERVE_THREADS)
+        """(n, the model's features + 1): SHAP-style contributions, the last column the bias."""
+        out: np.ndarray = self.booster.predict(
+            self._cols(X), pred_contrib=True, num_threads=self.SERVE_THREADS
+        )
         return out
 
     def dump(self) -> str:

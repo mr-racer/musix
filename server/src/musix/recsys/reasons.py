@@ -62,7 +62,8 @@ def _top(contrib: np.ndarray | None, lang: str, k: int = 3) -> list[tuple[str, s
     """The k features that pushed the score up the most, as (feature, plain text)."""
     if contrib is None:
         return []
-    order = np.argsort(-contrib[: len(FEATURES)])
+    n = min(len(FEATURES), len(contrib) - 1)  # the last column is the bias
+    order = np.argsort(-contrib[:n])
     out = []
     for i in order:
         f = FEATURES[i]
@@ -89,6 +90,8 @@ def build(
     ref_track: str | None,
     last_played: dt.datetime | None,
     contrib: np.ndarray | None,
+    stranger: bool = False,
+    toward: bool = False,
 ) -> Reason:
     ru = lang == "ru"
     top = _top(contrib, lang)
@@ -117,8 +120,23 @@ def build(
             {"lastPlayedAt": last_played.isoformat()},
             details,
         )
+    if stranger:  # «Микс»: a never-heard artist the near_new source found by sound
+        return Reason(
+            "new_artist",
+            f"Новый для тебя артист{f' — {artist}' if artist else ''}, звучит в тон"
+            if ru
+            else f"An artist new to you{f' — {artist}' if artist else ''}, in tune with now",
+            {"artist": artist} if artist else {},
+            details,
+        )
     if pool.endswith("unplayed"):
         return Reason("new_for_you", "Новое для тебя" if ru else "New to you", details=details)
+    if toward:  # «Микс»: the drift toward the compass region
+        return Reason(
+            "drift",
+            "Плавно уходим к другому звучанию" if ru else "Drifting toward another sound",
+            details=details,
+        )
     if "session_artist" in sources and artist:
         return Reason(
             "artist_now",

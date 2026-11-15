@@ -9,14 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from musix.contexts.library.models import media_files, tracks
 from musix.contexts.listening.models import taste_signals
+from musix.contexts.stream import regions
 from musix.contexts.stream.jobs import listens
 from musix.recsys.replay import Signal, TrackMeta
 from musix.recsys.session import Listen
+from musix.recsys.soundspace import Space
 
 T = tracks.c
 
 
-async def track_meta(s: AsyncSession, account_id: uuid.UUID) -> dict[str, TrackMeta]:
+async def track_meta(
+    s: AsyncSession, account_id: uuid.UUID, space: Space | None = None
+) -> dict[str, TrackMeta]:
     rows = await s.execute(
         sa.select(
             T.id,
@@ -41,6 +45,7 @@ async def track_meta(s: AsyncSession, account_id: uuid.UUID) -> dict[str, TrackM
             energy=ax.get("energy"),
             axes={k: v for k, v in ax.items() if k != "energy"},
             added_at=r.added_at,
+            snd=space.snd(str(r.id)) if space is not None else None,
         )
     return out
 
@@ -59,7 +64,7 @@ async def load(
     s: AsyncSession, account_id: uuid.UUID
 ) -> tuple[dict[str, TrackMeta], list[Listen], list[Signal]]:
     return (
-        await track_meta(s, account_id),
+        await track_meta(s, account_id, await regions.load(s, account_id)),
         await listens(s, account_id),
         await signals(s, account_id),
     )

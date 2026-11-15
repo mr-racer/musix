@@ -14,6 +14,12 @@ In order, each step narrowing the previous one:
    instead of the argmax, and logs its propensity;
 6. the highest-scored candidate that passes. Soft rules relax (cap, then artist) before
    the pool is abandoned; a pool that ran dry is labelled `dry:<wanted>-><used>`.
+
+«Микс», который учится (mix-learning design §5.3–5.4), only when the service passes them:
+- `drift`: + β · z(progress toward the compass region) − γ · (jump past the skip cliff);
+- `novelty`: an optimism bonus for unplayed tracks that fades with every serve and with
+  the artist's listens, and a quota of the unplayed slots for artists never heard — those
+  only when the jump from the current track stays within the «аккуратно» bound.
 Pure: the same code runs online and inside `tools/recsys-eval`."""
 
 from __future__ import annotations
@@ -24,7 +30,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-POLICY_VERSION = "2026-09-30.1"
+from musix.recsys.soundspace import Snd, jump
+
+POLICY_VERSION = "2026-11-15.1"
 WINDOW, ARTIST_GAP, ARTIST_PER_10, GENRE_CAP = 12, 3, 2, 5
 HOLD_FOR, VISITED_MEMORY, BAND_MIN = 10, 4, 5
 EXPLORE_EVERY, EXPLORE_TOP, EXPLORE_T = 10, 30, 0.5
@@ -43,6 +51,33 @@ class Item:
     pools: frozenset[str]
     score: float
     clap: np.ndarray | None = None
+    snd: Snd | None = None
+    a_listens: int = 0  # 0: an artist the listener has never heard
+    shows: int = 0  # times «Поток» served it
+
+
+@dataclass
+class Drift:
+    """The bold knob's move toward the compass region (design §5.3)."""
+
+    beta: float
+    gamma: float
+    cliff: float
+    point: np.ndarray | None  # where the session is (EMA of z)
+    compass: np.ndarray | None  # the compass region's centroid
+    last: Snd | None  # the track before this pick
+
+
+@dataclass
+class Novelty:
+    """The strangers knob (design §5.4); None in the service = today's behaviour."""
+
+    share: float  # of the unplayed slots, for never-heard artists
+    careful: float  # the largest jump a stranger may come in on
+    last: Snd | None
+    log: list[bool] = field(default_factory=list)  # stranger flags of recent unplayed picks
+    kappa: float = 0.05
+    kappa_artist: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -72,6 +107,8 @@ class Ctx:
     visited: list[str] = field(default_factory=list)  # genres travelled to, oldest first
     less_like: set[tuple[str, str]] = field(default_factory=set)  # ("artist"|"genre", id)
     explore: bool = False
+    drift: Drift | None = None
+    novelty: Novelty | None = None
 
 
 @dataclass(frozen=True)
@@ -82,6 +119,7 @@ class Decision:
     target_genre: str | None
     explore: bool
     propensity: float | None
+    stranger: bool | None = None  # an unplayed pick: by a never-heard artist?
 
 
 def _band(items: Sequence[Item], ok: np.ndarray, c: Ctx) -> np.ndarray:
@@ -108,6 +146,10 @@ def pick(items: Sequence[Item], c: Ctx, rng: np.random.Generator) -> Decision | 
     for i, x in enumerate(items):  # «Меньше такого»: a session down-weight, never a filter
         if (x.artist and ("artist", x.artist) in c.less_like) or ("genre", x.genre) in c.less_like:
             score[i] -= LESS_LIKE_W
+    if c.drift is not None:
+        score = score + _drift(items, c.drift)
+    if c.novelty is not None:
+        score = score + _optimism(items, c.novelty)
     ok = np.array([x.track not in c.excluded for x in items])
     if not ok.any():
         return None
@@ -154,17 +196,80 @@ def pick(items: Sequence[Item], c: Ctx, rng: np.random.Generator) -> Decision | 
     order = sorted(need, key=lambda k: -need[k])
     for n_dry, k in enumerate(order):
         in_pool = ok & np.array([k in x.pools for x in items])
-        for m in (in_pool & artist_ok & cap_ok, in_pool & artist_ok, in_pool):
-            if m.any():
-                i, prop = _choose(score, m, c.explore, rng)
-                return Decision(
-                    i, k if n_dry == 0 else f"dry:{order[0]}->{k}", trigger, target, c.explore, prop
-                )
+        for sub in _quota(items, in_pool, c.novelty) if k == "unplayed" else [in_pool]:
+            for m in (sub & artist_ok & cap_ok, sub & artist_ok, sub):
+                if m.any():
+                    i, prop = _choose(score, m, c.explore, rng)
+                    return Decision(
+                        i,
+                        k if n_dry == 0 else f"dry:{order[0]}->{k}",
+                        trigger,
+                        target,
+                        c.explore,
+                        prop,
+                        items[i].a_listens == 0 if "unplayed" in items[i].pools else None,
+                    )
     m = ok & artist_ok & cap_ok
     if not m.any():
         m = ok
     i, prop = _choose(score, m, c.explore, rng)
     return Decision(i, "fallback", trigger, target, c.explore, prop)
+
+
+def _zs(v: np.ndarray) -> np.ndarray:
+    """z-scores among the candidates of this step; unknown (NaN) → 0."""
+    if np.isnan(v).all():
+        return np.zeros(len(v))
+    v = np.nan_to_num(v, nan=float(np.nanmean(v)))
+    out: np.ndarray = (v - v.mean()) / (v.std() + 1e-6)
+    return out
+
+
+def _drift(items: Sequence[Item], d: Drift) -> np.ndarray:
+    out = np.zeros(len(items))
+    if d.point is not None and d.compass is not None and d.beta:
+        base = float(np.linalg.norm(d.point - d.compass))
+        prog = np.array(
+            [
+                base - float(np.linalg.norm(x.snd.z - d.compass)) if x.snd is not None else np.nan
+                for x in items
+            ]
+        )
+        out += d.beta * _zs(prog)
+    if d.last is not None and d.gamma:
+        last = d.last
+        out -= d.gamma * np.array(
+            [max(0.0, jump(x.snd, last) - d.cliff) if x.snd is not None else 0.0 for x in items]
+        )
+    return out
+
+
+def _optimism(items: Sequence[Item], n: Novelty) -> np.ndarray:
+    """UCB-style: what «Поток» has barely shown gets the benefit of the doubt."""
+    return np.array(
+        [
+            n.kappa / np.sqrt(1 + x.shows) + n.kappa_artist / np.sqrt(1 + x.a_listens)
+            if "unplayed" in x.pools
+            else 0.0
+            for x in items
+        ]
+    )
+
+
+def _quota(items: Sequence[Item], in_pool: np.ndarray, n: Novelty | None) -> list[np.ndarray]:
+    """The unplayed slot's sub-pools in the order they are tried: the strangers' turn (by
+    the deficit of their share over the recent unplayed picks) first, else the known
+    artists first. A stranger is admissible only on a careful jump; without the knob, the
+    pool as it is."""
+    if n is None:
+        return [in_pool]
+    stranger = np.array([x.a_listens == 0 for x in items])
+    careful = np.array(
+        [n.last is None or (x.snd is not None and jump(x.snd, n.last) <= n.careful) for x in items]
+    )
+    strangers, known = in_pool & stranger & careful, in_pool & ~stranger
+    due = n.share > 0 and n.share * (len(n.log) + 1) - sum(n.log) > 0
+    return [strangers, known] if due else [known, strangers]
 
 
 def _choose(

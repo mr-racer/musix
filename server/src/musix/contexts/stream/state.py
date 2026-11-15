@@ -7,7 +7,8 @@
   listener has not heard yet, the genres already travelled to;
 - today's heard and served tracks (no same-day repeats, spec §6);
 - the profile, the genre centroids, the «Меньше такого» of this session;
-- per candidate (one query): track / artist stats, signals, sound axes."""
+- per candidate (one query): track / artist stats, signals, sound axes, «Поток» serves;
+- the account's sound space (stream_regions) — each track's place in it."""
 
 from __future__ import annotations
 
@@ -20,12 +21,14 @@ import numpy as np
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from musix.contexts.stream import regions
 from musix.contexts.stream.models import stream_genres, taste_profile
 from musix.recsys import policy
 from musix.recsys.features import Account, Cand, SessItem
 from musix.recsys.outcome import weight
 from musix.recsys.replay import Signal, fired_plays
 from musix.recsys.session import GAP, Listen
+from musix.recsys.soundspace import Space
 
 LOCK_DAYS = 1.0  # a «вода» locks its track while its charge is above 50 % (1-day half-life)
 
@@ -36,6 +39,10 @@ class Served:
     pool: str
     at: dt.datetime
     trigger: str | None
+    arms: dict[str, int] | None = None  # the session's knob positions (bandit)
+    arm_propensity: float | None = None
+    compass: int | None = None
+    stranger: bool | None = None
 
 
 @dataclass
@@ -57,6 +64,7 @@ class Snapshot:
     energy_p60: float | None = None
     less_like: set[tuple[str, str]] = field(default_factory=set)
     settings: dict[str, Any] = field(default_factory=dict)
+    space: Space | None = None
 
 
 @dataclass
@@ -67,6 +75,7 @@ class CandRow:
     title: str
     artist_name: str
     last_played: dt.datetime | None
+    shows: int = 0  # times «Поток» served it
 
 
 async def _rows(s: AsyncSession, sql: str, **params: Any) -> list[Any]:
@@ -77,6 +86,7 @@ async def load(
     s: AsyncSession, account: uuid.UUID, session_id: str, now: dt.datetime, tz_offset_min: int
 ) -> Snapshot:
     a = {"a": account}
+    space = await regions.load(s, account)
     g = await _rows(
         s, "SELECT genre, listens, fulls FROM account_genre_stats WHERE account_id = :a", **a
     )
@@ -138,6 +148,7 @@ async def load(
             x.genre,
             weight(x.played_ms, x.duration_ms, "fire" in tags.get(i, ())),
             x.energy,
+            space.snd(x.track_id) if space is not None else None,
         )
         for i, x in enumerate(cur)
     ]
@@ -145,14 +156,27 @@ async def load(
     dec = await _rows(
         s,
         """
-        SELECT track_id, pool, served_at, trigger FROM stream_decisions
+        SELECT track_id, pool, served_at, trigger, arms, arm_propensity, compass, stranger
+        FROM stream_decisions
         WHERE account_id = :a AND session_id = :sid AND served_at > :since
         ORDER BY served_at, id""",
         sid=session_id,
         since=now - dt.timedelta(days=1),
         **a,
     )
-    served = [Served(str(r.track_id), r.pool, r.served_at, r.trigger) for r in dec]
+    served = [
+        Served(
+            str(r.track_id),
+            r.pool,
+            r.served_at,
+            r.trigger,
+            r.arms,
+            r.arm_propensity,
+            r.compass,
+            r.stranger,
+        )
+        for r in dec
+    ]
     heard_since = {x.track_id for x in cur}
     last_heard = cur[-1].at if cur else None
     pending = [
@@ -234,11 +258,16 @@ async def load(
         energy_p60=gen.energy_p60 if gen else None,
         less_like=less,
         settings=dict(settings.get("stream") or {}),
+        space=space,
     )
 
 
 async def candidates(
-    s: AsyncSession, account: uuid.UUID, ids: list[str], now: dt.datetime
+    s: AsyncSession,
+    account: uuid.UUID,
+    ids: list[str],
+    now: dt.datetime,
+    space: Space | None = None,
 ) -> dict[str, CandRow]:
     """Everything the features and the policy need per candidate, in one query."""
     if not ids:
@@ -255,7 +284,8 @@ async def candidates(
                coalesce(st.quick_skips, 0) AS qskips, st.last_played_at,
                coalesce(ast.listens, 0) AS a_listens, coalesce(ast.fulls, 0) AS a_fulls,
                coalesce(ast.quick_skips, 0) AS a_qskips, ast.last_heard_at,
-               coalesce(sg.fires, 0) AS fires, coalesce(sg.waters, 0) AS waters
+               coalesce(sg.fires, 0) AS fires, coalesce(sg.waters, 0) AS waters,
+               coalesce(sv.n, 0) AS shows
         FROM tracks t
         JOIN media_files m ON m.id = t.media_file_id
         LEFT JOIN artists ar ON ar.id = t.primary_artist_id
@@ -267,6 +297,9 @@ async def candidates(
                    FROM taste_signals WHERE account_id = :a AND track_id = ANY(:ids)
                    GROUP BY track_id) sg
                ON sg.track_id = t.id
+        LEFT JOIN (SELECT track_id, count(*) AS n FROM stream_decisions
+                   WHERE account_id = :a AND track_id = ANY(:ids) GROUP BY track_id) sv
+               ON sv.track_id = t.id
         WHERE t.account_id = :a AND t.id = ANY(:ids) AND t.deleted_at IS NULL""",
         a=account,
         ids=[uuid.UUID(i) for i in ids],
@@ -297,6 +330,7 @@ async def candidates(
             a_fulls=r.a_fulls,
             a_quick_skips=r.a_qskips,
             a_days_since=days(r.last_heard_at),
+            snd=space.snd(str(r.id)) if space is not None else None,
         )
         out[c.track] = CandRow(
             c,
@@ -305,5 +339,6 @@ async def candidates(
             r.title,
             r.artist_name,
             r.last_played_at,
+            r.shows,
         )
     return out

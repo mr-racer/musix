@@ -44,3 +44,29 @@ colisten_vectors = sa.Table(
     sa.Column("dim", sa.Integer, nullable=False),
     sa.Column("updated_at", TS, nullable=False),
 )
+stream_regions = sa.Table(
+    "stream_regions",
+    metadata,
+    sa.Column("account_id", U, primary_key=True),
+    sa.Column("track_ids", ARRAY(U), nullable=False),
+    sa.Column("z", sa.LargeBinary, nullable=False),  # float16 (n, dim)
+    sa.Column("regions", sa.LargeBinary, nullable=False),  # int16 (n,)
+    sa.Column("bpm", sa.LargeBinary, nullable=False),  # float32 (n,), NaN unknown
+    sa.Column("vocal", sa.LargeBinary, nullable=False),  # float32 (n,)
+    sa.Column("centroids", sa.LargeBinary, nullable=False),  # float32 (k, dim)
+    sa.Column("dim", sa.Integer, nullable=False),
+    sa.Column("cliff", sa.Float, nullable=False),
+    sa.Column("careful", sa.Float, nullable=False),
+    sa.Column("served_share", ARRAY(sa.Float), nullable=False),
+    sa.Column("updated_at", TS, nullable=False),
+)
+stream_bandit_sessions = sa.Table(
+    "stream_bandit_sessions",
+    metadata,
+    sa.Column("account_id", U, primary_key=True),
+    sa.Column("session_id", sa.Text, primary_key=True),
+    sa.Column("arms", JSONB, nullable=False),
+    sa.Column("reward", sa.Float),
+    sa.Column("length", sa.Integer, nullable=False),
+    sa.Column("closed_at", TS, nullable=False),
+)

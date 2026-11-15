@@ -43,6 +43,21 @@ async def colisten(account_id: str) -> None:
     await jobs.colisten(sessionmaker(), uuid.UUID(account_id))
 
 
+async def regions(account_id: str) -> int:
+    """The account's sound space for «Микс» (mix-learning §5.2); the region count."""
+    from musix.contexts.stream import regions as RG
+
+    sp = await RG.build(sessionmaker(), uuid.UUID(account_id))
+    return 0 if sp is None else sp.k
+
+
+async def bandit(timestamp: int) -> int:
+    """Every 10 min: «Микс» sessions silent for 30 min → the bandit's statistics."""
+    from musix.contexts.stream import learning
+
+    return await learning.close_sessions(sessionmaker())
+
+
 async def train(timestamp: int | None = None) -> dict[str, float]:
     """Nightly: every account's history replayed → one model; promoted by the rule."""
     import datetime as dt
@@ -106,7 +121,13 @@ async def nightly(timestamp: int) -> int:
     async with sessionmaker()() as s:
         accounts = list(await s.scalars(sa.text("SELECT DISTINCT account_id FROM tracks")))
     for a in accounts:
-        for name in ("stream:genres", "stream:colisten", "stream:profile", "stream:taste_map"):
+        for name in (
+            "stream:regions",
+            "stream:genres",
+            "stream:colisten",
+            "stream:profile",
+            "stream:taste_map",
+        ):
             await _defer(name, a)
     from musix.workers.app import app
 
@@ -120,11 +141,14 @@ def register(app: procrastinate.App) -> None:
         ("genres", genres),
         ("colisten", colisten),
         ("taste_map", taste_map),
+        ("regions", regions),
     ):
         app.task(name=f"stream:{name}", queue="default")(fn)
     app.task(name="stream:ai_texts", queue="ai")(ai_texts)
     r = app.task(name="stream:refresh", queue="default")(refresh)
     app.periodic(cron="*/10 * * * *", periodic_id="stream_refresh")(r)
+    b = app.task(name="stream:bandit", queue="default")(bandit)
+    app.periodic(cron="*/10 * * * *", periodic_id="stream_bandit")(b)
     app.task(name="stream:train", queue="default")(train)
     n = app.task(name="stream:nightly", queue="default")(nightly)
     app.periodic(cron="30 3 * * *", periodic_id="stream_nightly")(n)

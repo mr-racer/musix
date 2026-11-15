@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from musix.recsys.features import Account, Cand, SessItem
 from musix.recsys.outcome import outcome, weight
 from musix.recsys.session import GAP, Listen
+from musix.recsys.soundspace import Snd
 
 FIRE_BEFORE, FIRE_AFTER = dt.timedelta(minutes=10), dt.timedelta(hours=6)
 
@@ -35,6 +36,7 @@ class TrackMeta:
     energy: float | None
     axes: dict[str, float]
     added_at: dt.datetime | None
+    snd: Snd | None = None  # from the account's sound space (stream_regions)
 
 
 @dataclass
@@ -101,6 +103,7 @@ class State:
             a_fulls=self.a_full[a] if a else 0,
             a_quick_skips=self.a_skip[a] if a else 0,
             a_days_since=days(self.a_last.get(a)) if a else None,
+            snd=m.snd,
         )
 
     def session(self, now: dt.datetime) -> list[SessItem]:
@@ -123,6 +126,7 @@ class State:
                 m.genre,
                 weight(x.played_ms, x.duration_ms, fired),
                 m.energy,
+                m.snd,
             )
         )
         self.sess_last = x.at

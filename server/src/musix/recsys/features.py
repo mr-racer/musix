@@ -5,7 +5,11 @@ candidates, and letting it in inflated the offline AUC. No track, artist or user
 the model learns HOW people listen, not WHAT, so one model serves every account.
 
 Definitions are the offline study's (`tools/recsys-eval` replay), smoothed toward the
-account's own completion prior."""
+account's own completion prior.
+
+The five `s_*` features (mix-learning design §5.1) describe the move from the session to
+the candidate in the account's sound space: they stay last, so a model trained before
+them still reads its own columns (`train.Model` cuts the matrix to its width)."""
 
 from __future__ import annotations
 
@@ -13,6 +17,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from musix.recsys.soundspace import Snd, bpm_delta, ema_point, jump
 
 NEVER = 999.0  # days, for "never" (the study's encoding)
 AXES = ("vocal_lead", "spacious", "experimental", "brightness", "acousticness")
@@ -40,6 +46,11 @@ FEATURES: tuple[str, ...] = (
     "energy",
     "energy_dev",
     *(f"ax_{a}" for a in AXES),
+    "s_jump",
+    "s_center",
+    "s_bpm_delta",
+    "s_vocal_delta",
+    "s_new_region",
 )
 
 
@@ -74,6 +85,7 @@ class Cand:
     a_fulls: int = 0
     a_quick_skips: int = 0
     a_days_since: float | None = None
+    snd: Snd | None = None
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,7 @@ class SessItem:
     genre: str
     w: float  # < 0 a skip, > 0 heard well (musix.recsys.outcome.weight)
     energy: float | None
+    snd: Snd | None = None
 
 
 def _nan(v: float | None) -> float:
@@ -101,6 +114,10 @@ def matrix(acc: Account, sess: Sequence[SessItem], cands: Sequence[Cand]) -> np.
     e5 = [x.energy for x in sess[-5:] if x.energy is not None]
     e_mean = float(np.mean(e5)) if e5 else None
     runs: dict[str, int] = {}
+    heard = [x.snd for x in sess if x.w >= 0]  # quick skips do not move the point
+    point = ema_point(heard)
+    last_snd = last.snd if last is not None else None
+    sess_regions = {x.snd.region for x in sess if x.snd is not None}
     out = np.empty((len(cands), len(FEATURES)))
     for i, c in enumerate(cands):
         if c.genre not in runs:
@@ -134,5 +151,20 @@ def matrix(acc: Account, sess: Sequence[SessItem], cands: Sequence[Cand]) -> np.
             _nan(c.energy),
             abs(c.energy - e_mean) if c.energy is not None and e_mean is not None else np.nan,
             *(_nan(c.axes.get(a)) for a in AXES),
+            *_moves(c.snd, last_snd, point, sess_regions),
         )
     return out
+
+
+def _moves(
+    c: Snd | None, last: Snd | None, point: np.ndarray | None, regions: set[int]
+) -> tuple[float, float, float, float, float]:
+    """s_jump, s_center, s_bpm_delta, s_vocal_delta, s_new_region (NaN when unknown)."""
+    if c is None:
+        return (np.nan,) * 5
+    j = jump(c, last) if last is not None else np.nan
+    center = float(np.linalg.norm(c.z - point)) if point is not None else np.nan
+    b = bpm_delta(c.bpm, last.bpm) if last is not None else None
+    v = abs(c.vocal - last.vocal) if last is not None else np.nan
+    new = float(c.region not in regions) if regions else np.nan
+    return j, center, _nan(b), v, new

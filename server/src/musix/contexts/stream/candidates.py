@@ -8,6 +8,7 @@ every source that proposed them (for the reason). Everything is the account's ow
 | CLAP neighbours of the session's and the long-term positives | 150 | the best audio source |
 | co-listen (PPMI-SVD over this account's sessions) | 100 | the best among played tracks |
 | pool samplers: familiar / unplayed / rediscover | 80 each | every preset has candidates |
+| near_new: unplayed by sound near the session point and the compass | 80 | «Микс» only (mix-learning §5.4) |
 """
 
 from __future__ import annotations
@@ -26,8 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from musix.contexts.stream.models import colisten_vectors
 from musix.contexts.stream.state import Snapshot
 from musix.infra.vectors import TRACKS, owned_by
+from musix.recsys.soundspace import Space
 
-B_SESSION, B_AFFINITY, B_CLAP, B_COLISTEN, B_POOL = 100, 100, 150, 100, 80
+B_SESSION, B_AFFINITY, B_CLAP, B_COLISTEN, B_POOL, B_NEAR = 100, 100, 150, 100, 80, 80
+NEAR_LOOK = 300  # nearest tracks looked at per anchor before the played ones drop out
 _colisten_cache: dict[uuid.UUID, tuple[dt.datetime, dict[str, int], np.ndarray]] = {}
 
 
@@ -66,9 +69,14 @@ async def colisten(s: AsyncSession, account: uuid.UUID, positives: list[str], k:
 
 
 async def collect(
-    sm: async_sessionmaker[AsyncSession], q: AsyncQdrantClient, account: uuid.UUID, snap: Snapshot
+    sm: async_sessionmaker[AsyncSession],
+    q: AsyncQdrantClient,
+    account: uuid.UUID,
+    snap: Snapshot,
+    near: list[np.ndarray] | None = None,
 ) -> dict[str, set[str]]:
-    """track id → the sources that proposed it."""
+    """track id → the sources that proposed it. `near`: the sound points (z) the
+    `near_new` source looks around — the session point and the compass — or None."""
     out: dict[str, set[str]] = defaultdict(set)
     a = {"a": account}
     pos = [x.track for x in snap.sess if x.w > 0]
@@ -176,6 +184,27 @@ async def collect(
 
         return sample
 
+    async def near_new(s: AsyncSession) -> list[str]:
+        sp: Space | None = snap.space
+        if not near or sp is None:
+            return []
+        lists = [sp.nearest(z, NEAR_LOOK) for z in near]
+        every = list(dict.fromkeys(t for ls in lists for t in ls))
+        played = set(
+            await _ids(
+                s,
+                """SELECT track_id FROM account_track_stats
+                WHERE account_id = :a AND track_id = ANY(:ids) AND listens > 0""",
+                ids=[uuid.UUID(t) for t in every],
+                **a,
+            )
+        )
+        out: list[str] = []
+        per = B_NEAR // len(lists)
+        for ls in lists:
+            out += [t for t in ls if t not in played and t not in out][:per]
+        return out
+
     pools = (
         (
             "familiar",
@@ -197,10 +226,18 @@ async def collect(
             clap,
             lambda s: colisten(s, account, pos or snap.long_positives, B_COLISTEN),
             *(pool(where) for _, where in pools),
+            near_new,
         ):
             got.append(await fn(s))
     for label, ids in zip(
-        ("session_artist", "artist_affinity", "clap", "colisten", *(f"pool:{n}" for n, _ in pools)),
+        (
+            "session_artist",
+            "artist_affinity",
+            "clap",
+            "colisten",
+            *(f"pool:{n}" for n, _ in pools),
+            "near_new",
+        ),
         got,
         strict=True,
     ):

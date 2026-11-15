@@ -19,8 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from musix.contexts.library.models import tracks
 from musix.contexts.screens import service as screens
 from musix.contexts.stream import candidates as sources
+from musix.contexts.stream import learning, state
 from musix.contexts.stream import schemas as S
-from musix.contexts.stream import state
+from musix.contexts.stream.mix import Mix
 from musix.errors import Invalid, NotFound
 from musix.infra.vectors import TRACKS, owned_by
 from musix.recsys import features, policy, reasons
@@ -88,16 +89,19 @@ async def next_chunk(
     now = dt.datetime.now(dt.UTC)
     async with c.sm() as s:
         snap = await state.load(s, c.account_id, session_id, now, tz_offset_min)
-        props = await sources.collect(c.sm, q, c.account_id, snap)
-        rows = await state.candidates(s, c.account_id, list(props), now)
-        version, model = await ranker(s)
         cat = await presets(s)
+        shares, band, fam, sound = _shares(snap.settings, cat)
+        mix = await _mix(s, c.account_id, snap, fam, rng)
+        props = await sources.collect(
+            c.sm, q, c.account_id, snap, near=mix.near() if mix is not None else None
+        )
+        rows = await state.candidates(s, c.account_id, list(props), now, snap.space)
+        version, model = await ranker(s)
     ids = list(rows)
     if not ids:
         return S.StreamOut(items=[], images={}, model_version=version)
     X = features.matrix(snap.acc, snap.sess, [rows[i].cand for i in ids])
     p = model.predict(X) if model is not None else _heuristic(X)
-    shares, band, fam, sound = _shares(snap.settings, cat)
     items = [
         policy.Item(
             i,
@@ -106,6 +110,9 @@ async def next_chunk(
             rows[i].cand.energy,
             rows[i].pools,
             float(p[k]),
+            snd=rows[i].cand.snd,
+            a_listens=rows[i].cand.a_listens,
+            shows=rows[i].shows,
         )
         for k, i in enumerate(ids)
     ]
@@ -122,6 +129,7 @@ async def next_chunk(
     visited = [d.trigger.split(":", 1)[1] for d in snap.served if d.trigger and ":" in d.trigger]
     excluded = snap.today | snap.locked | set(snap.pending)
     picked: list[tuple[int, policy.Decision, str | None]] = []
+    steer: list[tuple[int | None, bool]] = []  # per pick: the compass region, toward it?
     for k in range(n):
         from_genre = recent[-1].genre if recent else None
         ctx = policy.Ctx(
@@ -138,6 +146,8 @@ async def next_chunk(
             visited=visited,
             less_like=snap.less_like,
             explore=policy.is_explore_slot(len(snap.served) + k),
+            drift=mix.drift() if mix is not None else None,
+            novelty=mix.novelty() if mix is not None else None,
         )
         d = policy.pick(items, ctx, rng)
         if d is None:
@@ -147,6 +157,9 @@ async def next_chunk(
             d = policy.pick(items, ctx, rng) or d  # the same move, now with bridge boosts
         x = items[d.index]
         picked.append((d.index, d, from_genre))
+        if mix is not None:
+            steer.append((mix.compass, mix.toward_compass(x.snd)))
+            mix.advance(x.snd, d.stranger, rng)
         recent.append(policy.Recent(x.track, x.artist, x.genre, None))
         pool_log.append(d.pool)
         excluded.add(x.track)
@@ -172,6 +185,8 @@ async def next_chunk(
             ref_track=ref,
             last_played=r.last_played,
             contrib=None if contrib is None else contrib[j],
+            stranger=bool(d.stranger) and "near_new" in src,
+            toward=bool(steer and steer[j][1]),
         )
         decisions.append(
             {
@@ -191,6 +206,10 @@ async def next_chunk(
                 "reason": why.kind,
                 "model_version": version,
                 "policy_version": policy.POLICY_VERSION,
+                "arms": mix.arms if mix is not None else None,
+                "arm_propensity": mix.arm_propensity if mix is not None else None,
+                "compass": steer[j][0] if steer else None,
+                "stranger": d.stranger,
             }
         )
         out_items.append(
@@ -208,10 +227,12 @@ async def next_chunk(
             await s.execute(
                 sa.text("""
                 INSERT INTO stream_decisions (account_id, session_id, track_id, served_at, pool, sources,
-                    score, top, explore, propensity, trigger, reason, model_version, policy_version)
+                    score, top, explore, propensity, trigger, reason, model_version, policy_version,
+                    arms, arm_propensity, compass, stranger)
                 SELECT * FROM jsonb_to_recordset(:rows) AS x(account_id uuid, session_id text, track_id uuid,
                     served_at timestamptz, pool text, sources text[], score float8, top jsonb, explore bool,
-                    propensity float8, trigger text, reason text, model_version int, policy_version text)"""),
+                    propensity float8, trigger text, reason text, model_version int, policy_version text,
+                    arms jsonb, arm_propensity float8, compass smallint, stranger bool)"""),
                 {"rows": json.dumps(decisions, default=str)},
             )
             await s.commit()
@@ -226,6 +247,25 @@ async def next_chunk(
         familiarity=fam,
         sound=sound,
     )
+
+
+async def _mix(
+    s: AsyncSession,
+    account: uuid.UUID,
+    snap: state.Snapshot,
+    fam: str,
+    rng: np.random.Generator,
+) -> Mix | None:
+    """«Микс» with a sound space: the session keeps the knob positions it started with;
+    a new session asks the bandit. Any other preset — today's «Поток»."""
+    if fam != "mix" or snap.space is None:
+        return None
+    first = next((d for d in snap.served if d.arms), None)
+    if first is not None and first.arms is not None:
+        arms, prop = first.arms, first.arm_propensity
+    else:
+        arms, prop = await learning.arms_for(s, account, rng)
+    return Mix.start(snap, snap.space, arms, prop, rng)
 
 
 async def _attach_clap(
