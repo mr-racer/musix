@@ -1,3 +1,4 @@
+import contextlib
 import datetime as dt
 import uuid
 from typing import Annotated, Any, Literal
@@ -83,9 +84,17 @@ async def start_auth(p: Auth, s: Session, keys: Keys) -> Any:
 
 
 @router.get("/auth/{session_id}", response_model=AuthOut)
-async def poll_auth(session_id: uuid.UUID, p: Auth, s: Session, keys: Keys) -> Any:
+async def poll_auth(
+    session_id: uuid.UUID, p: Auth, s: Session, keys: Keys, request: Request
+) -> Any:
     """One token check per call; poll every couple of seconds while `pending`."""
-    return await yandex.poll_auth(s, keys.fernet, p.account_id, session_id)
+    out = await yandex.poll_auth(s, keys.fernet, p.account_id, session_id)
+    if out.get("status") == "authorized":  # the login improves the library's lyrics
+        with contextlib.suppress(AlreadyEnqueued):
+            await request.app.state.queue.configure_task(
+                "intel:lyrics_upgrade", queueing_lock=f"intel:lyrics_upgrade:{p.account_id}"
+            ).defer_async(account_id=str(p.account_id))
+    return out
 
 
 @router.get("/sources", response_model=list[SourceOut])

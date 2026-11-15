@@ -98,6 +98,54 @@ async def lyrics_backfill() -> int:
     return len(ids)
 
 
+async def lyrics_upgrade(account_id: str | None = None, limit: int | None = None) -> int:
+    """The lyrics upgrade pass (spec lyrics-sources-design §9): every file of the account
+    (or of the library) whose lyrics are missing, below the top rung or cleaned by older
+    rules, one low-priority `intel:lyrics_upgrade_one` each. Queued after a Yandex login;
+    by hand: `procrastinate defer intel:lyrics_upgrade '{"account_id": "…"}'`."""
+    from musix.contexts.library.models import lyrics as lyrics_t
+    from musix.contexts.library.models import tracks
+    from musix.contexts.library.sanitizer import SANITIZER_VERSION
+
+    M, L = media_files.c, lyrics_t.c
+    owned = sa.exists().where(
+        tracks.c.media_file_id == M.id,
+        tracks.c.deleted_at.is_(None),
+        *([tracks.c.account_id == uuid.UUID(account_id)] if account_id else []),
+    )
+    q = (
+        sa.select(M.id)
+        .outerjoin(lyrics_t, L.media_file_id == M.id)
+        .where(
+            M.intel_state == "indexed",
+            owned,
+            sa.or_(L.media_file_id.is_(None), L.tier > 1, L.sanitizer_version < SANITIZER_VERSION),
+        )
+        .order_by(sa.func.coalesce(L.tier, 99).desc(), M.id)  # no lyrics first, then the worst
+        .limit(limit)
+    )
+    async with sessionmaker()() as s:
+        ids: list[uuid.UUID] = list(await s.scalars(q))
+    from musix.workers.app import app
+
+    for mf in ids:
+        task = app.configure_task(
+            "intel:lyrics_upgrade_one",
+            queueing_lock=f"intel:lyrics_upgrade_one:{mf}",
+            priority=-20,
+        )
+        with contextlib.suppress(AlreadyEnqueued):
+            await task.defer_async(media_file_id=str(mf), account_id=account_id)
+    return len(ids)
+
+
+async def lyrics_upgrade_one(media_file_id: str, account_id: str | None = None) -> None:
+    acct = uuid.UUID(account_id) if account_id else None
+    if await pipeline.upgrade_step(sessionmaker(), await qdrant(), uuid.UUID(media_file_id), acct):
+        with contextlib.suppress(AlreadyEnqueued):  # the dense vector of the new text
+            await _defer("intel:embed_text", media_file_id)
+
+
 async def embed(media_file_id: str) -> None:
     mf = uuid.UUID(media_file_id)
     try:
@@ -197,6 +245,8 @@ def register(app: procrastinate.App) -> None:
     app.task(name="intel:lyrics", queue="net", retry=RETRY)(lyrics)
     app.task(name="intel:lyrics_late", queue="net", retry=LATE_RETRY)(lyrics_late)
     app.task(name="intel:lyrics_backfill", queue="default")(lyrics_backfill)
+    app.task(name="intel:lyrics_upgrade", queue="default")(lyrics_upgrade)
+    app.task(name="intel:lyrics_upgrade_one", queue="net", retry=LATE_RETRY)(lyrics_upgrade_one)
     app.task(name="intel:embed", queue="ml", retry=RETRY)(embed)
     app.task(name="intel:embed_text", queue="gpu", retry=GPU_RETRY)(embed_text)
     app.task(name="intel:envelope", queue="media", retry=2)(envelope)

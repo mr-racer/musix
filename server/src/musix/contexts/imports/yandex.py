@@ -177,6 +177,7 @@ async def poll_auth(
         "login": login,
         "expires_at": expires,
         "linked_at": sa.func.now(),
+        "lyrics_ok": None,  # a new login: Yandex is asked for lyrics again
     }
     await s.execute(
         pg_insert(yandex_links)

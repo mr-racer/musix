@@ -74,13 +74,13 @@ async def test_the_lyrics_chain_falls_through_in_order(sm) -> None:  # type: ign
 
     tag = uuid.uuid4().hex[:6]
     chain = tuple(
-        (Source(f"{n}-{tag}", rate=100.0, burst=10), f)
+        (Source(f"{n}-{tag}", rate=100.0, burst=10), f, 2)
         for n, f in (("down", down), ("empty", empty), ("hit", hit))
     )
     got = await online.find(sm, online.Query("Song", "Artist", None, 180.0), chain)
     assert calls == ["down", "empty", "hit"]
     assert got is not None
-    assert (got.source, got.synced_lrc) == ("third", "[00:01.00]Line one")
+    assert (got.source, got.synced_lrc) == ("third", "[00:01.00] Line one")
     async with sm() as s:
         fails = await s.scalar(
             sa.text("select failures from source_health where source = :s"), {"s": f"down-{tag}"}
@@ -110,7 +110,7 @@ async def test_lyrics_the_network_could_not_give_come_later(
         await s.commit()
     answers: list[online.Found | None] = []
 
-    async def find(sm_, q):  # type: ignore[no-untyped-def]
+    async def find(sm_, q, below=online.WORST + 1):  # type: ignore[no-untyped-def]
         if not answers:
             raise Unavailable("lyrics: no source answered")
         return answers.pop()
@@ -207,3 +207,104 @@ async def test_a_song_gets_ready_without_the_gpu_and_its_lyrics_vector_comes_lat
     got = (await q.retrieve(vectors.TRACKS, [str(mf)], with_vectors=True))[0]
     assert {"clap", "bm25", "text"} <= set(got.vector)  # added, nothing dropped
     await q.close()
+
+
+async def test_the_ladder_keeps_the_best_and_skips_what_cannot_beat_it(sm) -> None:  # type: ignore[no-untyped-def]
+    """Spec lyrics-sources-design §5: a source that cannot beat the rung in hand is not
+    asked; a source nobody is logged in to is not a failure; a worse rung never wins."""
+    from musix.infra.ratelimit import NotApplicable
+
+    calls: list[str] = []
+
+    async def no_login(q: online.Query) -> online.Found | None:
+        calls.append("no_login")
+        raise NotApplicable("nobody")
+
+    async def good(q: online.Query) -> online.Found | None:
+        calls.append("good")
+        return online.Found("Sung line", "good", "[00:01.00]Sung line", tier=2)
+
+    async def worse(q: online.Query) -> online.Found | None:
+        calls.append("worse")
+        return online.Found("Other", "worse", tier=7)
+
+    tag = uuid.uuid4().hex[:6]
+    chain = (
+        (Source(f"nl-{tag}", rate=100.0, burst=10), no_login, 1),
+        (Source(f"good-{tag}", rate=100.0, burst=10), good, 2),
+        (Source(f"worse-{tag}", rate=100.0, burst=10), worse, 7),
+    )
+    q = online.Query("Song", "Artist", None, 180.0)
+    got = await online.find(sm, q, chain)
+    assert calls == ["no_login", "good"]  # 7 cannot beat 2: never asked
+    assert got is not None
+    assert (got.source, got.tier) == ("good", 2)
+    async with sm() as s:
+        health = await s.scalar(
+            sa.text("select failures from source_health where source = :s"), {"s": f"nl-{tag}"}
+        )
+    assert not health  # «not logged in» says nothing about the source
+    calls.clear()
+    assert await online.find(sm, q, chain, below=2) is None  # nothing beats the stored rung
+    assert calls == ["no_login"]
+
+
+async def test_a_worse_rung_never_replaces_a_better_one(sm, listener) -> None:  # type: ignore[no-untyped-def]
+    from musix.contexts.library.models import lyrics
+
+    _, _acct, ids = listener
+    async with sm() as s:
+        mf = await s.scalar(sa.select(tracks.c.media_file_id).where(tracks.c.id == ids[0]))
+        await s.execute(sa.delete(lyrics).where(lyrics.c.media_file_id == mf))
+        assert await pipeline.store(s, mf, online.Found("Tag text", "tag", tier=5))
+        assert not await pipeline.store(s, mf, online.Found("Worse", "lyrics.ovh", tier=7))
+        assert not await pipeline.store(s, mf, online.Found("Tag text", "tag", tier=5))
+        assert await pipeline.store(s, mf, online.Found("Yandex", "yandex", "[00:01.00] Y", 1))
+        await s.commit()
+        row = (
+            await s.execute(
+                sa.select(lyrics.c.text, lyrics.c.tier).where(lyrics.c.media_file_id == mf)
+            )
+        ).one()
+    assert (row.text, row.tier) == ("Yandex", 1)
+
+
+async def test_the_upgrade_pass_cleans_and_climbs(
+    sm, settings: Settings, listener, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    from musix.contexts.library.models import lyrics
+
+    _, acct, ids = listener
+    async with sm() as s:
+        mf = await s.scalar(sa.select(tracks.c.media_file_id).where(tracks.c.id == ids[0]))
+        await s.execute(sa.delete(lyrics).where(lyrics.c.media_file_id == mf))
+        await s.execute(
+            sa.insert(lyrics).values(
+                media_file_id=mf,
+                text="(Chorus)\nHello\n你好",
+                source="lrclib",
+                tier=6,
+                sanitizer_version=1,
+            )
+        )
+        await s.commit()
+    asked: list[tuple[int, object]] = []
+
+    async def find(sm_, q, chain=online.CHAIN, below=online.WORST + 1):  # type: ignore[no-untyped-def]
+        asked.append((below, q.account_id))
+        return online.Found("[Куплет 1]\nHello there", "yandex", "[00:01.00] Hello there", 1)
+
+    monkeypatch.setattr(online, "find", find)
+    q = vectors.client(settings.qdrant_url)
+    await vectors.ensure(q)
+    assert await pipeline.upgrade_step(sm, q, mf, acct) is True
+    assert asked == [(6, acct)]  # only rungs better than the stored one, with its login
+    async with sm() as s:
+        row = (
+            await s.execute(
+                sa.select(lyrics.c.text, lyrics.c.tier, lyrics.c.sanitizer_version).where(
+                    lyrics.c.media_file_id == mf
+                )
+            )
+        ).one()
+    assert (row.text, row.tier, row.sanitizer_version) == ("[Куплет 1]\nHello there", 1, 2)

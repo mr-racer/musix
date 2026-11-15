@@ -35,7 +35,7 @@ from musix.contexts.library.models import (
     tracks,
     uploads,
 )
-from musix.contexts.library.sanitizer import sanitize_lyrics
+from musix.contexts.library.sanitizer import SANITIZER_VERSION, sanitize_lyrics
 from musix.contexts.library.slug import slugify, song_key
 from musix.contexts.library.tags import get_metadata, read_embedded_lyrics
 from musix.infra.changelog import notify, record_change
@@ -283,6 +283,9 @@ async def register(
                 media_file_id=media_file_id,
                 text=tags.lyrics,
                 source="tag",
+                tier=5,  # the ladder (spec lyrics-sources-design §5)
+                verified=True,
+                sanitizer_version=SANITIZER_VERSION,
                 sanitized_at=sa.func.now(),
             )
             .on_conflict_do_nothing(index_elements=["media_file_id"])

@@ -10,6 +10,7 @@ same file costs a payload update, not a second pass.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +34,7 @@ from musix.contexts.library.models import (
     track_artists,
     tracks,
 )
+from musix.contexts.library.sanitizer import SANITIZER_VERSION, sanitize_lrc, sanitize_lyrics
 from musix.contexts.sound.rows import queue_row
 from musix.errors import Unavailable
 from musix.infra.changelog import notify, record_change
@@ -60,6 +62,7 @@ class Meta:
     duration_ms: int | None
     artist_ids: list[str]
     lyrics: str | None
+    lyrics_tier: int | None = None
 
 
 async def owners(s: AsyncSession, mf_id: uuid.UUID) -> list[str]:
@@ -84,6 +87,7 @@ async def meta(s: AsyncSession, mf_id: uuid.UUID) -> Meta | None:
                 M.path,
                 albums.c.title.label("album"),
                 lyrics.c.text,
+                lyrics.c.tier,
             )
             .join(media_files, M.id == T.media_file_id)
             .outerjoin(albums, albums.c.id == T.album_id)
@@ -117,6 +121,7 @@ async def meta(s: AsyncSession, mf_id: uuid.UUID) -> Meta | None:
         duration_ms=first.duration_ms,
         artist_ids=[str(a.id) for a in arts],
         lyrics=first.text,
+        lyrics_tier=first.tier,
     )
 
 
@@ -128,28 +133,75 @@ async def set_owners(q: AsyncQdrantClient, mf_id: uuid.UUID, own: list[str]) -> 
 LYRICS_MISS = "lyrics"  # source_fetch_log: every source answered «no lyrics» for this file
 
 
-async def _lookup(sm: SM, mf_id: uuid.UUID, m: Meta) -> bool:
-    """The online chain for one file: stores what it finds, logs a real miss. → found.
-    Raises Unavailable when no source answered (online.find)."""
+async def _query(
+    s: AsyncSession, mf_id: uuid.UUID, m: Meta, account_id: uuid.UUID | None
+) -> online.Query:
+    from musix.contexts.imports.models import yandex_imports
+
+    ytid = await s.scalar(
+        sa.select(yandex_imports.c.yandex_track_id)
+        .where(yandex_imports.c.media_file_id == mf_id)
+        .limit(1)
+    )
+    return online.Query(
+        m.title,
+        m.artist,
+        m.album,
+        (m.duration_ms or 0) / 1000 or None,
+        media_file_id=mf_id,
+        yandex_track_id=ytid,
+        account_id=account_id,
+    )
+
+
+async def store(s: AsyncSession, mf_id: uuid.UUID, found: online.Found) -> bool:
+    """Write an answer by the ladder: a better or equal rung replaces what is stored, a
+    worse one never does — in SQL, so no race between two jobs can break the rule
+    (spec lyrics-sources-design §5). → whether it was written."""
+    values = {
+        "text": found.text,
+        "source": found.source,
+        "synced_lrc": found.synced_lrc,
+        "tier": found.tier,
+        "verified": found.verified,
+        "sanitizer_version": SANITIZER_VERSION,
+        "sanitized_at": sa.func.now(),
+    }
+    ins = pg_insert(lyrics).values(media_file_id=mf_id, **values)
+    res = await s.execute(
+        ins.on_conflict_do_update(
+            index_elements=["media_file_id"],
+            set_=values,
+            where=(lyrics.c.tier >= ins.excluded.tier)
+            & (
+                (lyrics.c.text != ins.excluded.text)
+                | lyrics.c.synced_lrc.is_distinct_from(ins.excluded.synced_lrc)
+                | (lyrics.c.tier != ins.excluded.tier)
+            ),
+        ).returning(lyrics.c.media_file_id)
+    )
+    return res.first() is not None
+
+
+async def _lookup(
+    sm: SM,
+    mf_id: uuid.UUID,
+    m: Meta,
+    below: int = online.WORST + 1,
+    account_id: uuid.UUID | None = None,
+) -> bool:
+    """The online chain for one file: stores what it finds, logs a real miss. → whether
+    the stored lyrics changed. Raises Unavailable when no source answered (online.find)."""
     from musix.contexts.knowledge.models import source_fetch_log
 
-    found = await online.find(
-        sm, online.Query(m.title, m.artist, m.album, (m.duration_ms or 0) / 1000 or None)
-    )
+    async with sm() as s:
+        query = await _query(s, mf_id, m, account_id)
+    found = await online.find(sm, query, below=below)
+    written = False
     async with sm() as s:
         if found:
-            await s.execute(
-                pg_insert(lyrics)
-                .values(
-                    media_file_id=mf_id,
-                    text=found.text,
-                    source=found.source,
-                    synced_lrc=found.synced_lrc,
-                    sanitized_at=sa.func.now(),
-                )
-                .on_conflict_do_nothing(index_elements=["media_file_id"])
-            )
-        else:
+            written = await store(s, mf_id, found)
+        elif below > online.WORST:
             row = {"source": LYRICS_MISS, "key": str(mf_id), "status": "miss"}
             await s.execute(
                 pg_insert(source_fetch_log)
@@ -159,7 +211,7 @@ async def _lookup(sm: SM, mf_id: uuid.UUID, m: Meta) -> bool:
                 )
             )
         await s.commit()
-    return found is not None
+    return written
 
 
 async def lyrics_step(sm: SM, mf_id: uuid.UUID) -> bool:
@@ -175,6 +227,9 @@ async def lyrics_step(sm: SM, mf_id: uuid.UUID) -> bool:
             await _lookup(sm, mf_id, m)
         except Unavailable:
             late = True
+    elif (m.lyrics_tier or online.WORST) > 1:  # the tag's text: a better rung may exist
+        with contextlib.suppress(Unavailable):  # it has lyrics; the upgrade pass asks again
+            await _lookup(sm, mf_id, m, below=m.lyrics_tier or online.WORST)
     async with sm() as s:
         await s.execute(
             sa.update(media_files)
@@ -197,6 +252,13 @@ async def late_lyrics_step(sm: SM, q: AsyncQdrantClient, mf_id: uuid.UUID) -> bo
         return False
     if not await _lookup(sm, mf_id, m):
         return False
+    await refresh_text_vectors(sm, q, mf_id)
+    return True
+
+
+async def refresh_text_vectors(sm: SM, q: AsyncQdrantClient, mf_id: uuid.UUID) -> None:
+    """The lyrics changed: BM25 rebuilt here (the dense vector is `text_step`'s, queued by
+    the caller), and the file's tracks marked changed so players fetch them."""
     async with sm() as s:
         m = await meta(s, mf_id)
     assert m is not None
@@ -220,7 +282,59 @@ async def late_lyrics_step(sm: SM, q: AsyncQdrantClient, mf_id: uuid.UUID) -> bo
         ):
             await record_change(s, acct, "track", tid)
         await s.commit()
-    return True
+
+
+async def upgrade_step(
+    sm: SM, q: AsyncQdrantClient, mf_id: uuid.UUID, account_id: uuid.UUID | None = None
+) -> bool:
+    """One file of the lyrics upgrade pass (spec lyrics-sources-design §9): what is stored
+    is cleaned again by the current rules, then the sources better than its rung are
+    asked. → whether the lyrics changed (the caller then queues the dense vector)."""
+    async with sm() as s:
+        m = await meta(s, mf_id)
+        row = (
+            await s.execute(
+                sa.select(lyrics.c.text, lyrics.c.synced_lrc, lyrics.c.tier).where(
+                    lyrics.c.media_file_id == mf_id
+                )
+            )
+        ).first()
+    if m is None:
+        return False
+    changed = False
+    below = online.WORST + 1
+    if row is not None:
+        text, lrc = sanitize_lyrics(row.text), sanitize_lrc(row.synced_lrc)
+        async with sm() as s:
+            if not text:  # nothing sung was left: the chain starts from the top
+                await s.execute(sa.delete(lyrics).where(lyrics.c.media_file_id == mf_id))
+                changed = True
+            else:
+                changed = (text, lrc) != (row.text, row.synced_lrc)
+                await s.execute(
+                    sa.update(lyrics)
+                    .where(lyrics.c.media_file_id == mf_id)
+                    .values(
+                        text=text,
+                        synced_lrc=lrc,
+                        sanitizer_version=SANITIZER_VERSION,
+                        sanitized_at=sa.func.now(),
+                    )
+                )
+                below = row.tier
+            await s.commit()
+    if below > 1:
+        try:
+            await _lookup(sm, mf_id, m, below=below, account_id=account_id)
+        except Unavailable:
+            if not changed:
+                raise  # no lyrics and no source answered: ask again later
+        async with sm() as s:  # a better rung with the same words re-embeds nothing
+            now = await s.scalar(sa.select(lyrics.c.text).where(lyrics.c.media_file_id == mf_id))
+        changed = now != (row.text if row is not None else None)
+    if changed:
+        await refresh_text_vectors(sm, q, mf_id)
+    return changed
 
 
 async def _prompts(ml: MlClient, key: str, texts: tuple[str, ...]) -> np.ndarray:

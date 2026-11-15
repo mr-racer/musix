@@ -24,6 +24,11 @@ FAILURES_TO_OPEN = 5
 OPEN_FOR = "5 minutes"
 
 
+class NotApplicable(Exception):
+    """The source cannot be asked this time (e.g. nobody is logged in to it): says nothing
+    about its health, so `guard` lets it through without counting a failure."""
+
+
 @dataclass(frozen=True)
 class Source:
     name: str
@@ -107,7 +112,7 @@ async def guard[T](
     await acquire(sm, src)
     try:
         out = await call()
-    except httpx.PoolTimeout:
+    except (httpx.PoolTimeout, NotApplicable):
         raise
     except Exception as e:
         await record(sm, src.name, ok=False, error=f"{type(e).__name__}: {e}")

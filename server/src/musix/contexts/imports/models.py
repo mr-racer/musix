@@ -15,6 +15,7 @@ yandex_links = sa.Table(
     sa.Column("login", sa.Text),
     sa.Column("expires_at", TS),
     sa.Column("linked_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Column("lyrics_ok", sa.Boolean),  # False: Yandex refused this account the lyrics
 )
 yandex_auth = sa.Table(
     "yandex_auth",

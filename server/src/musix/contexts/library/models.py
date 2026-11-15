@@ -69,6 +69,21 @@ lyrics = sa.Table(
     sa.Column("language", sa.Text),
     sa.Column("synced_lrc", sa.Text),
     sa.Column("sanitized_at", TS),
+    # the quality ladder (spec lyrics-sources-design §5): lower is better
+    sa.Column("tier", sa.SmallInteger, nullable=False, server_default="8"),
+    sa.Column("verified", sa.Boolean, nullable=False, server_default="false"),
+    sa.Column("sanitizer_version", sa.SmallInteger, nullable=False, server_default="1"),
+)
+yandex_matches = sa.Table(
+    "yandex_matches",
+    metadata,
+    sa.Column(
+        "media_file_id", U, sa.ForeignKey("media_files.id", ondelete="CASCADE"), primary_key=True
+    ),
+    sa.Column("yandex_track_id", sa.Text),
+    sa.Column("has_sync", sa.Boolean, nullable=False, server_default="false"),
+    sa.Column("has_text", sa.Boolean, nullable=False, server_default="false"),
+    sa.Column("checked_at", TS, nullable=False, server_default=sa.func.now()),
 )
 artists = sa.Table(
     "artists",
