@@ -7,6 +7,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import ru.musixai.app.core.designsystem.motion.FlightKey
+import ru.musixai.app.core.designsystem.motion.flightSpot
 import ru.musixai.app.core.designsystem.control.SongLine
 import ru.musixai.app.core.designsystem.surface.ProvideGlassSource
 import ru.musixai.app.core.designsystem.surface.glassSource
@@ -192,7 +194,10 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
                     // the cover goes all the way into the bar, opaque; the words or the sound fade in the last steps,
                     // where the bar's cover takes over
                     alpha = if (!fold.seamless && k > 0.9f) 1f - (k - 0.9f) / 0.1f else 1f
-                }) {
+                }.then(
+                    // the album opened from here comes out of this very cover and folds back into it
+                    if (side == Side.Cover) Modifier.flightSpot(FlightKey.playerCover, radius = 10.dp) else Modifier,
+                )) {
                     Stage(
                         StageInput(p.queue, p.index, p.isPlaying, side, blocked, loading = p.buffering && !p.isPlaying), turn, geo.cover, light,
                         art = { vm.stageArt(it.trackId) },

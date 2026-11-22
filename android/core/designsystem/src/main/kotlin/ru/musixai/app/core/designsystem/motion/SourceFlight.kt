@@ -80,6 +80,12 @@ object FlightKey {
     fun albumTitle(id: String): Any = Key("album.title", id)
     fun artistPhoto(id: String): Any = Key("artist.photo", id)
     fun artistName(id: String): Any = Key("artist.name", id)
+    /**
+     * The open player's cover, whatever its album: the album opened from the player comes out of it and
+     * goes back into it. Its own key, not the album's — a cover of the same album elsewhere (the axis
+     * under the player) keeps its own spot.
+     */
+    val playerCover: Any = Key("player.cover", "")
     private data class Key(val what: String, val id: String)
 }
 

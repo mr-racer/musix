@@ -26,7 +26,7 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
-data class QueueEntry(val index: Int, val trackId: String, val title: String, val artist: String, val artUri: String?)
+data class QueueEntry(val index: Int, val trackId: String, val title: String, val artist: String, val artUri: String?, val albumId: String? = null)
 
 data class PlayerState(
     val connected: Boolean = false,
@@ -139,7 +139,7 @@ class PlayerController @Inject constructor(@ApplicationContext private val ctx: 
     }
 
     private fun MediaItem.entry(i: Int) = QueueEntry(i, mediaId, mediaMetadata.title?.toString().orEmpty(),
-        mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.artworkUri?.toString())
+        mediaMetadata.artist?.toString().orEmpty(), mediaMetadata.artworkUri?.toString(), mediaMetadata.albumTitle?.toString())
 
     private fun send(action: String, args: Bundle = Bundle.EMPTY) {
         connect()

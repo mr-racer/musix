@@ -44,6 +44,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.content.ProgressiveImage
 import ru.musixai.app.core.designsystem.content.Skel
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
@@ -110,8 +111,12 @@ internal fun FrameArt(ui: ArtistUi?, fx: () -> Float, modifier: Modifier = Modif
             .background(page),
     ) {
         if (photo != null) {
-            AsyncImage(photo.url(1024), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = PhotoAlign,
-                colorFilter = if (light) LightPhoto else null)
+            // the blurhash at once (with a light passing over it), then 256, then 1024 — each fading in
+            ProgressiveImage(
+                photo.url(256), photo.url(1024), Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop, alignment = PhotoAlign,
+                colorFilter = if (light) LightPhoto else null, hash = photo.blurhash,
+            )
             // the lower half, blurred: the words stand on it
             val soft = photo.bg
             val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -122,14 +127,18 @@ internal fun FrameArt(ui: ArtistUi?, fx: () -> Float, modifier: Modifier = Modif
                         drawRect(Brush.verticalGradient(0.5f to Color.Transparent, 0.82f to Color.Black), blendMode = BlendMode.DstIn)
                     },
             ) {
-                AsyncImage(
-                    soft ?: photo.url(256), null,
-                    Modifier.fillMaxSize().graphicsLayer { scaleX = 1.1f; scaleY = 1.1f }.then(if (soft == null) Modifier.blur(12.dp) else Modifier),
-                    contentScale = ContentScale.Crop, alignment = PhotoAlign,
-                    colorFilter = if (light) LightPhoto else null,
-                )
+                Box(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.1f; scaleY = 1.1f }.then(if (soft == null) Modifier.blur(12.dp) else Modifier)) {
+                    // fades in over the photo as it comes, never pops
+                    ProgressiveImage(
+                        soft ?: photo.url(256), null, Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop, alignment = PhotoAlign,
+                        colorFilter = if (light) LightPhoto else null, placeholder = false,
+                    )
+                }
             }
         }
+        // the page still loading: the frame breathes a soft light instead of standing black
+        else if (ui == null) ProgressiveImage(null, null, Modifier.fillMaxSize())
         // the shade: a touch at the top (the status bar), the page's dark colour under the words
         Box(Modifier.fillMaxSize().graphicsLayer { alpha = fx() }.drawWithContent {
             drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.38f), 1f to Color.Transparent, startY = 0f, endY = 104.dp.toPx()))

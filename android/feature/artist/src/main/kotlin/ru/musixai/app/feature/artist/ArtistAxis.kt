@@ -38,11 +38,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.content.ProgressiveImage
 import ru.musixai.app.core.designsystem.motion.FlightKey
 import ru.musixai.app.core.designsystem.motion.FlightKind
+import ru.musixai.app.core.designsystem.motion.LocalFlightSources
 import ru.musixai.app.core.designsystem.motion.flightSpot
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.motion.springOf
@@ -180,7 +183,7 @@ private class WaterQueue {
 }
 
 private val Water = CubicBezierEasing(0.3f, 0.7f, 0.2f, 1f)
-private fun greyMatrix(dark: Boolean): ColorMatrix {
+internal fun greyMatrix(dark: Boolean): ColorMatrix {
     // grayscale(1) brightness(.7) contrast(.9) on dark, brightness(1.08) contrast(.82) on light
     val b = if (dark) 0.7f else 1.08f
     val k = if (dark) 0.9f else 0.82f
@@ -188,6 +191,21 @@ private fun greyMatrix(dark: Boolean): ColorMatrix {
     val r = b * k * 0.2126f; val gg = b * k * 0.7152f; val bb = b * k * 0.0722f
     return ColorMatrix(floatArrayOf(r, gg, bb, 0f, off, r, gg, bb, 0f, off, r, gg, bb, 0f, off, 0f, 0f, 0f, 1f, 0f))
 }
+
+/**
+ * The axis's covers in reach of the album (same module): the share each one shows, so an album
+ * flying home greys on the way when its cover is not all colour; and a refill, asked by that flight
+ * as it starts, so the colour rises in the cover again from the bottom once it has landed (the owner,
+ * 2026-11-22: it came back all colour and was cut to its level at once).
+ */
+internal object AxisWater {
+    val shares = HashMap<String, Float>()
+    val refills = mutableStateMapOf<String, Int>()
+    fun refill(id: String) { refills[id] = (refills[id] ?: 0) + 1 }
+}
+
+/** The grey of an unheard cover over the page: how opaque the grey picture is on dark and on light. */
+internal fun greyAlpha(dark: Boolean): Float = if (dark) 0.62f else 0.5f
 
 /** A cover of the axis: the grey picture, the colour risen in it to [Disc.p], the vinyl behind. */
 @Composable
@@ -203,11 +221,33 @@ private fun AxisCover(x: Disc, s: Dp, left: Boolean, level: Level, queue: WaterQ
     val spec = remember { springOf<Float>(0.42f, 0.72f) }
     val grey = remember(dark) { ColorFilter.colorMatrix(greyMatrix(dark)) }
     val small = x.image?.url(256)
-    LaunchedEffect(seen) {
-        if (!seen || rise.value >= p) return@LaunchedEffect
+    val sharp = x.image?.url(with(LocalDensity.current) { s.roundToPx() })
+    val hash = x.image?.blurhash
+    // the colour rises once its picture stands (not over a blank); a cover that never comes rises anyway
+    var ready by remember(x.id) { mutableStateOf(false) }
+    LaunchedEffect(x.id) { delay(1500); ready = true }
+    LaunchedEffect(seen, ready) {
+        if (!seen || !ready || rise.value >= p) return@LaunchedEffect
         delay(queue.delay())
         launch { rise.animateTo(p, tween(700, easing = Water)) }
         if (p >= 1f) { delay(640); check.animateTo(1f, springOf(0.42f, 0.55f)) }
+    }
+    DisposableEffect(x.id, p) {
+        AxisWater.shares[x.id] = p
+        onDispose { if (AxisWater.shares[x.id] == p) AxisWater.shares.remove(x.id) }
+    }
+    // the album flies home into this cover: empty it while it is hidden, fill it once it is shown
+    val sources = LocalFlightSources.current
+    val refill = AxisWater.refills[x.id] ?: 0
+    val asked = remember(x.id) { intArrayOf(refill) }
+    LaunchedEffect(refill) {
+        if (refill == asked[0]) return@LaunchedEffect
+        asked[0] = refill
+        rise.snapTo(0f)
+        val key = FlightKey.albumCover(x.id)
+        if (sources != null) snapshotFlow { sources.isHidden(key) }.first { !it }
+        delay(60)
+        rise.animateTo(p, tween(700, easing = Water))
     }
     Box(
         Modifier.size(s).onGloballyPositioned { co ->
@@ -241,7 +281,7 @@ private fun AxisCover(x: Disc, s: Dp, left: Boolean, level: Level, queue: WaterQ
                     )
                 },
         ) {
-            AsyncImage(small, null, Modifier.fillMaxSize().graphicsLayer { alpha = if (dark) 0.62f else 0.5f }, contentScale = ContentScale.Crop, colorFilter = grey)
+            ProgressiveImage(small, sharp, Modifier.fillMaxSize().graphicsLayer { alpha = greyAlpha(dark) }, colorFilter = grey, hash = hash, onShown = { ready = true })
             if (p > 0f) {
                 // the colour, clipped from the bottom up to the water line
                 Box(Modifier.fillMaxSize().graphicsLayer {
@@ -256,7 +296,7 @@ private fun AxisCover(x: Disc, s: Dp, left: Boolean, level: Level, queue: WaterQ
                         drawRect(Color.White.copy(alpha = 0.9f), Offset(0f, y), Size(size.width, 1.5.dp.toPx()))
                     }
                 }) {
-                    AsyncImage(small, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    ProgressiveImage(small, sharp, Modifier.fillMaxSize(), hash = hash, placeholder = false, onShown = { ready = true })
                 }
             }
             if (p >= 1f) Box(

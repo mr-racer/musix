@@ -30,6 +30,7 @@ import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -125,7 +126,29 @@ class AlbumHost {
     /** How far the page behind has stepped back: 0 = in front, 1 = the album stands over it. */
     val back: Float get() = backAnim.value * pullBack
 
-    fun open(id: String) { request = AlbumRequest(id, ++seq) }
+    /**
+     * Opens album [id]. [from]: the spot it comes out of when no finger came down on one — the
+     * player's cover ([FlightKey.playerCover]): then the album stands *over the player* (the cover
+     * in the player is the album's cover, the leaf unfolds under it) and Back folds it into the
+     * player again, not to the page under it.
+     */
+    fun open(id: String, from: Any? = null) {
+        overPlayer = from == FlightKey.playerCover
+        request = AlbumRequest(id, ++seq, from)
+    }
+
+    /**
+     * The album stands over the open player (it came out of the player's cover): the shell draws the
+     * layer above the player, not under it, until it has closed.
+     */
+    var overPlayer by mutableStateOf(false)
+        internal set
+
+    /** The shell folds the player away at once (it is out of sight under the album). */
+    var releasePlayer: () -> Unit = {}
+
+    /** The listener goes elsewhere from an album over the player (the artist): the player under it is let go. */
+    internal fun leavePlayer() { if (overPlayer) releasePlayer() }
 
     internal var closeAsk by mutableIntStateOf(0)
 
@@ -133,7 +156,7 @@ class AlbumHost {
     fun close() { if (isOpen) closeAsk++ }
 }
 
-internal data class AlbumRequest(val id: String, val n: Int)
+internal data class AlbumRequest(val id: String, val n: Int, val from: Any? = null)
 
 val LocalAlbums = staticCompositionLocalOf<AlbumHost?> { null }
 
@@ -213,6 +236,10 @@ private class Envelope {
     var to: () -> Rect? = { null }  // root
     var flying by mutableStateOf(false)
     var closing by mutableStateOf(false)
+    /** The cover's alpha as the flight home started (dimmed by the scroll): it clears on the way, no jump. */
+    var a0 = 1f
+    /** Flying home into a cover that is not all colour: it greys on the way (its colour rises again there). */
+    var grey by mutableStateOf(false)
     var h0 = 1f
     val hinge = Animatable(1f)
     var pull by mutableFloatStateOf(0f)
@@ -221,7 +248,7 @@ private class Envelope {
     val reveal = Animatable(1f)
     val fade = Animatable(1f)
     var sink by mutableFloatStateOf(0f)
-    var source: FlightSpot? = null  // the picture that flew in, drawn under the cover until it loads
+    var source by mutableStateOf<FlightSpot?>(null)  // the picture that flew in, drawn under the cover until it loads
         private set
 
     /** Draws [s] under the cover, keeping its picture even if its page goes. */
@@ -247,7 +274,14 @@ private class Envelope {
         return Rect(Offset(slot.left + c * (1f - s) / 2f, slot.top), androidx.compose.ui.geometry.Size(c * s, c * s))
     }
 
-    fun coverAlpha(): Float = if (flying || pull > 0.5f) 1f else 1f - 0.6f * dim()
+    fun coverAlpha(): Float = when {
+        flying && closing -> a0 + (1f - a0) * smooth(fly.value / 0.45f)
+        flying || pull > 0.5f -> 1f
+        else -> 1f - 0.6f * dim()
+    }
+
+    /** How grey the cover flying home is: over the second half of the way, all grey as it lands. */
+    fun greyness(): Float = if (grey && closing) smooth((fly.value - 0.2f) / 0.65f) else 0f
 
     /** The cover's corner on screen: a source's 8 dp flying into the slot's 10 and back. */
     fun radius(): Float = if (flying) { val t = fly.value; if (closing) r0 + (rs - r0) * t else rs + (r0 - rs) * t } else r0
@@ -297,17 +331,36 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
     val locals = rememberFlightLocals()
     var closeJob by remember { mutableStateOf<Job?>(null) }
 
-    fun finish() {
+    fun finish(reopen: Boolean = false) {
         val e = entry
         if (e is Entry.Picture) sources?.show(e.key)
         if (e is Entry.Word) sources?.show(e.key)
         shown?.let { sources?.show(LeafTitle(it)) }
         shown = null
         entry = Entry.None
-        env.flying = false; env.closing = false; env.pull = 0f; env.sink = 0f; env.holdSource(null)
+        env.flying = false; env.closing = false; env.grey = false; env.pull = 0f; env.sink = 0f; env.holdSource(null)
         host.pullBack = 1f
         host.isOpen = false
+        // closed: the layer goes back under the player (a new album keeps the place its open() gave it)
+        if (!reopen) host.overPlayer = false
         scope.launch { env.fade.snapTo(1f); env.hinge.snapTo(1f); host.backAnim.snapTo(0f) }
+    }
+
+    /**
+     * The cover's flight home into [spot]: one spring, from wherever the cover is now (pulled down,
+     * dimmed by the scroll — it clears on the way) to where the spot stands, its corner to the spot's.
+     */
+    suspend fun land(spot: FlightSpot, velocity: Float, grey: Boolean = false) {
+        env.from = env.cover().translate(env.origin)
+        env.to = { spot.rect() }
+        env.rs = spot.radius.takeIf { it > 0f } ?: with(density) { 8.dp.toPx() }
+        env.h0 = env.leafOpen()
+        env.a0 = env.coverAlpha()
+        env.grey = grey
+        env.closing = true
+        env.flying = true
+        env.fly.snapTo(0f)
+        env.fly.animateTo(1f, EnvelopeSprings.flight(), initialVelocity = (velocity / 900f).coerceAtLeast(0f))
     }
 
     /** Back into where it came from; [into] overrides the way (the artist's axis). */
@@ -324,6 +377,9 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         closeJob?.cancel()
         closeJob = scope.launch {
             if (reduced || sources == null || sources.still) { finish(); return@launch }
+            // the leaf's scroll goes home with the cover: closed deep in the songs, the leaf comes back
+            // down under the cover as it folds into it, instead of folding off the top of the screen
+            if (scroll.value > 0) launch { scroll.animateScrollTo(0, springOf(0.4f)) }
             when (e) {
                 is Entry.Picture -> {
                     // the target may be a page still being composed (the artist's axis): a few frames
@@ -336,15 +392,13 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
                     val vis = spot?.visible()
                     val full = spot?.rect()
                     if (spot != null && vis != null && full != null && vis.height > full.height * 0.3f) {
-                        env.from = env.cover().translate(env.origin)
-                        env.to = { spot.rect() }
-                        env.rs = spot.radius.takeIf { it > 0f } ?: with(density) { 8.dp.toPx() }
-                        env.h0 = env.leafOpen()
-                        env.closing = true
-                        env.flying = true
-                        env.fly.snapTo(0f)
+                        // into a cover of the axis that is not all colour: the cover greys on the way, and
+                        // the axis fills it again from the bottom once it is back (nothing snaps)
+                        val aid = shown
+                        val share = if (aid != null && e.key == FlightKey.albumCover(aid)) AxisWater.shares[aid] else null
+                        if (aid != null && share != null && share > 0f && share < 1f) AxisWater.refill(aid)
                         launch { host.backAnim.animateTo(0f, EnvelopeSprings.flight()) }
-                        env.fly.animateTo(1f, EnvelopeSprings.flight(), initialVelocity = (velocity / 900f).coerceAtLeast(0f))
+                            land(spot, velocity, grey = share != null && share < 1f)
                         finish()
                         return@launch
                     }
@@ -387,11 +441,14 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         val r = req ?: return@LaunchedEffect
         if (shown == r.id && host.isOpen) return@LaunchedEffect
         closeJob?.cancel()
-        if (shown != null) finish()
+        if (shown != null) finish(reopen = true)
         vm.load(r.id)
         val s = sources
-        val pic = s?.pressed(FlightKey.albumCover(r.id))
-        val word = if (pic == null) s?.pressed(FlightKey.albumTitle(r.id)) else null
+        // out of the player (its album's name or its cover): the cover in the player *is* the album's, and the
+        // leaf unfolds under it; on the words or the sound side there is no cover to come out of
+        val fromPlayer = r.from?.let { s?.spot(it) }?.takeIf { it.visible() != null }
+        val pic = fromPlayer ?: s?.pressed(FlightKey.albumCover(r.id))
+        val word = if (pic == null && r.from == null) s?.pressed(FlightKey.albumTitle(r.id)) else null
         entry = when { pic != null -> Entry.Picture(pic.key); word != null -> Entry.Word(word.key); else -> Entry.None }
         shown = r.id
         host.isOpen = true
@@ -546,7 +603,7 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
                     scaleX = s; scaleY = s
                     shape = RoundedCornerShape(CornerSize(env.radius() / s.coerceAtLeast(0.01f)))
                     clip = true
-                    shadowElevation = 22.dp.toPx() * (if (env.flying) 1f else env.coverAlpha())
+                    shadowElevation = 22.dp.toPx() * env.coverAlpha()
                     val i = env.intro.value
                     alpha = env.coverAlpha() * (0.4f + 0.6f * i)
                     if (i < 1f) {
@@ -563,7 +620,16 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
                     val b = spot.picture.size
                     if (b.width > 0) { val k = size.width / b.width; scale(k, k, pivot = Offset.Zero) { drawLayer(spot.picture) } }
                 })
-                ProgressiveImage(a?.image?.url(256), a?.image?.url(1024), Modifier.fillMaxSize())
+                ProgressiveImage(a?.image?.url(256), a?.image?.url(1024), Modifier.fillMaxSize(), hash = a?.image?.blurhash, placeholder = spot == null)
+                // flying home into a cover of the axis not all heard: the axis's own grey comes over it on the
+                // way, so it lands as that cover with its water drained (and the axis fills it again)
+                if (env.grey) {
+                    val greyF = remember(dark) { ColorFilter.colorMatrix(greyMatrix(dark)) }
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = env.greyness() }.background(c.bg)) {
+                        ProgressiveImage(a?.image?.url(256), a?.image?.url(1024), Modifier.fillMaxSize().graphicsLayer { alpha = greyAlpha(dark) },
+                            colorFilter = greyF, placeholder = false)
+                    }
+                }
             }
         }
         // the leaf: it rides with the cover when it goes home, and folds on its hinge
@@ -603,7 +669,10 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
                         minHeight = h - top,
                         glass = src,
                         onArtist = { aid ->
-                            if (currentArtist() == aid) close()
+                            // over the player: the artist's page is under it — the player folds away (unseen)
+                            val over = host.overPlayer
+                            host.leavePlayer()
+                            if (currentArtist() == aid) { if (over) close(into = Entry.Picture(FlightKey.albumCover(id))) else close() }
                             else {
                                 val key = FlightKey.albumCover(id)
                                 val before = sources?.spot(key)

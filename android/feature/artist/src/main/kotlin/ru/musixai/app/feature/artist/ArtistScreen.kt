@@ -52,6 +52,7 @@ import ru.musixai.app.core.data.ArtistRepository
 import ru.musixai.app.core.data.LibraryRepository
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.content.ProgressiveImage
 import ru.musixai.app.core.designsystem.control.GlassPlayButton
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
@@ -261,7 +262,7 @@ fun ArtistRoute(onBack: () -> Unit, onAlbum: (String) -> Unit, vm: ArtistViewMod
         val headOn by remember { derivedStateOf { scroll.value > with(density) { (fh - 96.dp).toPx() } } }
         ScrollHead(headOn, src, veil = c.bg) {
             val u = ui
-            AsyncImage(u?.photo?.url(128), null, Modifier.size(34.dp).clip(CircleShape).background(c.plate), contentScale = ContentScale.Crop)
+            ProgressiveImage(u?.photo?.url(128), null, Modifier.size(34.dp).clip(CircleShape).background(c.plate), hash = u?.photo?.blurhash)
             Column(Modifier.weight(1f)) {
                 Text(u?.name.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = glassInk()))
                 if (u != null) Text("${u.albums.size} ${albumsW(u.albums.size)} · ${u.standing.level.name}", maxLines = 1, overflow = TextOverflow.Ellipsis,

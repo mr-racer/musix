@@ -85,6 +85,8 @@ import ru.musixai.app.feature.artist.ArtistRoute
 import ru.musixai.app.feature.artist.AlbumHost
 import ru.musixai.app.feature.artist.AlbumLayer
 import ru.musixai.app.feature.artist.LocalAlbums
+import ru.musixai.app.core.designsystem.motion.FlightKey
+import androidx.compose.runtime.movableContentOf
 import ru.musixai.app.feature.artist.rememberAlbumHost
 import ru.musixai.app.core.designsystem.motion.FlightLayer
 import ru.musixai.app.core.designsystem.motion.FlightSources
@@ -204,6 +206,19 @@ private fun Shell(vm: AppViewModel) {
     // «что коснулся, то и летит»: the spots of every screen and the flyers over them; the album over the screens
     val sources = remember { FlightSources() }
     val albums = rememberAlbumHost()
+    // the album out of the player folds the player away only when the listener goes on to the artist
+    albums.releasePlayer = { foldScope.launch { fold.snap(true) } }
+    // one album layer, in one of two places (its state goes along): over the screens under the mini player,
+    // or over the open player when it came out of the player's cover — and back folds it into that cover
+    val albumLayer = remember(nav) {
+        movableContentOf {
+            AlbumLayer(
+                albums,
+                currentArtist = { nav.currentBackStackEntry?.takeIf { it.destination.hasRoute(ArtistDest::class) }?.toRoute<ArtistDest>()?.id },
+                onArtist = { nav.navigate(ArtistDest(it)) },
+            )
+        }
+    }
     CompositionLocalProvider(LocalCoverFlight provides flight, LocalToasts provides toasts, LocalPlayerFold provides fold,
         LocalFlightSources provides sources, LocalAlbums provides albums) { SheetHost { Box(Modifier.fillMaxSize().background(MusixTheme.colors.bg).onSizeChanged { fold.height = it.height.toFloat() }) {
         // the page behind the player comes forward as it folds away
@@ -223,11 +238,7 @@ private fun Shell(vm: AppViewModel) {
                     }) {
                         CompositionLocalProvider(LocalStageHeight provides stage) { Routes(nav, albums, openPlayer = openPlayer, install = vm::install) }
                     }
-                    AlbumLayer(
-                        albums,
-                        currentArtist = { nav.currentBackStackEntry?.takeIf { it.destination.hasRoute(ArtistDest::class) }?.toRoute<ArtistDest>()?.id },
-                        onArtist = { nav.navigate(ArtistDest(it)) },
-                    )
+                    if (!albums.overPlayer) albumLayer()
                     ToastHost(toasts, Modifier.align(Alignment.BottomCenter))
                 }
                 Box(Modifier.graphicsLayer {
@@ -257,7 +268,8 @@ private fun Shell(vm: AppViewModel) {
         val playerHolds by remember { derivedStateOf { fold.p.value < 0.5f } }
         // while it is mostly open the player takes every touch; folding away it lets the page have them
         if (playerShown) Box(Modifier.fillMaxSize().then(if (playerHolds) Modifier.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } } else Modifier)) {
-            PredictiveBackHandler(enabled = playerOpen) { progress ->
+            // an album open over the player has the back first
+            PredictiveBackHandler(enabled = playerOpen && !(albums.overPlayer && albums.isOpen)) { progress ->
                 try {
                     fold.grab()
                     progress.collect { fold.p.snapTo(it.progress * 0.35f) }
@@ -267,8 +279,9 @@ private fun Shell(vm: AppViewModel) {
                     throw x
                 }
             }
-            PlayerRoute(fold, onArtist = { foldScope.launch { fold.to(true) }; nav.navigate(ArtistDest(it)) }, onAlbum = { foldScope.launch { fold.to(true) }; albums.open(it) })
+            PlayerRoute(fold, onArtist = { foldScope.launch { fold.to(true) }; nav.navigate(ArtistDest(it)) }, onAlbum = { albums.open(it, from = FlightKey.playerCover) })
         }
+        if (albums.overPlayer) albumLayer()
     } } }
 }
 
