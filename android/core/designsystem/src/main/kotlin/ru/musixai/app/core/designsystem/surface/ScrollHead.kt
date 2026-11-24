@@ -1,5 +1,6 @@
 package ru.musixai.app.core.designsystem.surface
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -109,13 +111,17 @@ fun HeadPlay(playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifie
 /**
  * The page's round back button at the head's height (48 dp — the owner, 2026-11-15: the head and
  * the button must be one size): see-through glass ([GlassTone.Chip]) — a key button, nothing read.
+ * Over the page's picture ([onArt]) it is the dark glass with white ink; once the picture has scrolled
+ * away, the page's own glass. The two blend over 260 ms, never switch in a frame (the owner, 2026-11-24).
  */
 @Composable
 fun HeadButton(icon: ImageVector, description: String, onClick: () -> Unit, source: LayerBackdrop?, modifier: Modifier = Modifier, onArt: Boolean = true) {
+    val reduced = rememberReducedMotion()
+    val art by animateFloatAsState(if (onArt) 1f else 0f, if (reduced) tween(0) else tween(260, easing = FastOutSlowInEasing), label = "art")
     Box(
         modifier.statusBarsPadding().padding(start = 8.dp, top = 8.dp).size(HeadHeight)
             .pressable(role = Press.Icon, onClick = onClick)
-            .liquidGlass(CircleShape, GlassTone.Chip, source = source, onArt = onArt),
+            .liquidGlass({ CircleShape }, GlassTone.Chip, source = source, art = { art }),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, Modifier.size(22.dp), tint = glassInk(onArt)) }
+    ) { Icon(icon, description, Modifier.size(22.dp), tint = lerp(glassInk(false), glassInk(true), art)) }
 }

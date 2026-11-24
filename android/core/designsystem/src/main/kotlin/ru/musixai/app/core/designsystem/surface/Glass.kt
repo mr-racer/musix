@@ -13,6 +13,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
@@ -110,26 +111,36 @@ fun Modifier.liquidGlass(
 ): Modifier = liquidGlass({ shape }, tone, shadow, source, onArt)
 
 /** The same glass with a shape read as it draws — a corner that changes every frame (a morph)
- *  without a recomposition. The lens needs a corner-based shape. */
+ *  without a recomposition. The lens needs a corner-based shape. [art], when given, is read as it
+ *  draws and overrides [onArt]: 0 the page's own glass, 1 the dark glass over artwork, in between a
+ *  blend — a button whose ground changes (the cover scrolls away under it) moves between the two
+ *  instead of switching in one frame (the owner, 2026-11-24). */
 fun Modifier.liquidGlass(
     shape: () -> Shape,
     tone: GlassTone = GlassTone.Chip,
     shadow: Boolean = true,
     source: LayerBackdrop? = null,
     onArt: Boolean = false,
+    art: (() -> Float)? = null,
 ): Modifier = composed {
     // glass laid over artwork stays dark in both themes (the web's `.lg.on-art`)
-    val dark = MusixTheme.isDark || onArt
+    val themeDark = MusixTheme.isDark
+    val dark = themeDark || onArt
     val from = source ?: LocalGlassSource.current
     val reach = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     // without the blur behind it the body has to hide what it would have softened
-    val body = (if (dark) tone.dark else tone.light).let { if (from == null || !reach) it.copy(alpha = (it.alpha + 0.42f).coerceAtMost(0.94f)) else it }
+    fun bodyOf(c: Color) = if (from == null || !reach) c.copy(alpha = (c.alpha + 0.42f).coerceAtMost(0.94f)) else c
+    val fixed = bodyOf(if (dark) tone.dark else tone.light)
+    val plain = bodyOf(if (themeDark) tone.dark else tone.light)
+    val onArtBody = bodyOf(tone.dark)
+    val k: () -> Float = if (art == null) ({ if (dark) 1f else 0f }) else ({ if (themeDark) 1f else art().coerceIn(0f, 1f) })
+    val body: () -> Color = if (art == null) ({ fixed }) else ({ lerpColor(plain, onArtBody, k()) })
     if (from == null) {
         // clipped as before (its content stays inside); the body drawn from the live shape
         val live = object : Shape {
             override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = shape().createOutline(size, layoutDirection, density)
         }
-        this.clip(live).drawBehind { drawOutline(shape().createOutline(size, layoutDirection, this), body) }
+        this.clip(live).drawBehind { drawOutline(shape().createOutline(size, layoutDirection, this), body()) }
     } else {
         this.drawBackdrop(
             backdrop = from,
@@ -140,8 +151,8 @@ fun Modifier.liquidGlass(
                 lens(tone.lensHeight.toPx(), tone.lensAmount.toPx(), depthEffect = !tone.small)
             },
             highlight = { Highlight.Default },
-            shadow = if (shadow) ({ Shadow(radius = 24.dp, color = Color.Black.copy(alpha = if (dark) 0.28f else 0.10f)) }) else null,
-            onDrawSurface = { drawRect(body) },
+            shadow = if (shadow) ({ Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.10f + 0.18f * k())) }) else null,
+            onDrawSurface = { drawRect(body()) },
         )
     }
 }

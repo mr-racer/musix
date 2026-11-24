@@ -6,6 +6,8 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -254,6 +256,25 @@ private class Envelope {
     /** Draws [s] under the cover, keeping its picture even if its page goes. */
     fun holdSource(s: FlightSpot?) { source?.drop(); source = s; s?.hold() }
 
+    /** The spot the cover flies home into: its own picture comes over the cover on the way. */
+    var target by mutableStateOf<FlightSpot?>(null)
+        private set
+
+    fun holdTarget(s: FlightSpot?) { target?.drop(); target = s; s?.hold() }
+
+    /**
+     * How much of the source's own picture lies *over* the cover while it flies out of it: all of it at
+     * the start, none as it lands. A paused player's cover is soft and dimmed; the album's sharp cover
+     * comes out of it on the way instead of replacing it in the first frame (the owner, 2026-11-24).
+     */
+    fun sourceOver(): Float = if (flying && !closing) 1f - smooth(fly.value / 0.85f) else 0f
+
+    /** The same going home: the target's picture (the soft paused cover) comes over the cover before it lands. */
+    fun targetOver(): Float = if (flying && closing) smooth((fly.value - 0.25f) / 0.6f) else 0f
+
+    /** The round close button: it comes with the leaf's words and goes as the cover leaves (never pops). */
+    fun chrome(): Float = if (closing) 1f - smooth(fly.value / 0.4f) else reveal.value
+
     private fun q() = (pull / (height * 0.5f)).coerceIn(0f, 1f)
     private fun dim() = (scroll() / (c * 0.9f)).coerceIn(0f, 1f)
 
@@ -338,7 +359,7 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         shown?.let { sources?.show(LeafTitle(it)) }
         shown = null
         entry = Entry.None
-        env.flying = false; env.closing = false; env.grey = false; env.pull = 0f; env.sink = 0f; env.holdSource(null)
+        env.flying = false; env.closing = false; env.grey = false; env.pull = 0f; env.sink = 0f; env.holdSource(null); env.holdTarget(null)
         host.pullBack = 1f
         host.isOpen = false
         // closed: the layer goes back under the player (a new album keeps the place its open() gave it)
@@ -357,6 +378,7 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         env.h0 = env.leafOpen()
         env.a0 = env.coverAlpha()
         env.grey = grey
+        env.holdTarget(spot)
         env.closing = true
         env.flying = true
         env.fly.snapTo(0f)
@@ -377,9 +399,17 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         closeJob?.cancel()
         closeJob = scope.launch {
             if (reduced || sources == null || sources.still) { finish(); return@launch }
-            // the leaf's scroll goes home with the cover: closed deep in the songs, the leaf comes back
-            // down under the cover as it folds into it, instead of folding off the top of the screen
-            if (scroll.value > 0) launch { scroll.animateScrollTo(0, springOf(0.4f)) }
+            // closed deep in the songs: the leaf first runs back down, quickly, until the cover stands in its
+            // slot again, and only then the cover flies home (the owner, 2026-11-24: folding a scrolled
+            // leaf straight into the cover looked broken). The finger cannot stop it half-way.
+            val d = scroll.value
+            if (d > 0) {
+                val ms = (220 + d / density.density * 0.1f).toInt().coerceAtMost(420)
+                scroll.scroll(MutatePriority.PreventUserInput) {
+                    var prev = d.toFloat()
+                    animate(d.toFloat(), 0f, animationSpec = tween(ms, easing = FastOutSlowInEasing)) { v, _ -> scrollBy(v - prev); prev = v }
+                }
+            }
             when (e) {
                 is Entry.Picture -> {
                     // the target may be a page still being composed (the artist's axis): a few frames
@@ -621,6 +651,17 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
                     if (b.width > 0) { val k = size.width / b.width; scale(k, k, pivot = Offset.Zero) { drawLayer(spot.picture) } }
                 })
                 ProgressiveImage(a?.image?.url(256), a?.image?.url(1024), Modifier.fillMaxSize(), hash = a?.image?.blurhash, placeholder = spot == null)
+                // and over it on the way out: the source as it looked (a paused player's soft cover) clears into the sharp one
+                if (spot != null) Box(Modifier.fillMaxSize().graphicsLayer { alpha = env.sourceOver() }.drawWithContent {
+                    val b = spot.picture.size
+                    if (b.width > 0 && env.sourceOver() > 0.001f) { val k = size.width / b.width; scale(k, k, pivot = Offset.Zero) { drawLayer(spot.picture) } }
+                })
+                // going home: the place it lands in (the soft paused cover) comes over it before it lands
+                val tgt = env.target
+                if (tgt != null && !env.grey) Box(Modifier.fillMaxSize().graphicsLayer { alpha = env.targetOver() }.drawWithContent {
+                    val b = tgt.picture.size
+                    if (b.width > 0 && env.targetOver() > 0.001f) { val k = size.width / b.width; scale(k, k, pivot = Offset.Zero) { drawLayer(tgt.picture) } }
+                })
                 // flying home into a cover of the axis not all heard: the axis's own grey comes over it on the
                 // way, so it lands as that cover with its water drained (and the axis fills it again)
                 if (env.grey) {
@@ -716,7 +757,7 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
             }
             HeadPlay(vm.playing(ps), vm::playAlbum)
         }
-        HeadButton(MusixIcons.ChevronDown, "Закрыть альбом", { close() }, source = src, onArt = !headOn)
+        HeadButton(MusixIcons.ChevronDown, "Закрыть альбом", { close() }, source = src, Modifier.graphicsLayer { alpha = env.chrome() }, onArt = !headOn)
     }
 }
 
