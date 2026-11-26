@@ -1,0 +1,61 @@
+<div id="phone" class="phone" data-theme="dark" data-size="412">
+  <div class="statusbar" aria-hidden="true"><span>9:41</span><span class="sb-icons"><i></i><i></i><b></b></span></div>
+
+  <main class="stage" id="stage">
+    <section class="page lib" id="pgLib" aria-label="Библиотека">
+      <!-- one pane per tab: each keeps its own scroll, the header reads the open one -->
+      <div class="panes" id="panes"></div>
+      <div class="scrub" id="scrub" aria-hidden="true"><i class="scrub-thumb" id="scrubThumb"></i><span class="scrub-label lg deep" id="scrubLabel"></span></div>
+      <div class="pull" id="pull" aria-hidden="true"><span class="lg pull-cap" id="pullCap"></span></div>
+      <header class="lh" id="lh">
+        <i class="lh-veil" aria-hidden="true"></i>
+        <h1 class="lh-title" id="lhTitle">Библиотека</h1>
+        <div class="lh-tabs" id="lhTabs" role="tablist" aria-label="Раздел">
+          <div class="lh-tabs-in" id="lhTabsIn"></div>
+        </div>
+        <div class="lh-tools">
+          <button class="rb lg" id="btnSearch" aria-label="Поиск по библиотеке" data-icon="Search"></button>
+          <button class="rb lg" id="btnMenu" aria-label="Сортировка и вид" aria-haspopup="dialog" data-icon="Bars"></button>
+        </div>
+        <div class="lh-banner" id="lhBanner" hidden></div>
+      </header>
+    </section>
+
+    <!-- what opens from the library: the album («Конверт»), the artist («Кадр»), the playlist (today's screen) -->
+    <section class="page sub" id="pgAlbum" aria-label="Альбом" hidden>
+      <div class="scroller" id="alScroll"><div class="sc-in" id="alIn"></div></div>
+      <button class="rb lg on-art sub-back" id="alBack" aria-label="Назад" data-icon="ChevronLeft"></button>
+    </section>
+    <section class="page sub" id="pgArtist" aria-label="Артист" hidden>
+      <div class="scroller" id="arScroll"><div class="sc-in" id="arIn"></div></div>
+      <button class="rb lg on-art sub-back" id="arBack" aria-label="Назад" data-icon="ChevronLeft"></button>
+    </section>
+    <section class="page sub" id="pgList" aria-label="Плейлист" hidden>
+      <div class="scroller" id="plScroll"><div class="sc-in" id="plIn"></div></div>
+      <button class="rb lg sub-back" id="plBack" aria-label="Назад" data-icon="ChevronLeft"></button>
+    </section>
+
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div class="mini" id="mini" role="button" tabindex="0" aria-label="Открыть плеер"><i class="mini-line"><i></i></i><span class="mini-art" id="miniArt"></span><span class="mini-meta"><b id="miniTitle"></b><small id="miniArtist"></small></span><button class="rb" id="miniPlay" aria-label="Пауза"></button><button class="rb" id="miniNext" aria-label="Следующая" data-icon="Next"></button></div>
+  </main>
+
+  <nav class="tabbar" id="tabbar" aria-label="Разделы">
+    <button class="tab" data-t="home" data-icon="Home">Главная</button>
+    <button class="tab" data-t="assistant" data-icon="Assistant">Ассистент</button>
+    <button class="tab" data-t="library" data-icon="Library" aria-current="page">Библиотека</button>
+    <button class="tab" data-t="quiz" data-icon="Quiz">Игра</button>
+  </nav>
+
+  <!-- search: over the whole phone (the keyboard covers the bottom bar); the field sits above the keyboard -->
+  <section class="search" id="search" aria-label="Поиск" hidden>
+    <div class="search-res" id="searchRes"><div class="sc-in" id="searchIn"></div></div>
+    <div class="search-bar"><label class="search-field lg deep"><span data-icon="Search"></span><input id="searchInput" type="search" placeholder="Альбом, артист или песня" autocomplete="off" enterkeyhint="search"><button class="search-clear" id="searchClear" aria-label="Очистить" data-icon="Close" hidden></button></label><button class="rb lg" id="searchClose" aria-label="Закрыть поиск" data-icon="ChevronDown"></button></div>
+    <div class="kbd" id="kbd" aria-hidden="true"></div>
+  </section>
+
+  <button class="mscrim" id="mscrim" aria-label="Закрыть" tabindex="-1"></button>
+  <div class="menu" id="menu" role="dialog"><div class="menu-in" id="menuIn"></div></div>
+
+  <div class="hchip" id="hchip" aria-hidden="true"><i></i><span></span></div>
+  <div class="gesturebar" aria-hidden="true"></div>
+</div>

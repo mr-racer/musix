@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#0d0d10"><title>MusiX · Библиотека на Android</title><style>/* INLINE_CSS */</style></head>
+<body><div class="review-layout"><aside class="review-panel">
+  <a class="review-brand" href="#phone">MusiX <span>/ Android</span></a>
+  <h1>Библиотека.<br>Коллекция в ладони.</h1>
+  <p class="review-intro">Наверху — только заголовок, вкладки и две стеклянные кнопки. Остальное — жесты: щипок меняет размер плиток, потянуть вниз — поиск, повторное касание вкладки — наверх. Непрослушанные альбомы запечатаны в плёнку.</p>
+  <div class="review-options">
+    <label>Тема<select id="rvTheme"><option value="dark">Тёмная</option><option value="light">Светлая</option></select></label>
+    <label>Экран<select id="rvSize"><option value="360,780">360 × 780</option><option value="412,915" selected>412 × 915</option><option value="448,998">448 × 998</option></select></label>
+  </div>
+  <div class="review-options">
+    <label>Состояние<select id="rvState">
+      <option value="ready">Обычное</option><option value="loading">Загрузка</option><option value="empty">Пусто</option><option value="error">Ошибка и повтор</option>
+      <option value="offline">Нет сети</option><option value="long">Длинные названия</option><option value="nocovers">Без обложек</option>
+      <option value="one">Один элемент</option><option value="thousand">1000 элементов</option></select></label>
+    <label>Шрифт телефона<select id="rvFont"><option value="1">1,0</option><option value="1.2">1,2 (крупный)</option></select></label>
+  </div>
+  <label class="review-toggle"><input type="checkbox" id="rvMotion" checked>Анимации</label>
+  <label class="review-toggle"><input type="checkbox" id="rvHaptic" checked>Показывать паттерн вибрации</label>
+  <div class="review-actions"><button id="rvPinch">Щипок 2 ↔ 3</button><button id="rvPeel">Снять плёнку</button><button id="rvSearch">Поиск</button><button id="rvTop">Наверх</button></div>
+  <p class="review-meter" id="rvMeter"><i></i><span>Кадры: покой</span></p>
+  <p class="review-note">На компьютере щипок — жест трекпада двумя пальцами (или Ctrl + колесо), мышь листает как палец. На телефоне — настоящий щипок, а вибрация идёт через браузер: открой эту страницу в Chrome на Android.</p>
+  <details open><summary>Что нового</summary>
+    <p><b>Шапка в стиле Apple.</b> Крупное «Библиотека» уходит при прокрутке, вкладки поднимаются на его место, стеклянные кнопки остаются. Под шапкой содержимое мягко гаснет, без резкой границы.</p>
+    <p><b>Щипок.</b> Сетка живёт под пальцами, на отпускании встаёт на 2 или 3 колонки, а альбом под пальцами остаётся на месте. Текст растёт вместе с обложкой и в конце перерисовывается чётко.</p>
+    <p><b>Плёнка.</b> Касание запечатанного альбома: уголок тянется, плёнка сходит по диагонали и испаряется, обложка улетает в «Конверт». Открыл и не включил — при возврате плёнка снова натягивается и шлёпается наклейка.</p>
+    <p><b>Ползунок с группой.</b> Пока листаешь, справа появляется ползунок. Возьми его — рядом всплывёт группа: «Часто», «М», «1990-е». В покое его нет.</p>
+    <p><b>Поиск под большим пальцем.</b> Потяни список вниз — поле встанет над клавиатурой. Артист — круг и сирень, альбом — квадрат с краем пластинки и янтарь, песня — нота и бирюза.</p>
+  </details>
+  <details><summary>Вибрация: свои паттерны</summary>
+    <p>Штатные сигналы почти не различаются, поэтому для библиотеки собраны свои — из примитивов Android (<code>VibrationEffect.Composition</code>). Нажми, чтобы почувствовать на телефоне.</p>
+    <div class="vib-list" id="rvVibes"></div>
+  </details>
+  <details><summary>Мелочи</summary>
+    <p>Счётчик во вкладке катится, когда меняется число.</p>
+    <p>Свет на плёнке смещается за пальцем, пока он лежит на обложке.</p>
+    <p>Повторное касание «Библиотеки» в нижней панели — тоже наверх.</p>
+    <p>По календарю и часам в «Статистике» водят пальцем: значение называется на месте, пиковый столбик отвечает вибрацией сильнее.</p>
+    <p>Карточка «Новый плейлист» сама становится окном ввода — не открывает новое поверх.</p>
+  </details>
+  <details><summary>Что здесь сценарий</summary><p>Звука нет. Альбомы, артисты, плейлисты и прослушивания — из замороженного снимка библиотеки от 1 октября (516 альбомов, 72 не слушаны). Страницы альбома, артиста и плейлиста здесь упрощены: в приложении это готовый «Конверт», «Кадр» и нынешний плейлист. Вкладки, кроме «Библиотеки», отвечают подсказкой. Стекло — рецепт web liquid glass v2, на телефоне его делает Kyant.</p></details>
+  <div class="review-bottom"><span>26.11.2026 · предложение</span><span>не принятый экран</span></div>
+</aside><div class="review-stage" id="rvStage"><!-- PHONE --><p class="device-caption">Предложение для просмотра · не принятый экран</p></div></div><script>/* INLINE_JS */</script></body></html>
