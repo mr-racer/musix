@@ -173,6 +173,7 @@ services:
       <<: *server-env
       # bulk LLM calls hold off while an assistant turn runs (infra/llm.turn_lock)
       MUSIX_LLM_YIELD_TO_TURNS: "1"
+      MUSIX_STATIC_TEXT_EDITOR: "apply"
     depends_on: {migrate: {condition: service_completed_successfully}}
 
   # assistant turns: mostly network waits, so several at once; they share the LLM with

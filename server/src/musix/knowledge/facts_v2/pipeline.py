@@ -258,21 +258,30 @@ async def refine_one(
     if not plan["primary"]:
         return rec
 
+    is_ru = (lang_code or "").lower().startswith("ru")
     if scope == "song":
-        subject = P.SONG_SUBJECT.format(lang=lang_name)
+        subject = P.SONG_SUBJECT_RU if is_ru else P.SONG_SUBJECT.format(lang=lang_name)
         title, artist = entity.get("title", ""), entity.get("artist", "")
     else:
-        subject = P.ARTIST_SUBJECT
+        subject = P.ARTIST_SUBJECT_RU if is_ru else P.ARTIST_SUBJECT
         title, artist = "", entity.get("name") or entity.get("artist", "")
 
     focus = "\n\n".join(P.FOCUS[label] for label in plan["focus"])
     cap = max(P.MAX_CHARS.get(label, 220) for label in plan["focus"])
-    name_rule = f'- The artist is written exactly "{artist}". Copy that spelling.' if artist else ""
+    if artist:
+        name_rule = (
+            f'- Имя артиста пишется строго "{artist}". Копируй это написание без изменений.'
+            if is_ru
+            else f'- The artist is written exactly "{artist}". Copy that spelling.'
+        )
+    else:
+        name_rule = ""
+    tpl = P.REFINE_RU if is_ru else P.REFINE
     text = (
         (
             parse_json(
                 await ask(
-                    P.REFINE.format(
+                    tpl.format(
                         subject=subject,
                         focus=focus,
                         lang=lang_name,

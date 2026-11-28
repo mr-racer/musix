@@ -926,7 +926,11 @@ async def vibe(sm: SM, llm: Llm, song_id: uuid.UUID, lang: str) -> str | None:
     if row is None or not window:
         return None
     lang = lang if lang in SV._LANG_NAMES else "en"
-    system = SV._SYSTEM_PROMPT.format(lang_name=SV._LANG_NAMES[lang])
+    system = (
+        SV._SYSTEM_PROMPT_RU
+        if lang == "ru"
+        else SV._SYSTEM_PROMPT.format(lang_name=SV._LANG_NAMES[lang])
+    )
     tags = tag_names(row.sonic_tags)
     payload = {"artist": row.artist or "", "title": row.title, "year": row.year}
     user = SV._build_user_prompt(tags=tags, payload=payload, window=window, lang=lang)
@@ -946,6 +950,10 @@ async def vibe(sm: SM, llm: Llm, song_id: uuid.UUID, lang: str) -> str | None:
             break
         candidate = SV._validate(line, truncate=editor_mode != "apply")
         material = f"{by_key[best]['text']} {payload['artist']} {payload['title']}"
+        if lang == "ru" and candidate:
+            from musix.knowledge import text_quality as tq
+
+            candidate, _ = tq.restore_latin(candidate, material)
         if editor_mode == "apply" and attempt == 0:
             candidate, quality = await prose_repair.edit_persisted(
                 asker(llm, "sonic_vibe"),
