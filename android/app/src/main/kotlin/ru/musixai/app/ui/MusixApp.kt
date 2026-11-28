@@ -326,7 +326,7 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
         } }
         composable<AssistantDest> { Page { AssistantTab(onArtist = { nav.navigate(ArtistDest(it)) }, onAlbum = albums::open) } }
         composable<LibraryDest> { Page {
-            LibraryRoute(onAlbum = albums::open, onPlaylist = { nav.navigate(PlaylistDest(it)) }, stats = { StatsRoute() })
+            LibraryRoute(onAlbum = albums::open, onArtist = { nav.navigate(ArtistDest(it)) }, onPlaylist = { nav.navigate(PlaylistDest(it)) }, stats = { StatsRoute() })
         } }
         composable<QuizDest> { Page { QuizRoute() } }
         composable<SearchDest> { Page { SearchRoute(onArtist = { nav.navigate(ArtistDest(it)) }, onAlbum = albums::open) } }

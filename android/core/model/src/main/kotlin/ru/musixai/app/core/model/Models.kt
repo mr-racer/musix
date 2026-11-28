@@ -130,9 +130,44 @@ data class PlayerContext(
     val plays: Int,
 )
 
-data class AlbumCard(val id: String, val title: String, val artist: String?, val year: Int?, val tracks: Int, val addedAt: Long, val image: Image?, val plays: Int)
+data class AlbumCard(
+    val id: String,
+    val title: String,
+    val artist: String?,
+    val year: Int?,
+    val tracks: Int,
+    val addedAt: Long,
+    val image: Image?,
+    val plays: Int,
+    val genre: String? = null,
+    val clusterId: Int? = null,
+    val lastPlayedAt: Long? = null,
+)
 
-data class LibrarySummary(val counts: Counts, val genres: Int, val plays: Int, val playedMs: Long, val firstAddedAt: Long?, val albumPlays: Map<String, Int>)
+data class ArtistCard(
+    val id: String,
+    val name: String,
+    val sortName: String?,
+    val tracks: Int,
+    val albums: Int,
+    val image: Image?,
+    val plays: Int,
+    val countryCode: String?,
+)
+
+data class LibrarySummary(
+    val counts: Counts,
+    val genres: Int,
+    val plays: Int,
+    val playedMs: Long,
+    val firstAddedAt: Long?,
+    val albumPlays: Map<String, Int>,
+    val albumLast: Map<String, Long> = emptyMap(),
+    val artistPlays: Map<String, Int> = emptyMap(),
+    val albumCluster: Map<String, Int> = emptyMap(),
+    val clusters: Map<Int, String> = emptyMap(),
+    val artistCountry: Map<String, String> = emptyMap(),
+)
 
 data class TopItem(val type: String, val id: String, val name: String, val artist: String?)
 

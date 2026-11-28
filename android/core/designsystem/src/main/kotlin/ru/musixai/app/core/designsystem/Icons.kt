@@ -55,6 +55,9 @@ object MusixIcons {
     val Pause = stroke("pause", "M6 4h4v16H6z", "M14 4h4v16h-4z", filled = setOf(0, 1))
     val Next = stroke("next", "M5 4.5v15l11-7.5z", "M18 4.5v15", filled = setOf(0), width = 2.2f)
     val Prev = stroke("prev", "M19 4.5v15L8 12z", "M6 4.5v15", filled = setOf(0), width = 2.2f)
+    val Menu = stroke("menu", "M4 7h16", "M4 12h16", "M4 17h10", width = 2f)
+    val Refresh = stroke("refresh", "M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6", width = 2f)
+    val MusicNote = stroke("musicNote", "M9 18V5l12-2v13", circle(6f, 18f, 3f), circle(18f, 16f, 3f), width = 1.9f)
     val Close = stroke("close", "M18 6 6 18", "M6 6l12 12", width = 2f)
     val Drag = stroke("drag", "M9 6h.01", "M15 6h.01", "M9 12h.01", "M15 12h.01", "M9 18h.01", "M15 18h.01", width = 3f)
     /** The waveform mark of v1's Lossless badge (viewBox 15×9). */

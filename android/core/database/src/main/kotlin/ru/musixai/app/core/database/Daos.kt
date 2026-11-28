@@ -61,15 +61,28 @@ interface LibraryDao {
     /** Albums with this account's track count; the album artist, else the first track's artist line. */
     @Query("""SELECT a.id, a.title, a.year, a.coverImageId,
               COALESCE((SELECT name FROM artists WHERE id = a.albumArtistId), (SELECT t2.artist FROM tracks t2 WHERE t2.albumId = a.id LIMIT 1)) AS artist,
+              (SELECT t2.genre FROM tracks t2 WHERE t2.albumId = a.id AND t2.genre IS NOT NULL AND t2.genre != '' GROUP BY t2.genre ORDER BY COUNT(*) DESC LIMIT 1) AS genre,
               COUNT(t.id) AS tracks, MAX(t.addedAt) AS addedAt
               FROM albums a JOIN tracks t ON t.albumId = a.id GROUP BY a.id""")
     fun albumRows(): Flow<List<AlbumRow>>
+
+    @Query("""SELECT a.id, a.name, a.sortName, a.imageId,
+              COUNT(DISTINCT ta.trackId) AS tracks,
+              (SELECT COUNT(*) FROM albums al WHERE al.albumArtistId = a.id) AS albums
+              FROM artists a LEFT JOIN track_artists ta ON ta.artistId = a.id
+              GROUP BY a.id HAVING tracks >= 3 OR albums >= 1""")
+    fun artistRows(): Flow<List<LibraryArtistRow>>
+
+    @Query("""SELECT * FROM tracks WHERE lower(title) LIKE '%' || :q || '%' OR lower(artist) LIKE '%' || :q || '%'
+              ORDER BY sortTitle LIMIT :limit""")
+    suspend fun searchTracks(q: String, limit: Int): List<TrackEntity>
 
     @Query("SELECT MIN(year) AS lo, MAX(year) AS hi FROM tracks WHERE year > 0") fun years(): Flow<YearRange?>
 
     // the Android Auto browse tree (phase 8 §2): one-shot reads, newest or biggest first
     @Query("""SELECT a.id, a.title, a.year, a.coverImageId,
               COALESCE((SELECT name FROM artists WHERE id = a.albumArtistId), (SELECT t2.artist FROM tracks t2 WHERE t2.albumId = a.id LIMIT 1)) AS artist,
+              NULL AS genre,
               COUNT(t.id) AS tracks, MAX(t.addedAt) AS addedAt
               FROM albums a JOIN tracks t ON t.albumId = a.id GROUP BY a.id ORDER BY addedAt DESC LIMIT :limit""")
     suspend fun recentAlbums(limit: Int): List<AlbumRow>
@@ -83,7 +96,8 @@ interface LibraryDao {
     @Query("SELECT * FROM albums WHERE id = :id") suspend fun album(id: String): AlbumEntity?
 }
 
-data class AlbumRow(val id: String, val title: String, val year: Int?, val coverImageId: String?, val artist: String?, val tracks: Int, val addedAt: Long)
+data class AlbumRow(val id: String, val title: String, val year: Int?, val coverImageId: String?, val artist: String?, val genre: String?, val tracks: Int, val addedAt: Long)
+data class LibraryArtistRow(val id: String, val name: String, val sortName: String?, val imageId: String?, val tracks: Int, val albums: Int)
 data class YearRange(val lo: Int?, val hi: Int?)
 data class ArtistRow(val id: String, val name: String, val imageId: String?, val tracks: Int)
 
