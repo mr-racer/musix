@@ -17,6 +17,7 @@ const VIBES = {
   Turn:    { name: 'Карта легла', where: 'стопка любимых перелистнулась', comp: [['QUICK_FALL', 0.5, 0], ['TICK', 0.4, 60]], web: [8, 60, 5], fall: 'Tick' },
   Create:  { name: 'Та-дам', where: 'плейлист создан', comp: [['CLICK', 0.6, 0], ['CLICK', 1.0, 70]], web: [8, 70, 14], fall: 'Confirm' },
   Press:   { name: 'Нажатие', where: '«Слушать» и другие действия, которые срабатывают сразу', comp: [['CLICK', 0.7, 0]], web: [8], fall: 'Press' },
+  Page:    { name: 'Перелистнул', where: 'вкладка сменилась свайпом или касанием — мягкий спад и тик, когда страница легла', comp: [['QUICK_FALL', 0.35, 0], ['TICK', 0.3, 34]], web: [6, 34, 4], fall: 'Tick' },
 };
 const hapChip = $('#hchip');
 let hapT = {}, hapTimer = 0;

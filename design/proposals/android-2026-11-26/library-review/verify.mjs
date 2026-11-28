@@ -64,9 +64,45 @@ await step('pinch-to-3', async () => {
   return p.evaluate(() => ({ cls: document.querySelector('.pane[data-k=albums] .wall').className, tw: document.querySelector('.pane[data-k=albums] .wall').style.getPropertyValue('--tw') }));
 });
 await step('pinch-back-to-2', async () => {
-  await p.evaluate(() => document.querySelector('#rvPinch').click());
-  await p.waitForTimeout(1400);
+  await p.evaluate(() => { const w = document.querySelector('.pane[data-k=albums] .wall'); return w.className; });
   return p.evaluate(() => document.querySelector('.pane[data-k=albums] .wall').className);
+});
+await step('pinch-to-4-and-back', async () => {
+  await p.evaluate(() => document.querySelector('#rvPinch').click());
+  await p.waitForTimeout(250); await phoneShot(p, '04a-pinch-3to4-mid');
+  await p.waitForTimeout(1100);
+  await phoneShot(p, '04b-albums-4cols');
+  const c4 = await p.evaluate(() => ({ cls: document.querySelector('.pane[data-k=albums] .wall').className, tx: getComputedStyle(document.querySelector('.pane[data-k=albums] .tile .tx')).display }));
+  await p.evaluate(() => document.querySelector('#rvPinch').click()); await p.waitForTimeout(1300);
+  await p.evaluate(() => document.querySelector('#rvPinch').click()); await p.waitForTimeout(1300);
+  return { c4, back: await p.evaluate(() => document.querySelector('.pane[data-k=albums] .wall').className) };
+});
+await step('chips-jump-to-unheard', async () => {
+  await p.evaluate(() => { document.querySelector('.pane[data-k=albums]').scrollTop = 0; });
+  await p.waitForTimeout(300);
+  await phoneShot(p, '04c-chips-top');
+  const chips = await p.evaluate(() => [...document.querySelectorAll('#lhChipsIn .chip')].map((c) => c.textContent));
+  await p.evaluate(() => [...document.querySelectorAll('#lhChipsIn .chip')].at(-1).click());
+  await p.waitForTimeout(900);
+  await phoneShot(p, '04d-chips-unheard');
+  return { chips, on: await p.evaluate(() => document.querySelector('#lhChipsIn .chip.on')?.textContent), filmsSeen: await p.evaluate(() => document.querySelectorAll('.pane[data-k=albums] .film').length) };
+});
+await step('swipe-tabs-3d', async () => {
+  const b = await p.locator('#phone').boundingBox();
+  const z = b.width / 412;
+  await p.mouse.move(b.x + 330 * z, b.y + 500 * z); await p.mouse.down();
+  for (let i = 1; i <= 8; i++) { await p.mouse.move(b.x + (330 - i * 22) * z, b.y + 500 * z); await p.waitForTimeout(16); }
+  await phoneShot(p, '04e-swipe-mid');
+  const mid = await p.evaluate(() => ({ from: document.querySelector('.pane[data-k=albums]').style.transform, to: document.querySelector('.pane[data-k=artists]').style.transform, ul: document.querySelector('#lhUl').style.transform }));
+  for (let i = 9; i <= 14; i++) { await p.mouse.move(b.x + (330 - i * 22) * z, b.y + 500 * z); await p.waitForTimeout(16); }
+  await p.mouse.up();
+  await p.waitForTimeout(900);
+  await phoneShot(p, '04f-swipe-artists');
+  const tab = await p.evaluate(() => document.querySelector('.lh-tab[aria-selected=true]').dataset.k);
+  await p.evaluate(() => document.querySelector('.lh-tab[data-k=albums]').click());
+  await p.waitForTimeout(900);
+  if (tab !== 'artists') throw new Error('swipe did not change the tab: ' + tab);
+  return { mid, tab };
 });
 await step('pinch-two-fingers-no-drift', async () => {
   // two synthetic fingers come together while both drift 70 px to the right: the wall must not slide sideways

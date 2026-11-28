@@ -2,10 +2,10 @@
    the scrubber, pull-to-search, the search, the menu's content, playlists, the sub-page stubs, statistics. */
 
 /* ---------- the header: a large title that folds; the tabs rise into its line; two glass buttons stay ---------- */
-.lib{--head:128px;--c:0}
-.lh{position:absolute;left:0;right:0;top:0;height:128px;z-index:20;pointer-events:none}
+.lib{--head:128px;--c:0;--chipsH:0px}
+.lh{position:absolute;left:0;right:0;top:0;height:calc(128px + var(--chipsH));z-index:20;pointer-events:none}
 .lh>*{pointer-events:auto}
-.lh-veil{position:absolute;left:0;right:0;top:0;height:calc(128px - var(--c) * 46px + 26px);pointer-events:none;opacity:var(--c);
+.lh-veil{position:absolute;left:0;right:0;top:0;height:calc(128px - var(--c) * 46px + 26px + var(--chipsH));pointer-events:none;opacity:var(--c);
   background:linear-gradient(to bottom,var(--bg) 0,color-mix(in oklab,var(--bg) 92%,transparent) calc(100% - 46px),transparent)}
 .lh-veil::after{content:"";position:absolute;inset:0;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
   -webkit-mask-image:linear-gradient(to bottom,#000 55%,transparent);mask-image:linear-gradient(to bottom,#000 55%,transparent)}
@@ -24,7 +24,24 @@
 .lh-tab small{font:500 calc(11.5px * var(--fs))/1 var(--mono);color:var(--subtle);font-variant-numeric:tabular-nums;display:inline-block;overflow:hidden;height:1.1em}
 .lh-tab small span{display:block}
 .lh-ul{position:absolute;left:0;bottom:5px;height:2.5px;width:100px;border-radius:2px;background:var(--text);transform-origin:0 50%;pointer-events:none}
-.lh-banner{position:absolute;left:var(--pad);right:var(--pad);top:calc(130px - var(--c) * 48px);display:flex;align-items:center;gap:8px;font:500 12.5px var(--sans);color:var(--subtle);
+/* quick jump: the groups of the open sort, a strip of chips that rides with the tabs */
+.lh-chips{position:absolute;left:0;right:0;top:calc(126px - var(--c) * 48px);height:42px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;opacity:0;pointer-events:none;transition:opacity .2s var(--exit);
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(to right,transparent,#000 14px,#000 calc(100% - 26px),transparent)}
+.lh-chips::-webkit-scrollbar{display:none}
+.lh-chips.on{opacity:1;pointer-events:auto;transition:opacity .25s var(--std)}
+.lh-chips-in{display:flex;align-items:center;gap:6px;height:100%;padding:2px 26px 6px var(--pad);width:max-content}
+.chip{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 13px;border-radius:999px;background:rgba(var(--ink),.07);color:var(--muted);font:500 calc(13.5px * var(--fs))/1 var(--sans);white-space:nowrap;
+  transition:background .25s var(--std),color .25s var(--std),transform .25s var(--spring)}
+.chip:active{transform:scale(.94)}
+.chip small{font:400 calc(11.5px * var(--fs))/1 var(--mono);color:var(--subtle);transition:color .25s}
+.chip img{width:18px;height:13px;border-radius:2px;object-fit:cover}
+.chip.on{background:var(--text);color:var(--bg)}
+.chip.on small{color:color-mix(in oklab,var(--bg) 70%,transparent)}
+
+/* the panes turn in depth when the tab changes */
+.panes{perspective:1500px;perspective-origin:50% 40%}
+.pane{backface-visibility:hidden}
+.lh-banner{position:absolute;left:var(--pad);right:var(--pad);top:calc(130px + var(--chipsH) - var(--c) * 48px);display:flex;align-items:center;gap:8px;font:500 12.5px var(--sans);color:var(--subtle);
   padding:7px 12px;border-radius:999px;background:var(--plate);width:max-content;max-width:calc(100% - 2 * var(--pad))}
 .lh-banner i{width:7px;height:7px;border-radius:50%;background:oklch(72% .15 60);flex:none}
 
@@ -53,6 +70,14 @@
 .tile small{display:block;margin-top:2px;font:400 var(--t2)/1.3 var(--sans);color:var(--subtle);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tile small img{width:1.25em;height:.94em;border-radius:2px;vertical-align:-.08em;margin-right:5px;object-fit:cover}
 .wall.c3 .tile .tx{padding-top:7px}
+.tile .tx{opacity:var(--txo,1)}
+/* the mosaic (4 columns): covers only, 2 dp seams, as Photos */
+.wall.c4 .tile .tx{display:none}
+.wall.c4 .tile .cv{box-shadow:none}
+.wall.c4 .sticker{display:none}
+.wall.c4 .film::after{background-size:10px 10px}
+.wall.txin .tile .tx{animation:txIn .36s .12s var(--std) backwards}
+@keyframes txIn{from{opacity:0}}
 .tile.fresh{animation:tileIn .38s var(--std) backwards}
 @keyframes tileIn{from{opacity:0;transform:var(--t0) scale(.96)}}
 
@@ -109,7 +134,7 @@
 @keyframes settleIn{from{opacity:0;transform:translateY(16px)}}
 
 /* ---------- the scrubber: only while scrolling; held, it names the group ---------- */
-.scrub{position:absolute;right:0;top:calc(var(--head) - var(--c) * 46px);bottom:calc(var(--mini) + 6px);width:34px;z-index:19;opacity:0;pointer-events:none;transition:opacity .3s var(--exit)}
+.scrub{position:absolute;right:0;top:calc(var(--head) + var(--chipsH) - var(--c) * 46px);bottom:calc(var(--mini) + 6px);width:34px;z-index:19;opacity:0;pointer-events:none;transition:opacity .3s var(--exit)}
 .scrub.on{opacity:1;pointer-events:auto;transition:opacity .16s var(--std)}
 .scrub-thumb{position:absolute;right:4px;top:0;width:4px;height:46px;border-radius:3px;background:rgba(var(--ink),.32);transition:width .2s var(--spring),right .2s var(--spring),background .2s}
 .scrub.held .scrub-thumb{width:7px;right:5px;background:var(--text)}
@@ -120,7 +145,7 @@
 .scrub.held .scrub-label{opacity:1;transform:none;transition:opacity .18s var(--std),transform .45s var(--spring)}
 
 /* ---------- pull to search: a glass capsule comes down with the finger ---------- */
-.pull{position:absolute;left:0;right:0;top:calc(var(--head) - 6px);height:0;z-index:18;display:flex;justify-content:center;pointer-events:none}
+.pull{position:absolute;left:0;right:0;top:calc(var(--head) + var(--chipsH) - 6px);height:0;z-index:18;display:flex;justify-content:center;pointer-events:none}
 .pull-cap{display:flex;align-items:center;gap:8px;height:40px;padding:0 16px 0 12px;border-radius:999px;font:500 14px var(--sans);opacity:0;transform:translateY(-20px) scale(.6);white-space:nowrap}
 .pull-cap svg.ic{width:18px;height:18px}
 

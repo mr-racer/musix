@@ -49,7 +49,7 @@ function grouped(kind, list) {
     const band = (v) => (v <= 0 ? 5 : v >= th[0] ? 0 : v >= th[1] ? 1 : v >= th[2] ? 2 : v >= th[3] ? 3 : 4);
     const by = [[], [], [], [], [], []];
     for (const x of list) by[band(x.p)].push(x);
-    const range = (b) => (b === 5 ? 'ещё не слушал' : b === 0 ? `${th[0]}+ ${times(th[0])}` : b === 4 ? `1–${Math.max(1, th[3] - 1)}` : `${th[b]}–${th[b - 1] - 1}`);
+    const range = (b) => { if (b === 5) return ''; if (b === 0) return `${th[0]}+ ${times(th[0])}`; const lo = b === 4 ? 1 : th[b], hi = Math.max(lo, th[b - 1] - 1); return lo === hi ? `${lo} ${times(lo)}` : `${lo}–${hi} ${times(hi)}`; };
     by.forEach((items, b) => push('b' + b, (kind === 'albums' ? BANDS_AL : BANDS_AR)[b], items.sort((x, y) => y.p - x.p || (y.last || '').localeCompare(x.last || '')), { sub: range(b) }));
   } else if (sort === 'az') {
     const m = new Map();
@@ -140,7 +140,7 @@ function foldFor(top) { return clamp(top / 48); }
 function onPaneScroll(p) {
   if (p.key !== S.tab) return;
   if (cS.alive) cS.alive = false;
-  if (!cRaf) cRaf = requestAnimationFrame(() => { cRaf = 0; writeC(foldFor(p.el.scrollTop)); walls[p.key]?.render(); });
+  if (!cRaf) cRaf = requestAnimationFrame(() => { cRaf = 0; writeC(foldFor(p.el.scrollTop)); walls[p.key]?.render(); markChip(p.key); });
   scrubOnScroll(p);
 }
 tabsIn.addEventListener('click', (e) => { const t = e.target.closest('.lh-tab'); if (t) openTab(t.dataset.k); });
@@ -160,22 +160,172 @@ function makePane(key) {
 }
 TABS.forEach(([k]) => makePane(k));
 
-function openTab(k) {
-  if (k === S.tab) { panes[k].ds.to(0); return; }                // the tab tapped again: to the top
-  const from = panes[S.tab], to = panes[k];
-  const dir = TABS.findIndex((t) => t[0] === k) > TABS.findIndex((t) => t[0] === S.tab) ? 1 : -1;
-  closeMorph(true);
-  S.tab = k;
-  $$('.lh-tab', tabsIn).forEach((t) => t.setAttribute('aria-selected', t.dataset.k === k));
-  placeUl();
-  from.el.style.pointerEvents = 'none'; to.el.style.pointerEvents = '';
-  to.el.hidden = false;
-  pageFocus(from.el, to.el, { axis: 'x', dir, keep: true });
-  cS.v = cNow; cS.set(foldFor(to.el.scrollTop));
-  $('#btnMenu').classList.toggle('gone', !(k === 'albums' || k === 'artists'));
-  scrub.el.classList.remove('on');
-  if (k === 'stats') statsEnter(panes.stats);
+/* ================= changing tabs: a swipe or a tap — the page turns in depth ================= */
+/* «Глубина»: the page under the finger moves with it and turns a little on its far edge (≤ 14°), going back into
+   the dark; the next one comes from the other side out of the same turn. The header follows the same progress:
+   the underline slides and stretches from tab to tab, the fold and the group chips follow; at the middle the
+   selected tab's colour moves over. One spring for the finger, the fling and a tap (the owner, 2026-11-28:
+   «и не вызывающая прям была, но и выглядело дорого-богато»). */
+const TURN = 14;
+const tabIdx = (k) => TABS.findIndex((t) => t[0] === k);
+const tabBox = (k) => { const t = $(`.lh-tab[data-k="${k}"]`, tabsIn); return t ? { x: t.offsetLeft, w: t.offsetWidth } : { x: 0, w: 60 }; };
+const sw = { on: false, from: null, to: null, dir: 0, p: 0, spring: null, half: false };
+function drawTurn(p) {
+  const W = M.W, d = sw.dir, f = sw.from.el, t = sw.to && sw.to.el;
+  const q = Math.abs(p);
+  f.style.transformOrigin = d > 0 ? '100% 50%' : '0% 50%';
+  f.style.transform = `translateX(${(-d * p * W).toFixed(1)}px) rotateY(${(-d * TURN * p).toFixed(2)}deg) scale(${(1 - 0.04 * q).toFixed(4)})`;
+  f.style.opacity = (1 - 0.45 * q).toFixed(3);
+  if (t) {
+    const r = 1 - p;
+    t.style.transformOrigin = d > 0 ? '0% 50%' : '100% 50%';
+    t.style.transform = `translateX(${(d * r * W).toFixed(1)}px) rotateY(${(d * TURN * r).toFixed(2)}deg) scale(${(1 - 0.04 * r).toFixed(4)})`;
+    t.style.opacity = (1 - 0.45 * r).toFixed(3);
+    const a = tabBox(sw.from.key), b = tabBox(sw.to.key), pp = clamp(p);
+    ulS.x.snap(lerp(a.x, b.x, pp)); ulS.w.snap(lerp(a.w, b.w, pp));
+    // the header keeps the more folded of the two pages while it turns (no half-folded title over a moving page);
+    // after the page has landed it opens or folds to the one that stays
+    writeC(Math.max(foldFor(sw.from.el.scrollTop), foldFor(sw.to.el.scrollTop)));
+    const half = pp > 0.5;
+    if (half !== sw.half) { sw.half = half; selectTab(half ? sw.to.key : sw.from.key); }
+    chipsEl.style.opacity = sw.chipsSame ? '' : Math.abs(1 - 2 * pp).toFixed(3);
+  }
 }
+function selectTab(k) {
+  $$('.lh-tab', tabsIn).forEach((t) => t.setAttribute('aria-selected', t.dataset.k === k));
+  $('#btnMenu').classList.toggle('gone', !(k === 'albums' || k === 'artists'));
+  buildChips(k);
+}
+function beginTurn(dir) {
+  const from = panes[S.tab], to = panes[TABS[tabIdx(S.tab) + dir]?.[0]] || null;
+  closeMorph(true);
+  sw.on = true; sw.from = from; sw.to = to; sw.dir = dir; sw.half = false;
+  if (sw.spring) { sw.spring.alive = false; sw.spring = null; }
+  from.ds.cancel();
+  if (to) {
+    if (to.key === 'stats') statsEnter(to);
+    to.el.style.visibility = ''; to.el.style.pointerEvents = 'none';
+    const ca = (walls[from.key]?.groups?.length || 0) > 1, cb = (walls[to.key]?.groups?.length || 0) > 1;
+    sw.chipsSame = !ca && !cb;
+  }
+  scrub.el.classList.remove('on');
+}
+function endTurn(commit, vel = 0) {
+  const target = commit && sw.to ? 1 : 0;
+  if (target) vib('Page');
+  sw.spring = new Spring(sw.p, SPR(0.42, 0.9), (v) => { sw.p = v; drawTurn(v); });
+  sw.spring.done = () => {
+    const keep = target ? sw.to : sw.from, gone = target ? sw.from : sw.to;
+    for (const x of [sw.from, sw.to]) if (x) { x.el.style.transform = ''; x.el.style.opacity = ''; x.el.style.transformOrigin = ''; }
+    if (gone) { gone.el.style.visibility = 'hidden'; gone.el.style.pointerEvents = 'none'; }
+    keep.el.style.pointerEvents = '';
+    S.tab = keep.key; selectTab(keep.key); placeUl(true); cS.v = cNow; cS.set(foldFor(keep.el.scrollTop));
+    chipsEl.style.opacity = '';
+    sw.on = false; sw.spring = null;
+  };
+  sw.spring.set(target, vel);
+}
+function openTab(k) {
+  if (sw.on) return;
+  if (k === S.tab) { panes[k].ds.to(0); return; }                // the tab tapped again: to the top
+  const dir = tabIdx(k) > tabIdx(S.tab) ? 1 : -1;
+  if (Math.abs(tabIdx(k) - tabIdx(S.tab)) > 1) {                  // a far tab: the turn goes straight to it
+    beginTurn(dir); sw.to.el.style.visibility = 'hidden'; sw.to = panes[k];
+    if (k === 'stats') statsEnter(sw.to);
+    sw.to.el.style.visibility = ''; sw.to.el.style.pointerEvents = 'none';
+  } else beginTurn(dir);
+  if (still()) { sw.p = 1; drawTurn(1); endTurn(true); return; }
+  sw.p = 0; endTurn(true);
+}
+// the finger: a horizontal drag anywhere on the panes that is not a chart, the favourites' stack or the scrubber
+{
+  let g = null;
+  const downs = new Set();
+  panesEl.addEventListener('pointerdown', (e) => {
+    downs.add(e.pointerId);
+    if (downs.size > 1) { if (g && !g.on) g = null; return; }      // a second finger: that is a pinch, not a turn
+    if (e.button > 0 || sw.on || e.target.closest('.cal,.hours,.years,.bars,.fav,.scrub')) { g = null; return; }
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, tk: tracker() };
+  }, true);
+  panesEl.addEventListener('pointermove', (e) => {
+    if (!g || g.id !== e.pointerId) return;
+    const dx = (e.clientX - g.x0) / zoom, dy = (e.clientY - g.y0) / zoom;
+    g.tk.add(e.clientX / zoom, 0);
+    if (!g.on) {
+      if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.3) { if (Math.abs(dy) > 12) g = null; return; }
+      if (panes[S.tab].pinching || downs.size > 1) { g = null; return; }
+      g.on = true; cap(panesEl, e.pointerId);
+      beginTurn(dx < 0 ? 1 : -1);
+      g.slop = Math.sign(dx) * 12;
+    }
+    let p = -(dx - g.slop) * sw.dir / M.W;
+    if (p < 0) p = -rubber(-p, 1, 0.3);                             // back past where it started
+    else if (!sw.to) p = rubber(p, 1, 0.25);                        // no tab that way: the page only gives
+    sw.p = p; drawTurn(p);
+  });
+  const up = (e) => {
+    downs.delete(e.pointerId);
+    if (!g || g.id !== e.pointerId) return;
+    const was = g; g = null;
+    if (!was.on) return;
+    const v = -was.tk.vel().x * sw.dir / M.W;                       // progress per second
+    endTurn(!!sw.to && (sw.p > 0.5 || (sw.p > 0.08 && v > 0.9)) && v > -0.9, v);
+  };
+  panesEl.addEventListener('pointerup', up, true); panesEl.addEventListener('pointercancel', up, true);
+}
+
+/* ================= quick jump: the groups of the open sort as a strip of chips under the tabs ================= */
+const chipsEl = $('#lhChips'), chipsIn = $('#lhChipsIn');
+let chipsFor = null;
+function chipLabel(g, kind) {
+  const flag = g.cc && DATA.flags[g.cc] ? `<img src="${DATA.flags[g.cc]}" alt="">` : '';
+  const n = S.sort[kind] === 'plays' ? `<small>${g.items.length}</small>` : '';
+  return `${flag}${esc(g.name)}${n}`;
+}
+function buildChips(k = S.tab) {
+  const w = walls[k], has = !!(w && w.groups && w.groups.length > 1);
+  lib.style.setProperty('--chipsH', has ? '42px' : '0px');
+  chipsEl.classList.toggle('on', has);
+  if (!has) { chipsFor = null; return; }
+  if (chipsFor === w && chipsIn.childElementCount) return;
+  chipsFor = w;
+  chipsIn.innerHTML = w.groups.map((g, i) => `<button class="chip" data-g="${i}">${chipLabel(g, k)}</button>`).join('');
+  chipsEl.scrollLeft = 0;
+  markChip(k);
+}
+function markChip(k = S.tab) {
+  const w = walls[k], p = panes[k];
+  if (!w || chipsFor !== w) return;
+  const y = p.el.scrollTop - w.top + 128;
+  let gi = 0;
+  const heads = w.L ? w.L.heads : w.heads;
+  if (heads) heads.forEach((h, i) => { if (h.y <= y) gi = i; });
+  const cur = chipsIn.children[gi];
+  if (!cur || cur.classList.contains('on')) return;
+  $$('.chip.on', chipsIn).forEach((c) => c.classList.remove('on'));
+  cur.classList.add('on');
+  revealChip(cur);
+}
+function revealChip(cur) {
+  const sl = chipsEl.scrollLeft, vw = chipsEl.clientWidth, x = cur.offsetLeft, cw = cur.offsetWidth;
+  if (x < sl + 16 || x + cw > sl + vw - 30) chipsEl.scrollTo({ left: Math.max(0, x - 40), behavior: still() ? 'auto' : 'smooth' });
+}
+chipsIn.addEventListener('click', (e) => {
+  const c = e.target.closest('.chip'), k = S.tab, w = walls[k], p = panes[k];
+  if (!c || !w) return;
+  const heads = w.L ? w.L.heads : w.heads, h = heads[+c.dataset.g];
+  if (!h) return;
+  const target = clamp(w.top + h.y - 122, 0, p.el.scrollHeight - p.el.clientHeight), far = Math.abs(target - p.el.scrollTop) > p.el.clientHeight * 2.5;
+  $$('.chip.on', chipsIn).forEach((x) => x.classList.remove('on')); c.classList.add('on'); revealChip(c);
+  if (!far || still()) { p.ds.to(target); return; }
+  // a far jump is a soft cut (the web's rule): the wall dips, the place changes, the group rises into view
+  p.inner.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'forwards' }).onfinish = (a) => {
+    p.el.scrollTop = target; w.render(); writeC(foldFor(target));
+    a.target.cancel?.();
+    p.inner.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.22,.9,.3,1)' });
+  };
+});
+
 
 /* ================= the wall: tiles laid out by hand, windowed; a pinch moves them ================= */
 const measureCtx = document.createElement('canvas').getContext('2d');
@@ -191,6 +341,10 @@ function lines(text, font, w, max) {
 }
 function metrics(cols) {
   const fs = S.fs || 1, W = M.W, pad = M.pad;
+  if (cols === 4) {                                               // the mosaic: no titles, 2 dp seams, almost edge to edge
+    const p4 = 2, g4 = 2, w4 = (W - 2 * p4 - 3 * g4) / 4;
+    return { cols, gx: g4, gy: g4, w: w4, t1: 13 * fs, t2: 11.5 * fs, r: 2, tp: 0, l1: 0, l2: 0, pad: p4, bare: true };
+  }
   const gx = cols === 2 ? 14 : 10, gy = cols === 2 ? 20 : 16;
   const w = (W - 2 * pad - (cols - 1) * gx) / cols;
   const t1 = (cols === 2 ? 15 : 13) * fs, t2 = (cols === 2 ? 13 : 11.5) * fs;
@@ -200,7 +354,7 @@ function metrics(cols) {
 /** a layout of the wall: tiles in rows, and, when the sort has groups that mean something to the eye (letters,
  *  years, genres, months, countries), a quiet heading before each group — the owner, 2026-11-26: «не хватает
  *  небольшого отделения групп друг от друга и указания какая это группа». Pure: the pinch computes the next one. */
-const headed = (kind) => S.sort[kind] !== 'plays';
+const headed = () => true;   // every sort now shows its groups (round 3: «Слушаю чаще» too — the way to the rarely heard)
 function layoutOf(items, groups, cols, kind) {
   const m = metrics(cols), artist = kind === 'artists', f1 = `600 ${m.t1}px Geist`, fs = S.fs || 1;
   const pos = new Array(items.length), heads = [];
@@ -214,8 +368,8 @@ function layoutOf(items, groups, cols, kind) {
       let h = 0;
       for (let j = 0; j < cols && i + j < end; j++) {
         const x = items[i + j];
-        const n = artist ? 1 : lines(x.t, f1, (m.w - 4) * 1.03, 2);   // the CSS tracking is −0.012em: the canvas measures a hair wider
-        h = Math.max(h, m.w + m.tp + n * m.l1 + 2 + m.l2);
+        const n = artist || m.bare ? 1 : lines(x.t, f1, (m.w - 4) * 1.03, 2);   // the CSS tracking is −0.012em: the canvas measures a hair wider
+        h = Math.max(h, m.bare ? m.w : m.w + m.tp + n * m.l1 + 2 + m.l2);
       }
       for (let j = 0; j < cols && i + j < end; j++) pos[i + j] = { x: m.pad + j * (m.w + m.gx), y, w: m.w, h };
       y += h + m.gy;
@@ -225,7 +379,7 @@ function layoutOf(items, groups, cols, kind) {
 }
 function headHTML(g, kind) {
   const flag = g.cc && DATA.flags[g.cc] ? `<img src="${DATA.flags[g.cc]}" alt="">` : '';
-  return `${flag}<b>${esc(g.name)}</b><small>${g.items.length}</small>`;
+  return `${flag}<b>${esc(g.name)}</b><small>${g.sub ? esc(g.sub) + ' · ' : ''}${g.items.length}</small>`;
 }
 
 class Wall {
@@ -239,7 +393,7 @@ class Wall {
   get cols() { return S.cols[this.kind]; }
   layout(cols = this.cols) {
     const L = this.L = layoutOf(this.items, this.groups, cols, this.kind), m = this.m = L.m;
-    this.el.classList.toggle('c3', cols === 3); this.el.classList.toggle('c2', cols === 2);
+    this.el.classList.toggle('c3', cols === 3); this.el.classList.toggle('c2', cols === 2); this.el.classList.toggle('c4', cols === 4);
     this.el.style.setProperty('--tw', m.w + 'px'); this.el.style.setProperty('--r', m.r + 'px');
     this.el.style.setProperty('--t1', m.t1 + 'px'); this.el.style.setProperty('--t2', m.t2 + 'px');
     this.pos = L.pos;
@@ -367,16 +521,19 @@ function buildCollection(kind, { settle = false } = {}) {
   const p = panes[kind], list = itemsOf(kind);
   p.inner.innerHTML = '';
   p.el.classList.toggle('banner', S.state === 'offline');
+  p.inner.style.paddingTop = '';
   setCount(kind, list ? list.length : null);
-  if (list == null) { p.inner.append(skeleton(kind)); walls[kind] = null; return; }
-  if (!list.length) { p.inner.append(stateBox(kind)); walls[kind] = null; return; }
+  if (list == null) { p.inner.append(skeleton(kind)); walls[kind] = null; if (kind === S.tab) buildChips(kind); return; }
+  if (!list.length) { p.inner.append(stateBox(kind)); walls[kind] = null; if (kind === S.tab) buildChips(kind); return; }
   const { items, groups } = grouped(kind, list);
+  p.inner.style.paddingTop = `calc(var(--head) + ${(groups.length > 1 ? 42 : 0) + (S.state === 'offline' ? 40 : 0)}px)`;
   const w = S.view[kind] === 'rows' ? new Rows(p, kind) : new Wall(p, kind);
   walls[kind] = w;
   p.inner.append(w.el);
   w.set(items, groups);
   w.top = w.el.offsetTop;
   w.render();
+  if (kind === S.tab) buildChips(kind);
   if (settle && !still()) w.el.classList.add('settle-in');
   else if (!still() && !p.entered) {
     // tiles stand on their own transform: the ladder moves them with the separate `translate`
@@ -477,41 +634,52 @@ function activate(kind, t) {
 }
 
 /* ---- the pinch, as in Apple Photos: the wall never slides sideways under the fingers. Every tile travels on
-   its own line from its place in the current layout to its place in the next one (2 ↔ 3 columns), growing or
-   shrinking to the next width, so both edges of the screen stay filled all the way; the point under the fingers
-   keeps its height on the screen. Let go past 40 % and it settles on the new count, else it goes back. ---- */
+   its own line from its place in the current layout to its place in the next one, growing or shrinking to the
+   next width, so both edges of the screen stay filled all the way; the point under the fingers keeps its height.
+   Three steps: 2 → 3 with titles, 4 — a dense mosaic without titles (the owner, 2026-11-28: «как в Фото, единый
+   ряд плитки»). Fingers together — one step denser, apart — one step larger; past the last step the tiles only
+   give a little in place. Let go past 40 % and it settles on the new count, else it goes back. ---- */
 function beginPinch(w, [a, b], wheel = false) {
   const wb = box(w.el), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const c0 = w.cols, c1 = c0 === 2 ? 3 : 2;
-  const B = layoutOf(w.items, w.groups, c1, w.kind);
-  const f = { x: mid.x - wb.x, y: mid.y - wb.y };
-  const an = w.at(f.x, f.y), A0 = w.pos[an], B0 = B.pos[an], k = B0.w / A0.w;
-  const shift = A0.y - B0.y + (f.y - A0.y) * (1 - k);
-  w.mix = { B, shift, p: 0 };
-  w.render(300);
-  return { w, wheel, c0, c1, ratio: B.m.w / w.m.w, d0: Math.max(40, Math.hypot(a.x - b.x, a.y - b.y)), sv: 1, half: false, prog: 0 };
+  const f = { x: mid.x - wb.x, y: mid.y - wb.y }, an = w.at(f.x, f.y);
+  const mk = (c) => {
+    if (c < 2 || c > 4) return null;
+    const B = layoutOf(w.items, w.groups, c, w.kind), A0 = w.pos[an], B0 = B.pos[an], k = B0.w / A0.w;
+    return { B, shift: A0.y - B0.y + (f.y - A0.y) * (1 - k), ratio: k, p: 0 };
+  };
+  w.p.pinching = true;
+  return { w, wheel, inM: mk(w.cols + 1), outM: mk(w.cols - 1), self: { B: w.L, shift: 0, ratio: 1, p: 0 },
+    d0: Math.max(40, Math.hypot(a.x - b.x, a.y - b.y)), sv: 1, half: false, prog: 0, dir: 0 };
 }
 function setMix(w, p) {
   w.mix.p = p;
   for (const [i, t] of w.tiles) w.mixPlace(t, i);
+  w.el.style.setProperty('--txo', w.mix.B.cols === 4 && w.cols !== 4 ? (1 - clamp(p * 1.6)).toFixed(3) : '1');
 }
 function movePinch(P, pts) {
   const s = pts ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) / P.d0 : P.sv;
-  let prog = (1 - s) / (1 - P.ratio);                            // 0 — as it was, 1 — the next layout
-  if (prog < 0) prog = -rubber(-prog, 1, 0.22);                  // past either end the wall resists
-  if (prog > 1) prog = 1 + rubber(prog - 1, 1, 0.22);
-  P.prog = prog;
-  const half = prog > 0.45;
-  if (half !== P.half) { P.half = half; vib('Notch'); }
-  setMix(P.w, prog);
-  P.w.render(300);
+  const dir = s < 1 ? 1 : -1, m = dir > 0 ? P.inM : P.outM, w = P.w;
+  if (dir !== P.dir) { P.dir = dir; P.half = false; if (w.mix) setMix(w, 0); w.mix = m || P.self; w.render(300); }
+  let prog;
+  if (!m) prog = -Math.min(0.25, Math.abs(1 - s) * 0.8);            // no further step: the tiles give in place
+  else {
+    prog = (1 - s) / (1 - m.ratio);                                 // 0 — as it was, 1 — the next layout
+    if (prog < 0) prog = -rubber(-prog, 1, 0.22);
+    if (prog > 1) prog = 1 + rubber(prog - 1, 1, 0.22);
+    const half = prog > 0.45;
+    if (half !== P.half) { P.half = half; vib('Notch'); }
+  }
+  P.prog = m ? prog : 0;
+  setMix(w, prog);
+  w.render(300);
 }
 function endPinch(P) {
   const w = P.w;
+  w.p.pinching = false;
   if (!w.mix) return;
-  if (P.prog <= 0.4) {                                           // not far enough: back to where it was
-    const sp = new Spring(P.prog, SPR(0.3, 0.9), (v) => setMix(w, v));
-    sp.done = () => { w.mix = null; for (const [i, t] of w.tiles) w.place(t, i); w.render(); };
+  if (w.mix === P.self || P.prog <= 0.4) {                          // not far enough: back to where it was
+    const sp = new Spring(w.mix.p, SPR(0.3, 0.9), (v) => setMix(w, v));
+    sp.done = () => { w.mix = null; w.el.style.setProperty('--txo', '1'); for (const [i, t] of w.tiles) w.place(t, i); w.render(); };
     sp.set(0);
     return;
   }
@@ -521,9 +689,10 @@ function endPinch(P) {
 /** onto the next layout for real: the DOM takes the new column count, the scroll takes the shift, and every tile
  *  springs from where it is seen to its place (FLIP), so the move started by the fingers simply finishes */
 function reflow(w) {
-  const sc = w.p.el, old = w.rects(), { B, shift } = w.mix;
+  const sc = w.p.el, old = w.rects(), { B, shift } = w.mix, from = w.cols;
   S.cols[w.kind] = B.cols;
   w.mix = null;
+  w.el.style.setProperty('--txo', '1');
   w.clear();
   w.layout(B.cols);
   const st1 = clamp(sc.scrollTop - shift, 0, sc.scrollHeight - sc.clientHeight);
@@ -531,6 +700,7 @@ function reflow(w) {
   w.render();
   writeC(foldFor(st1));
   if (still()) return;
+  if (from === 4) { w.el.classList.add('txin'); setTimeout(() => w.el.classList.remove('txin'), 700); }
   const moves = [];
   for (const [i, t] of w.tiles) {
     const q = w.pos[i], o = old.get(i), ny = w.top + q.y - st1;
@@ -551,12 +721,13 @@ function reflow(w) {
   sp.done = () => { for (const m of moves) { m.t.style.opacity = ''; w.place(m.t, +m.t.dataset.i); } heads.forEach((h) => { h.style.opacity = ''; }); };
   sp.set(1);
 }
-/** the review panel's «Щипок 2 ↔ 3»: the same gesture, played around the middle of the screen */
+/** the review panel's «Щипок»: the same gesture around the middle of the screen, 2 → 3 → 4 → 3 → 2 */
 function demoPinch() {
   const w = walls[S.tab];
   if (!(w instanceof Wall)) { toast('Щипок работает в плитках альбомов и артистов'); return; }
+  if (w.cols === 4) S.pinchDir = -1; else if (w.cols === 2) S.pinchDir = 1; else S.pinchDir = S.pinchDir || 1;
   const c = { x: M.W / 2, y: M.H * 0.42 };
-  const P = beginPinch(w, [c, c], true), target = P.ratio * (P.c0 === 2 ? 0.98 : 1.02);
+  const P = beginPinch(w, [c, c], true), m = S.pinchDir > 0 ? P.inM : P.outM, target = m.ratio * (S.pinchDir > 0 ? 0.98 : 1.02);
   const t0 = performance.now();
   run((dt, now) => {
     const t = clamp((now - t0) / 420), e = t * t * (3 - 2 * t);
@@ -596,7 +767,7 @@ function filmTex(w, h, sticker) {
 function peel(host, film, done) {
   if (!film || still()) { film?.remove(); done(); return; }
   vib('Crinkle');
-  const w = host.offsetWidth, h = host.offsetHeight, tex = filmTex(w, h, true), dpr = tex.width / w;
+  const w = host.offsetWidth, h = host.offsetHeight, tex = filmTex(w, h, w > 100), dpr = tex.width / w;
   film.style.visibility = 'hidden';
   const cv = document.createElement('canvas');
   cv.className = 'peel'; cv.width = tex.width; cv.height = tex.height;
