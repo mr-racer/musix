@@ -45,7 +45,14 @@ from musix.assistant.branches.base import WebBranch
 from musix.assistant.contracts import Evidence, GeneralResult, Plan, Subject
 from musix.assistant.llm import as_str, as_str_list
 from musix.assistant.planner import quote_work
-from musix.assistant.prompts import ANSWER_SYSTEM, EXPLAIN_SYSTEM, SAMPLES_SYSTEM
+from musix.assistant.prompts import (
+    ANSWER_SYSTEM,
+    ANSWER_SYSTEM_RU,
+    EXPLAIN_SYSTEM,
+    EXPLAIN_SYSTEM_RU,
+    SAMPLES_SYSTEM,
+    SAMPLES_SYSTEM_RU,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -354,16 +361,20 @@ class GeneralBranch(WebBranch):
         single_shot: bool = False,
     ) -> tuple:
         """One answer call. Returns ``(answer, used, sufficient, missing, follow_ups)``."""
+        is_ru = (self.cfg.lang or "").strip().lower().startswith("ru")
         lang = _lang_name(self.cfg.lang)
         who = _subject_line(subject)
         if focus_kind == "samples":
-            system = SAMPLES_SYSTEM.format(lang=lang, subject=who or "this track")
+            tpl = SAMPLES_SYSTEM_RU if is_ru else SAMPLES_SYSTEM
+            system = tpl.format(lang=lang, subject=who or ("этого трека" if is_ru else "this track"))
             user = f"Material:\n{_render(evidence)}"
         elif focus_fact:
-            system = EXPLAIN_SYSTEM.format(lang=lang, subject=who or "this track")
+            tpl = EXPLAIN_SYSTEM_RU if is_ru else EXPLAIN_SYSTEM
+            system = tpl.format(lang=lang, subject=who or ("этого трека" if is_ru else "this track"))
             user = f"Statement: {focus_fact}\n\nMaterial:\n{_render(evidence)}"
         else:
-            system = ANSWER_SYSTEM.format(lang=lang)
+            tpl = ANSWER_SYSTEM_RU if is_ru else ANSWER_SYSTEM
+            system = tpl.format(lang=lang)
             user = f"Question: {message}\n\nMaterial:\n{_render(evidence)}"
 
         sink = self.agent.sink
