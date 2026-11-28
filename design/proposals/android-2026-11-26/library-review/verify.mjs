@@ -68,6 +68,25 @@ await step('pinch-back-to-2', async () => {
   await p.waitForTimeout(1400);
   return p.evaluate(() => document.querySelector('.pane[data-k=albums] .wall').className);
 });
+await step('pinch-two-fingers-no-drift', async () => {
+  // two synthetic fingers come together while both drift 70 px to the right: the wall must not slide sideways
+  const r = await p.evaluate(async () => {
+    const pane = document.querySelector('.pane[data-k=albums]'), ph = document.querySelector('#phone').getBoundingClientRect();
+    const z = ph.width / parseFloat(getComputedStyle(document.querySelector('#phone')).width);
+    const ev = (type, id, x, y) => pane.dispatchEvent(new PointerEvent(type, { pointerId: id, clientX: ph.left + x * z, clientY: ph.top + y * z, bubbles: true, pointerType: 'touch', isPrimary: id === 1 }));
+    const edges = () => { let l = 1e9, rr = -1e9; for (const t of pane.querySelectorAll('.tile')) { const b = t.querySelector('.cv').getBoundingClientRect(); if (b.bottom < ph.top + 140 || b.top > ph.bottom - 150) continue; l = Math.min(l, (b.left - ph.left) / z); rr = Math.max(rr, (b.right - ph.left) / z); } return [Math.round(l), Math.round(rr)]; };
+    const seen = [];
+    ev('pointerdown', 1, 110, 420); ev('pointerdown', 2, 300, 420);
+    for (let i = 1; i <= 14; i++) { const k = i / 14; ev('pointermove', 1, 110 + 60 * k + 70 * k, 420); ev('pointermove', 2, 300 - 60 * k + 70 * k, 420); await new Promise((f) => requestAnimationFrame(f)); seen.push(edges()); }
+    ev('pointerup', 2, 310, 420); ev('pointerup', 1, 240, 420);
+    await new Promise((f) => setTimeout(f, 1200));
+    return { seen, cls: pane.querySelector('.wall').className, after: edges() };
+  });
+  await phoneShot(p, '05a-pinch-two-fingers');
+  const W = 412, pad = 20, drift = r.seen.filter(([l, rr]) => l < pad - 2 || rr > W - pad + 2);
+  if (drift.length) throw new Error('sideways: ' + JSON.stringify(drift.slice(0, 3)));
+  return { cls: r.cls, first: r.seen[0], mid: r.seen[7], last: r.seen[13] };
+});
 await step('scrubber-group', async () => {
   await drag(p, 200, 700, 200, 300, 6);
   await p.waitForTimeout(80);
@@ -99,7 +118,9 @@ await step('sort-az-grid', async () => {
   await p.evaluate(() => document.querySelector('[data-sort=az]').click());
   await p.waitForTimeout(900);
   await phoneShot(p, '08-albums-az');
-  return p.evaluate(() => document.querySelector('.pane[data-k=albums] .tile .tt')?.textContent);
+  await drag(p, 200, 700, 200, 250, 10); await p.waitForTimeout(900);
+  await phoneShot(p, '08a-albums-az-groups');
+  return p.evaluate(() => ({ first: document.querySelector('.pane[data-k=albums] .tile .tt')?.textContent, heads: [...document.querySelectorAll('.pane[data-k=albums] .ghead b')].map((b) => b.textContent) }));
 });
 await step('peel-and-rewrap', async () => {
   await p.evaluate(() => document.querySelector('#btnMenu').click());

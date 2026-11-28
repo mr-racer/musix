@@ -197,34 +197,53 @@ function metrics(cols) {
   return { cols, gx, gy, w, t1, t2, r: cols === 2 ? 8 : 6, tp: cols === 2 ? 8 : 7, l1: t1 * 1.25, l2: t2 * 1.3, pad };
 }
 
-class Wall {
-  constructor(pane, kind) {
-    this.p = pane; this.kind = kind; this.items = []; this.groups = []; this.pos = []; this.tiles = new Map();
-    this.el = document.createElement('div'); this.el.className = 'wall';
-    this.top = 0; this.s = 1; this.T = { x: 0, y: 0 };
-  }
-  set(items, groups) { this.items = items; this.groups = groups; this.tiles.forEach((t) => t.remove()); this.tiles.clear(); this.layout(); }
-  get cols() { return S.cols[this.kind]; }
-  layout(cols = this.cols) {
-    const m = this.m = metrics(cols), artist = this.kind === 'artists';
-    const f1 = `600 ${m.t1}px Geist`;
-    this.el.classList.toggle('c3', cols === 3); this.el.classList.toggle('c2', cols === 2);
-    this.el.style.setProperty('--tw', m.w + 'px'); this.el.style.setProperty('--r', m.r + 'px');
-    this.el.style.setProperty('--t1', m.t1 + 'px'); this.el.style.setProperty('--t2', m.t2 + 'px');
-    const pos = [];
-    let y = 0;
-    for (let i = 0; i < this.items.length; i += cols) {
+/** a layout of the wall: tiles in rows, and, when the sort has groups that mean something to the eye (letters,
+ *  years, genres, months, countries), a quiet heading before each group — the owner, 2026-11-26: «не хватает
+ *  небольшого отделения групп друг от друга и указания какая это группа». Pure: the pinch computes the next one. */
+const headed = (kind) => S.sort[kind] !== 'plays';
+function layoutOf(items, groups, cols, kind) {
+  const m = metrics(cols), artist = kind === 'artists', f1 = `600 ${m.t1}px Geist`, fs = S.fs || 1;
+  const pos = new Array(items.length), heads = [];
+  const GH = Math.round(30 * fs), SEP = 18;
+  let y = 0;
+  const gs = headed(kind) && groups.length > 1 ? groups : [{ from: 0, items, key: 'all' }];
+  gs.forEach((g, gi) => {
+    if (gs.length > 1) { if (gi) y += SEP; heads.push({ g, y, first: !gi }); y += GH + (gi ? 10 : 6); }
+    const end = g.from + g.items.length;
+    for (let i = g.from; i < end; i += cols) {
       let h = 0;
-      for (let j = 0; j < cols && i + j < this.items.length; j++) {
-        const x = this.items[i + j];
+      for (let j = 0; j < cols && i + j < end; j++) {
+        const x = items[i + j];
         const n = artist ? 1 : lines(x.t, f1, (m.w - 4) * 1.03, 2);   // the CSS tracking is −0.012em: the canvas measures a hair wider
         h = Math.max(h, m.w + m.tp + n * m.l1 + 2 + m.l2);
       }
-      for (let j = 0; j < cols && i + j < this.items.length; j++) pos.push({ x: m.pad + j * (m.w + m.gx), y, w: m.w, h });
+      for (let j = 0; j < cols && i + j < end; j++) pos[i + j] = { x: m.pad + j * (m.w + m.gx), y, w: m.w, h };
       y += h + m.gy;
     }
-    this.pos = pos;
-    this.el.style.height = Math.max(0, y - m.gy) + 'px';
+  });
+  return { cols, m, pos, heads, height: Math.max(0, y - m.gy) };
+}
+function headHTML(g, kind) {
+  const flag = g.cc && DATA.flags[g.cc] ? `<img src="${DATA.flags[g.cc]}" alt="">` : '';
+  return `${flag}<b>${esc(g.name)}</b><small>${g.items.length}</small>`;
+}
+
+class Wall {
+  constructor(pane, kind) {
+    this.p = pane; this.kind = kind; this.items = []; this.groups = []; this.pos = []; this.tiles = new Map(); this.hd = new Map();
+    this.el = document.createElement('div'); this.el.className = 'wall';
+    this.top = 0; this.s = 1; this.T = { x: 0, y: 0 }; this.mix = null;
+  }
+  set(items, groups) { this.items = items; this.groups = groups; this.clear(); this.layout(); }
+  clear() { this.tiles.forEach((t) => t.remove()); this.tiles.clear(); this.hd.forEach((h) => h.remove()); this.hd.clear(); }
+  get cols() { return S.cols[this.kind]; }
+  layout(cols = this.cols) {
+    const L = this.L = layoutOf(this.items, this.groups, cols, this.kind), m = this.m = L.m;
+    this.el.classList.toggle('c3', cols === 3); this.el.classList.toggle('c2', cols === 2);
+    this.el.style.setProperty('--tw', m.w + 'px'); this.el.style.setProperty('--r', m.r + 'px');
+    this.el.style.setProperty('--t1', m.t1 + 'px'); this.el.style.setProperty('--t2', m.t2 + 'px');
+    this.pos = L.pos;
+    this.el.style.height = L.height + 'px';
     for (const [i, t] of this.tiles) this.place(t, i);
   }
   place(t, i) { const q = this.pos[i]; if (q) t.style.transform = `translate(${q.x.toFixed(2)}px,${q.y.toFixed(2)}px)`; }
@@ -238,20 +257,54 @@ class Wall {
     develop(t);
     return t;
   }
-  /** the window: tiles a screen and a half around what is seen; with a pinch on, the seen area is scaled */
-  render(extra = 0) {
-    const st = this.p.el.scrollTop, vh = this.p.el.clientHeight, s = this.s;
-    const y0 = (st - this.top - this.T.y) / s - 500 - extra, y1 = (st - this.top - this.T.y + vh) / s + 500 + extra;
-    let lo = 0, hi = this.pos.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.pos[mid].y + this.pos[mid].h < y0) lo = mid + 1; else hi = mid; }
-    const keep = new Set();
-    for (let i = lo; i < this.pos.length && this.pos[i].y < y1; i++) {
-      keep.add(i);
-      if (!this.tiles.has(i)) { const t = this.tile(i); this.tiles.set(i, t); this.el.append(t); }
-    }
-    for (const [i, t] of this.tiles) if (!keep.has(i)) { t.remove(); this.tiles.delete(i); }
+  head(h) {
+    const el = document.createElement('div');
+    el.className = 'ghead' + (h.first ? ' first' : '');
+    el.innerHTML = headHTML(h.g, this.kind);
+    el.style.transform = `translateY(${h.y.toFixed(2)}px)`;
+    return el;
   }
-  at(px, py) {                                   // the tile under a point of the wall
+  /** the window: tiles a screen and a half around what is seen; during a pinch the next layout's window too */
+  render(extra = 0) {
+    const st = this.p.el.scrollTop - this.top, vh = this.p.el.clientHeight;
+    const keep = new Set(), keepH = new Set();
+    const span = (L, shift) => {
+      const y0 = st - 500 - extra - shift, y1 = st + vh + 500 + extra - shift;
+      let lo = 0, hi = L.pos.length;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (L.pos[mid].y + L.pos[mid].h < y0) lo = mid + 1; else hi = mid; }
+      for (let i = lo; i < L.pos.length && L.pos[i].y < y1; i++) keep.add(i);
+      L.heads.forEach((h, k) => { if (h.y > y0 - 60 && h.y < y1) keepH.add(k); });
+    };
+    span(this.L, 0);
+    if (this.mix) span(this.mix.B, this.mix.shift);
+    for (const i of keep) if (!this.tiles.has(i)) { const t = this.tile(i); this.tiles.set(i, t); this.el.append(t); if (this.mix) this.mixPlace(t, i); }
+    for (const [i, t] of this.tiles) if (!keep.has(i)) { t.remove(); this.tiles.delete(i); }
+    const H = this.mix ? new Set() : keepH;                         // headings stay out of a pinch: they come back on the new layout
+    for (const k of H) if (!this.hd.has(k)) { const e = this.head(this.L.heads[k]); this.hd.set(k, e); this.el.append(e); }
+    for (const [k, e] of this.hd) if (!H.has(k)) { e.remove(); this.hd.delete(k); }
+  }
+  /** between two layouts: every tile on its own straight line from its place in A to its place in B, scaled
+   *  from A's width to B's; the column count never goes fractional, so the edges of the screen stay filled */
+  mixPlace(t, i) {
+    const a = this.pos[i], b = this.mix.B.pos[i], p0 = this.mix.p;
+    if (!a || !b) return;
+    // past either end the lines are not extended (that would push tiles off the edges): the tiles only give a little, in place
+    const p = clamp(p0), e = 1 - Math.min(0.12, Math.abs(p0 - p) * 0.6);
+    const k = lerp(1, b.w / a.w, p), w = a.w * k, off = (w * (1 - e)) / 2;
+    const x = lerp(a.x, b.x, p) + off, y = lerp(a.y, b.y + this.mix.shift, p) + off;
+    t.style.transform = `translate(${x.toFixed(2)}px,${y.toFixed(2)}px) scale(${(k * e).toFixed(4)})`;
+  }
+  rects() {                                                        // where every rendered tile is seen now, in the pane
+    const st = this.p.el.scrollTop, out = new Map();
+    for (const [i] of this.tiles) {
+      const a = this.pos[i];
+      if (!this.mix) { out.set(i, { x: a.x, y: this.top + a.y - st, w: a.w }); continue; }
+      const b = this.mix.B.pos[i], p = clamp(this.mix.p);
+      out.set(i, { x: lerp(a.x, b.x, p), y: this.top + lerp(a.y, b.y + this.mix.shift, p) - st, w: lerp(a.w, b.w, p) });
+    }
+    return out;
+  }
+  at(px, py) {
     let best = 0, d = 1e9;
     this.pos.forEach((q, i) => { const dd = Math.hypot(q.x + q.w / 2 - px, q.y + q.w / 2 - py); if (dd < d) { d = dd; best = i; } });
     return best;
@@ -260,17 +313,29 @@ class Wall {
   yOf(i) { return this.pos[i]?.y || 0; }
 }
 
-/* rows: the second view — fixed height, windowed the same way */
+/* rows: the second view — fixed row height, a heading before each group, windowed the same way */
 class Rows {
-  constructor(pane, kind) { this.p = pane; this.kind = kind; this.items = []; this.groups = []; this.rows = new Map(); this.el = document.createElement('div'); this.el.className = 'wall rows'; this.top = 0; this.s = 1; this.T = { x: 0, y: 0 }; }
+  constructor(pane, kind) { this.p = pane; this.kind = kind; this.items = []; this.groups = []; this.rows = new Map(); this.hd = new Map(); this.el = document.createElement('div'); this.el.className = 'wall rows'; this.top = 0; this.s = 1; this.T = { x: 0, y: 0 }; }
   get rh() { return Math.round(68 * Math.max(1, (S.fs || 1) * 0.94)); }
-  set(items, groups) { this.items = items; this.groups = groups; this.rows.forEach((r) => r.remove()); this.rows.clear(); this.el.style.setProperty('--rh', this.rh + 'px'); this.el.style.height = items.length * this.rh + 'px'; }
+  set(items, groups) {
+    this.items = items; this.groups = groups;
+    this.rows.forEach((r) => r.remove()); this.rows.clear(); this.hd.forEach((h) => h.remove()); this.hd.clear();
+    const rh = this.rh, GH = Math.round(30 * (S.fs || 1)), gs = headed(this.kind) && groups.length > 1 ? groups : null;
+    this.ys = new Array(items.length); this.heads = [];
+    let y = 0;
+    (gs || [{ from: 0, items }]).forEach((g, gi) => {
+      if (gs) { if (gi) y += 18; this.heads.push({ g, y, first: !gi }); y += GH + (gi ? 10 : 6); }
+      for (let i = g.from; i < g.from + g.items.length; i++) { this.ys[i] = y; y += rh; }
+    });
+    this.el.style.setProperty('--rh', rh + 'px');
+    this.el.style.height = y + 'px';
+  }
   layout() { this.set(this.items, this.groups); }
   row(i) {
     const x = this.items[i], artist = this.kind === 'artists', r = document.createElement('div');
     const seal = !artist && sealed(x);
     r.className = 'row' + (artist ? ' round' : ''); r.dataset.i = i;
-    r.style.transform = `translateY(${i * this.rh}px)`;
+    r.style.transform = `translateY(${this.ys[i]}px)`;
     const sub = artist ? (x.cc && DATA.flags[x.cc] ? `<img src="${DATA.flags[x.cc]}" alt="">` : '') + `${x.n} ${plural(x.n, 'песня', 'песни', 'песен')}${x.al ? ` · ${x.al} ${plural(x.al, 'альбом', 'альбома', 'альбомов')}` : ''}`
       : esc([x.ar, x.y].filter(Boolean).join(' · '));
     const right = seal ? '<span class="seal">не слушал</span>' : x.p ? `<span class="rn">${x.p} ${times(x.p)}</span>` : '';
@@ -279,15 +344,21 @@ class Rows {
     return r;
   }
   render() {
-    const st = this.p.el.scrollTop - this.top, vh = this.p.el.clientHeight, rh = this.rh;
-    const a = Math.max(0, Math.floor((st - 400) / rh)), b = Math.min(this.items.length, Math.ceil((st + vh + 400) / rh));
-    for (const [i, r] of this.rows) if (i < a || i >= b) { r.remove(); this.rows.delete(i); }
-    for (let i = a; i < b; i++) if (!this.rows.has(i)) { const r = this.row(i); this.rows.set(i, r); this.el.append(r); }
+    const st = this.p.el.scrollTop - this.top, vh = this.p.el.clientHeight, y0 = st - 400, y1 = st + vh + 400;
+    for (const [i, r] of this.rows) if (this.ys[i] < y0 || this.ys[i] > y1) { r.remove(); this.rows.delete(i); }
+    let lo = 0, hi = this.ys.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.ys[mid] + this.rh < y0) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < this.ys.length && this.ys[i] < y1; i++) if (!this.rows.has(i)) { const r = this.row(i); this.rows.set(i, r); this.el.append(r); }
+    this.heads.forEach((h, k) => {
+      const on = h.y > y0 - 60 && h.y < y1;
+      if (on && !this.hd.has(k)) { const e = document.createElement('div'); e.className = 'ghead' + (h.first ? ' first' : ''); e.innerHTML = headHTML(h.g, this.kind); e.style.transform = `translateY(${h.y}px)`; this.hd.set(k, e); this.el.append(e); }
+      if (!on && this.hd.has(k)) { this.hd.get(k).remove(); this.hd.delete(k); }
+    });
   }
   groupAt(i) { let g = this.groups[0]; for (const x of this.groups) if (x.from <= i) g = x; return g; }
-  yOf(i) { return i * this.rh; }
+  yOf(i) { return this.ys[i] || 0; }
   get tiles() { return this.rows; }
-  get pos() { return this.items.map((_, i) => ({ y: i * this.rh, h: this.rh })); }
+  get pos() { return this.ys.map((y) => ({ y, h: this.rh })); }
 }
 
 /* ---- building a collection pane (albums, artists) ---- */
@@ -405,77 +476,79 @@ function activate(kind, t) {
   } else openArtist(x, cv);
 }
 
-/* ---- the pinch: the wall lives under the fingers; let go and it settles on 2 or 3 columns ---- */
+/* ---- the pinch, as in Apple Photos: the wall never slides sideways under the fingers. Every tile travels on
+   its own line from its place in the current layout to its place in the next one (2 ↔ 3 columns), growing or
+   shrinking to the next width, so both edges of the screen stay filled all the way; the point under the fingers
+   keeps its height on the screen. Let go past 40 % and it settles on the new count, else it goes back. ---- */
 function beginPinch(w, [a, b], wheel = false) {
   const wb = box(w.el), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-  const m2 = metrics(2).w, m3 = metrics(3).w, c0 = w.cols;
-  w.el.style.willChange = 'transform';
-  w.render(900);
-  return { w, wheel, c0, d0: Math.max(40, Math.hypot(a.x - b.x, a.y - b.y)), mid0: mid, f: { x: mid.x - wb.x, y: mid.y - wb.y },
-    smin: c0 === 2 ? m3 / m2 : 1, smax: c0 === 2 ? 1 : m2 / m3, s: 1, pan: { x: 0, y: 0 }, half: false, sv: 1 };
+  const c0 = w.cols, c1 = c0 === 2 ? 3 : 2;
+  const B = layoutOf(w.items, w.groups, c1, w.kind);
+  const f = { x: mid.x - wb.x, y: mid.y - wb.y };
+  const an = w.at(f.x, f.y), A0 = w.pos[an], B0 = B.pos[an], k = B0.w / A0.w;
+  const shift = A0.y - B0.y + (f.y - A0.y) * (1 - k);
+  w.mix = { B, shift, p: 0 };
+  w.render(300);
+  return { w, wheel, c0, c1, ratio: B.m.w / w.m.w, d0: Math.max(40, Math.hypot(a.x - b.x, a.y - b.y)), sv: 1, half: false, prog: 0 };
+}
+function setMix(w, p) {
+  w.mix.p = p;
+  for (const [i, t] of w.tiles) w.mixPlace(t, i);
 }
 function movePinch(P, pts) {
-  let raw, mid = P.mid0;
-  if (pts) { const [a, b] = pts; raw = Math.hypot(a.x - b.x, a.y - b.y) / P.d0; mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; }
-  else raw = P.sv;
-  let s = raw;                                                   // past the last step the wall resists
-  if (s < P.smin) s = P.smin - rubber(P.smin - s, 1, 0.35);
-  if (s > P.smax) s = P.smax + rubber(s - P.smax, 1, 0.35);
-  P.s = s; P.pan = { x: (mid.x - P.mid0.x) * 0.6, y: (mid.y - P.mid0.y) * 0.6 };
-  const prog = P.c0 === 2 ? (1 - s) / (1 - P.smin) : (s - 1) / (P.smax - 1);
+  const s = pts ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) / P.d0 : P.sv;
+  let prog = (1 - s) / (1 - P.ratio);                            // 0 — as it was, 1 — the next layout
+  if (prog < 0) prog = -rubber(-prog, 1, 0.22);                  // past either end the wall resists
+  if (prog > 1) prog = 1 + rubber(prog - 1, 1, 0.22);
+  P.prog = prog;
   const half = prog > 0.45;
   if (half !== P.half) { P.half = half; vib('Notch'); }
-  P.prog = prog;
-  const w = P.w;
-  w.s = s; w.T = { x: P.f.x - P.f.x * s + P.pan.x, y: P.f.y - P.f.y * s + P.pan.y };
-  w.el.style.transform = `translate(${w.T.x.toFixed(2)}px,${w.T.y.toFixed(2)}px) scale(${s.toFixed(4)})`;
-  w.render(600);
+  setMix(P.w, prog);
+  P.w.render(300);
 }
 function endPinch(P) {
-  const w = P.w, to = P.prog > 0.4 ? (P.c0 === 2 ? 3 : 2) : P.c0;
-  if (to === P.c0) {                                              // not far enough: back to where it was
-    const s0 = w.s, T0 = { ...w.T };
-    const sp = new Spring(0, SPR(0.3, 0.9), (t) => {
-      w.s = lerp(s0, 1, t); w.T = { x: lerp(T0.x, 0, t), y: lerp(T0.y, 0, t) };
-      w.el.style.transform = t >= 1 ? '' : `translate(${w.T.x.toFixed(2)}px,${w.T.y.toFixed(2)}px) scale(${w.s.toFixed(4)})`;
-      if (t >= 1) { w.el.style.willChange = ''; w.render(); }
-    });
-    sp.set(1);
+  const w = P.w;
+  if (!w.mix) return;
+  if (P.prog <= 0.4) {                                           // not far enough: back to where it was
+    const sp = new Spring(P.prog, SPR(0.3, 0.9), (v) => setMix(w, v));
+    sp.done = () => { w.mix = null; for (const [i, t] of w.tiles) w.place(t, i); w.render(); };
+    sp.set(0);
     return;
   }
   vib('Detent');
-  reflow(w, to, P.f);
+  reflow(w);
 }
-/** FLIP onto the new column count: every tile travels from where it is seen to its new place; the one under
- *  the fingers keeps its spot on the screen, so the album you pinched on does not run away. */
-function reflow(w, cols, focal) {
-  const sc = w.p.el, st0 = sc.scrollTop, s = w.s, T = w.T;
-  const old = new Map();
-  for (const [i, t] of w.tiles) { const q = w.pos[i]; old.set(i, { x: T.x + q.x * s, y: w.top + T.y + q.y * s - st0, w: q.w * s }); }
-  const anchor = w.at(focal.x, focal.y), a0 = old.get(anchor) || { y: w.top + w.yOf(anchor) - st0 };
-  S.cols[w.kind] = cols;
-  w.s = 1; w.T = { x: 0, y: 0 }; w.el.style.transform = '';
-  w.tiles.forEach((t) => t.remove()); w.tiles.clear();
-  w.layout(cols);
-  const st1 = clamp(w.top + w.yOf(anchor) - a0.y, 0, sc.scrollHeight - sc.clientHeight);
+/** onto the next layout for real: the DOM takes the new column count, the scroll takes the shift, and every tile
+ *  springs from where it is seen to its place (FLIP), so the move started by the fingers simply finishes */
+function reflow(w) {
+  const sc = w.p.el, old = w.rects(), { B, shift } = w.mix;
+  S.cols[w.kind] = B.cols;
+  w.mix = null;
+  w.clear();
+  w.layout(B.cols);
+  const st1 = clamp(sc.scrollTop - shift, 0, sc.scrollHeight - sc.clientHeight);
   sc.scrollTop = st1;
   w.render();
   writeC(foldFor(st1));
-  if (still()) { w.el.style.willChange = ''; return; }
+  if (still()) return;
   const moves = [];
   for (const [i, t] of w.tiles) {
-    const q = w.pos[i], o = old.get(i), nx = q.x, ny = w.top + q.y - st1;
-    if (o) moves.push({ t, q, dx: o.x - nx, dy: o.y - ny, k: o.w / q.w });
+    const q = w.pos[i], o = old.get(i), ny = w.top + q.y - st1;
+    if (o) moves.push({ t, q, dx: o.x - q.x, dy: o.y - ny, k: o.w / q.w });
     else moves.push({ t, q, fresh: true });
   }
+  const heads = [...w.hd.values()];
+  heads.forEach((h) => { h.style.opacity = '0'; });
   const sp = new Spring(0, REFLOW, (v) => {
     for (const m of moves) {
       if (m.fresh) { m.t.style.opacity = clamp(v * 1.6).toFixed(3); m.t.style.transform = `translate(${m.q.x.toFixed(2)}px,${m.q.y.toFixed(2)}px) scale(${lerp(0.94, 1, clamp(v)).toFixed(4)})`; continue; }
       const u = 1 - v;
       m.t.style.transform = `translate(${(m.q.x + m.dx * u).toFixed(2)}px,${(m.q.y + m.dy * u).toFixed(2)}px) scale(${lerp(m.k, 1, v).toFixed(4)})`;
     }
+    const o = clamp((v - 0.55) / 0.45).toFixed(3);
+    heads.forEach((h) => { h.style.opacity = o; });
   });
-  sp.done = () => { for (const m of moves) { m.t.style.opacity = ''; w.place(m.t, +m.t.dataset.i); } w.el.style.willChange = ''; };
+  sp.done = () => { for (const m of moves) { m.t.style.opacity = ''; w.place(m.t, +m.t.dataset.i); } heads.forEach((h) => { h.style.opacity = ''; }); };
   sp.set(1);
 }
 /** the review panel's «Щипок 2 ↔ 3»: the same gesture, played around the middle of the screen */
@@ -483,7 +556,7 @@ function demoPinch() {
   const w = walls[S.tab];
   if (!(w instanceof Wall)) { toast('Щипок работает в плитках альбомов и артистов'); return; }
   const c = { x: M.W / 2, y: M.H * 0.42 };
-  const P = beginPinch(w, [c, c], true), target = w.cols === 2 ? P.smin * 0.98 : P.smax * 1.02;
+  const P = beginPinch(w, [c, c], true), target = P.ratio * (P.c0 === 2 ? 0.98 : 1.02);
   const t0 = performance.now();
   run((dt, now) => {
     const t = clamp((now - t0) / 420), e = t * t * (3 - 2 * t);

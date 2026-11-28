@@ -21,7 +21,7 @@ function relayout() {
   for (const k of ['albums', 'artists']) {
     const w = walls[k];
     if (!w) continue;
-    w.tiles.forEach((t) => t.remove()); w.tiles.clear();
+    if (w.clear) w.clear(); else { w.tiles.forEach((t) => t.remove()); w.tiles.clear(); }
     w.layout(); w.top = w.el.offsetTop; w.render();
   }
   placeUl(true);
