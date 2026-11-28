@@ -148,6 +148,7 @@ fun MorphMenu(
     glass: GlassTone? = null,
     tilt: Float = 0f,
     from: MorphFrom? = null,
+    maxWidth: Dp? = null,
     content: @Composable () -> Unit,
 ) {
     val p = morph.p
@@ -167,9 +168,14 @@ fun MorphMenu(
         var contentH by remember { mutableIntStateOf(0) }
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = scrim * p.value.coerceIn(0f, 1f))) }
             .pointerInput(Unit) { detectTapGestures { onClose() } })
-        // the panel under the anchor, lifted when it would run off the bottom
+        // the panel under the anchor, lifted when it would run off the bottom; compact menus hug their trigger edge
         val top = minOf(anchor.top, h - contentH - margin).coerceAtLeast(margin / 2)
-        val target = Rect(margin, top, w - margin, top + contentH)
+        val targetW = if (maxWidth != null) minOf(w - margin * 2f, with(density) { maxWidth.toPx() }) else (w - margin * 2f)
+        val targetLeft = if (maxWidth != null) {
+            if (anchor.center.x >= w / 2f) (anchor.right - targetW).coerceIn(margin, (w - margin - targetW).coerceAtLeast(margin))
+            else anchor.left.coerceIn(margin, (w - margin - targetW).coerceAtLeast(margin))
+        } else margin
+        val target = Rect(targetLeft, top, targetLeft + targetW, top + contentH)
         val panelWidth = with(density) { target.width.toDp() }
         val fill = if (dark) Color(0xFF1C1A24) else Color(0xFFFFFFFF)
         val rim = c.border
@@ -227,8 +233,13 @@ fun MorphMenu(
                             .graphicsLayer { alpha = smooth((p.value - 0.22f) / 0.44f) }  // overlapping the face's way out: never an empty box
                             .pointerInput(Unit) { detectTapGestures { } },  // a tap inside is not «outside»
                     ) { content() }
+                    val rightAligned = maxWidth != null && anchor.center.x >= w / 2f
                     Box(
-                        Modifier.offset { val r = onScreen(p.value); IntOffset(r.left.roundToInt(), r.top.roundToInt()) }
+                        Modifier.offset {
+                            val r = onScreen(p.value)
+                            val fx = if (rightAligned) r.right - anchor.width else r.left
+                            IntOffset(fx.roundToInt(), r.top.roundToInt())
+                        }
                             .wrapContentSize(Alignment.TopStart, unbounded = true).requiredWidth(anchorWidth)
                             .graphicsLayer { alpha = 1f - smooth(p.value / 0.3f) },
                     ) { from.face() }
@@ -246,7 +257,8 @@ fun MorphMenu(
                     clip = true
                     if (tilt != 0f && size.height > 0f) {
                         val k = 1f - morphSurface(t.coerceIn(0f, 1f))
-                        transformOrigin = TransformOrigin(0.5f, ((anchor.center.y - target.top) / size.height).coerceIn(0f, 1f))
+                        val ox = if (size.width > 0f) ((anchor.center.x - target.left) / size.width).coerceIn(0f, 1f) else 0.5f
+                        transformOrigin = TransformOrigin(ox, ((anchor.center.y - target.top) / size.height).coerceIn(0f, 1f))
                         rotationX = tilt * k
                         cameraDistance = 1400f * density.density / 72f
                     }

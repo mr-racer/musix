@@ -1,12 +1,14 @@
 package ru.musixai.app.feature.library
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -15,11 +17,9 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -30,6 +30,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.data.AlbumSort
@@ -89,6 +93,9 @@ import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.Playlist
 import ru.musixai.app.core.model.Track
 import kotlin.math.abs
+
+private val GlideOutEase = CubicBezierEasing(0.22f, 0.9f, 0.3f, 1f)
+private const val SWIPE_BREAK_THRESHOLD = 0.38f
 
 @Composable
 fun LibraryRoute(
@@ -126,7 +133,21 @@ fun LibraryScreen(
 
     var activeAlbumGroup by remember { mutableIntStateOf(0) }
     var activeArtistGroup by remember { mutableIntStateOf(0) }
+    var albumJumpLock by remember { mutableStateOf<Int?>(null) }
+    var artistJumpLock by remember { mutableStateOf<Int?>(null) }
+    var highlightedAlbumGroupKey by remember { mutableStateOf<String?>(null) }
+    var highlightedArtistGroupKey by remember { mutableStateOf<String?>(null) }
     var pinchActive by remember { mutableStateOf(false) }
+
+    // Choreographed group-jump glide animation states (read in draw phase only)
+    val albumWallAlpha = remember { Animatable(1f) }
+    val albumWallOffsetY = remember { Animatable(0f) }
+    val albumWallScale = remember { Animatable(1f) }
+    val artistWallAlpha = remember { Animatable(1f) }
+    val artistWallOffsetY = remember { Animatable(0f) }
+    val artistWallScale = remember { Animatable(1f) }
+    var albumJumpJob by remember { mutableStateOf<Job?>(null) }
+    var artistJumpJob by remember { mutableStateOf<Job?>(null) }
 
     // Peeling album id (shrink-wrap film animation)
     var peelingAlbumId by remember { mutableStateOf<String?>(null) }
@@ -142,14 +163,72 @@ fun LibraryScreen(
     var newPlAnchor by remember { mutableStateOf<Rect?>(null) }
     val newPlMorph = rememberMorph(newPlOpen, reduced)
 
-    // Sync pager <-> ViewModel tab & fire Page haptic on settle
+    // Distinguish programmatic tab tap from finger drag so drag-tension haptics fire only from finger swipe
+    var tapScrolling by remember { mutableStateOf(false) }
+
+    // Real-time frame-synchronized spring-resistance haptics during horizontal tab swipe
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.distinctUntilChanged().collect { page ->
-            val target = tabs[page]
-            if (target != ui.tab) {
-                haptics.perform(HapticPattern.Page, fromUser = true)
-                vm.selectTab(target)
+        var dragStarted = false
+        var tick1Fired = false
+        var tick2Fired = false
+        var breakFired = false
+        var edgeFired = false
+        snapshotFlow {
+            Triple(pagerState.isScrollInProgress, pagerState.currentPage, pagerState.currentPageOffsetFraction)
+        }.collect { (scrolling, page, frac) ->
+            if (!scrolling) {
+                dragStarted = false
+                tick1Fired = false
+                tick2Fired = false
+                breakFired = false
+                edgeFired = false
+                tapScrolling = false
+                return@collect
             }
+            if (tapScrolling) return@collect
+            if (!dragStarted) {
+                dragStarted = true
+                tick1Fired = false
+                tick2Fired = false
+                breakFired = false
+                edgeFired = false
+            }
+            val mag = abs(frac)
+            val atEdge = (page == 0 && frac < -0.02f) || (page == tabs.lastIndex && frac > 0.02f)
+            if (atEdge) {
+                if (!edgeFired && mag > 0.04f) {
+                    edgeFired = true
+                    haptics.perform(HapticPattern.Edge, fromUser = true)
+                }
+                return@collect
+            }
+            if (!breakFired) {
+                if (!tick1Fired && mag >= 0.13f) {
+                    tick1Fired = true
+                    haptics.perform(HapticPattern.Tension, fromUser = true)
+                }
+                if (!tick2Fired && mag >= 0.26f) {
+                    tick2Fired = true
+                    haptics.perform(HapticPattern.Tension, fromUser = true)
+                }
+                if (mag >= SWIPE_BREAK_THRESHOLD) {
+                    breakFired = true
+                    haptics.perform(HapticPattern.PageBreak, fromUser = true)
+                }
+            } else if (mag < 0.28f) {
+                // Retreated back under threshold without committing
+                breakFired = false
+                tick2Fired = false
+                haptics.perform(HapticPattern.TensionRelease, fromUser = true)
+            }
+        }
+    }
+
+    // Sync pager targetPage -> ViewModel tab immediately without delayed post-settle haptic
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.targetPage }.distinctUntilChanged().collect { page ->
+            val target = tabs[page]
+            if (target != ui.tab) vm.selectTab(target)
         }
     }
 
@@ -163,13 +242,33 @@ fun LibraryScreen(
     val showChips = showMenuBtn && activeGroups.size > 1
     val chipsHeight = if (showChips) 42.dp else 0.dp
 
-    // Collapse progress 0..1 from scroll offset (48 dp fold range, matching library.css)
-    val foldRangePx = with(density) { 48.dp.toPx() }
-    val collapse by remember(albumsListState, artistsListState, playlistsGridState, statsScrollState, pagerState, foldRangePx) {
+    // Track item 0 height so listFold stays 100% continuous across GroupHeadingRow -> first GridRow
+    var albumItem0H by remember { mutableFloatStateOf(with(density) { 48.dp.toPx() }) }
+    var artistItem0H by remember { mutableFloatStateOf(with(density) { 48.dp.toPx() }) }
+    LaunchedEffect(albumsListState) {
+        snapshotFlow { albumsListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size }
+            .distinctUntilChanged()
+            .collect { sz -> if (sz != null && sz > 0) albumItem0H = sz.toFloat() }
+    }
+    LaunchedEffect(artistsListState) {
+        snapshotFlow { artistsListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size }
+            .distinctUntilChanged()
+            .collect { sz -> if (sz != null && sz > 0) artistItem0H = sz.toFloat() }
+    }
+
+    // Generous 104 dp fold range so "Библиотека" visibly and smoothly folds & unfolds
+    val foldRangePx = with(density) { 104.dp.toPx() }
+    val albumGapPx = with(density) { (if (ui.albumCols == 4) 2.dp else if (ui.albumCols == 3) 16.dp else 20.dp).toPx() }
+    val artistGapPx = with(density) { (if (ui.artistCols == 4) 2.dp else if (ui.artistCols == 3) 16.dp else 20.dp).toPx() }
+
+    val collapse by remember(
+        albumsListState, artistsListState, playlistsGridState, statsScrollState, pagerState,
+        foldRangePx, albumItem0H, artistItem0H, albumGapPx, artistGapPx,
+    ) {
         derivedStateOf {
             fun foldOf(page: Int): Float = when (page) {
-                0 -> listFold(albumsListState, foldRangePx)
-                1 -> listFold(artistsListState, foldRangePx)
+                0 -> continuousListFold(albumsListState, albumItem0H + albumGapPx, foldRangePx)
+                1 -> continuousListFold(artistsListState, artistItem0H + artistGapPx, foldRangePx)
                 2 -> gridFold(playlistsGridState, foldRangePx)
                 else -> (statsScrollState.value / foldRangePx).coerceIn(0f, 1f)
             }
@@ -178,10 +277,81 @@ fun LibraryScreen(
             if (abs(off) < 0.001f) base
             else {
                 val otherPage = (pagerState.currentPage + if (off > 0f) 1 else -1).coerceIn(0, tabs.lastIndex)
-                maxOf(base, foldOf(otherPage))
+                val t = abs(off).coerceIn(0f, 1f)
+                base + (foldOf(otherPage) - base) * t
             }
         }
     }
+
+    val activePaneScrolling by remember(albumsListState, artistsListState, playlistsGridState, statsScrollState, pagerState) {
+        derivedStateOf {
+            when (pagerState.currentPage) {
+                0 -> albumsListState.isScrollInProgress
+                1 -> artistsListState.isScrollInProgress
+                2 -> playlistsGridState.isScrollInProgress
+                else -> statsScrollState.isScrollInProgress
+            }
+        }
+    }
+
+    // Helper for smooth choreographed group jump ("плавная проходка")
+    fun launchGroupJump(
+        listState: LazyListState,
+        targetEntry: Int,
+        totalEntries: Int,
+        groupIndex: Int,
+        groupKey: String,
+        wallAlpha: Animatable<Float, *>,
+        wallOffsetY: Animatable<Float, *>,
+        wallScale: Animatable<Float, *>,
+        setLock: (Int?) -> Unit,
+        setHighlight: (String?) -> Unit,
+    ): Job = scope.launch {
+        setLock(groupIndex)
+        val cur = listState.firstVisibleItemIndex
+        val delta = targetEntry - cur
+        val dir = if (delta >= 0) 1 else -1
+        try {
+            if (reduced) {
+                listState.scrollToItem(targetEntry)
+            } else if (abs(delta) <= 10) {
+                listState.animateScrollToItem(targetEntry)
+            } else {
+                // Far group: soft directional dip -> land 5 rows ahead -> smooth decelerating glide right onto target
+                val shiftPx = with(density) { 18.dp.toPx() }
+                val departAlpha = launch { wallAlpha.animateTo(0.38f, tween(110)) }
+                val departY = launch { wallOffsetY.animateTo(-dir * shiftPx, tween(110)) }
+                val departS = launch { wallScale.animateTo(0.985f, tween(110)) }
+                departAlpha.join(); departY.join(); departS.join()
+
+                val approachIdx = (targetEntry - dir * 5).coerceIn(0, (totalEntries - 1).coerceAtLeast(0))
+                listState.scrollToItem(approachIdx)
+
+                wallOffsetY.snapTo(dir * shiftPx * 1.25f)
+                val scrollJob = launch { listState.animateScrollToItem(targetEntry) }
+                val arriveAlpha = launch { wallAlpha.animateTo(1f, tween(340, easing = GlideOutEase)) }
+                val arriveY = launch { wallOffsetY.animateTo(0f, tween(360, easing = GlideOutEase)) }
+                val arriveS = launch { wallScale.animateTo(1f, tween(340, easing = GlideOutEase)) }
+                scrollJob.join(); arriveAlpha.join(); arriveY.join(); arriveS.join()
+            }
+            haptics.perform(HapticPattern.Group, fromUser = true)
+            setHighlight(groupKey)
+            delay(620)
+            setHighlight(null)
+        } finally {
+            wallAlpha.snapTo(1f)
+            wallOffsetY.snapTo(0f)
+            wallScale.snapTo(1f)
+            setLock(null)
+        }
+    }
+
+    val pagerFling = PagerDefaults.flingBehavior(
+        state = pagerState,
+        pagerSnapDistance = PagerSnapDistance.atMost(1),
+        snapPositionalThreshold = SWIPE_BREAK_THRESHOLD,
+        snapAnimationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+    )
 
     BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
         val horizontalPadding = when {
@@ -197,10 +367,11 @@ fun LibraryScreen(
             modifier = Modifier.fillMaxSize(),
             background = {
                 Box(Modifier.fillMaxSize().background(c.bg)) {
-                    // 3D Depth HorizontalPager across the 4 tabs
+                    // 3D Depth HorizontalPager with physical tension compression & break-through release
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
+                        flingBehavior = pagerFling,
                         userScrollEnabled = !pinchActive && !ui.searchOpen && !menuOpen && !newPlOpen,
                         beyondViewportPageCount = 1,
                     ) { page ->
@@ -211,14 +382,22 @@ fun LibraryScreen(
                                 .graphicsLayer {
                                     val pageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                                     val clamped = pageOffset.coerceIn(-1f, 1f)
+                                    val mag = abs(clamped)
                                     cameraDistance = 16f * density.density
-                                    // Rotate up to 14° on the far edge ("Глубина" r3)
-                                    rotationY = clamped * -14f
+                                    // Rotate up to 15° on the far edge ("Глубина")
+                                    rotationY = clamped * -15f
                                     transformOrigin = if (clamped >= 0f) TransformOrigin(1f, 0.45f) else TransformOrigin(0f, 0.45f)
-                                    val s = 1f - abs(clamped) * 0.06f
+                                    // Physical spring tension hump: dips gently into resistance around 0.38, then releases cleanly
+                                    val tensionDip = if (mag <= SWIPE_BREAK_THRESHOLD) {
+                                        (mag / SWIPE_BREAK_THRESHOLD) * 0.068f
+                                    } else {
+                                        val after = (mag - SWIPE_BREAK_THRESHOLD) / (1f - SWIPE_BREAK_THRESHOLD)
+                                        0.068f - after * 0.018f
+                                    }
+                                    val s = 1f - tensionDip
                                     scaleX = s
                                     scaleY = s
-                                    alpha = (1f - abs(clamped) * 0.35f).coerceIn(0f, 1f)
+                                    alpha = (1f - mag * 0.36f).coerceIn(0f, 1f)
                                 }
                         ) {
                             when (tabs[page]) {
@@ -234,18 +413,25 @@ fun LibraryScreen(
                                         topContentPadding = topPadding,
                                         bottomContentPadding = bottomPadding,
                                         horizontalPadding = horizontalPadding,
+                                        isArtist = false,
+                                        highlightedGroupKey = highlightedAlbumGroupKey,
+                                        wallTransitionAlpha = { albumWallAlpha.value },
+                                        wallTransitionOffsetY = { albumWallOffsetY.value },
+                                        wallTransitionScale = { albumWallScale.value },
                                         onColsChange = vm::setAlbumCols,
-                                        onActiveGroupChange = { activeAlbumGroup = it },
+                                        onActiveGroupChange = { if (albumJumpLock == null) activeAlbumGroup = it },
                                         onPullSearch = vm::openSearch,
                                         onPinchActive = { pinchActive = it },
                                         itemKey = { it.id },
-                                        tileContent = { album, cols, mod ->
+                                        tileContent = { album, cols, waveMs, titleAlpha, mod ->
                                             val sealed = ui.isSealed(album)
                                             AlbumWallTile(
                                                 album = album,
                                                 cols = cols,
                                                 sealed = sealed,
                                                 peeling = peelingAlbumId == album.id,
+                                                waveDelayMs = waveMs,
+                                                titleAlpha = titleAlpha,
                                                 modifier = mod,
                                                 onPeelOpen = {
                                                     peelingAlbumId = null
@@ -260,8 +446,8 @@ fun LibraryScreen(
                                                 },
                                             )
                                         },
-                                        rowContent = { album ->
-                                            AlbumWallRow(album, sealed = ui.isSealed(album)) { onAlbum(album.id) }
+                                        rowContent = { album, waveMs ->
+                                            AlbumWallRow(album, sealed = ui.isSealed(album), waveDelayMs = waveMs) { onAlbum(album.id) }
                                         },
                                     )
                                 }
@@ -278,16 +464,21 @@ fun LibraryScreen(
                                         topContentPadding = topPadding,
                                         bottomContentPadding = bottomPadding,
                                         horizontalPadding = horizontalPadding,
+                                        isArtist = true,
+                                        highlightedGroupKey = highlightedArtistGroupKey,
+                                        wallTransitionAlpha = { artistWallAlpha.value },
+                                        wallTransitionOffsetY = { artistWallOffsetY.value },
+                                        wallTransitionScale = { artistWallScale.value },
                                         onColsChange = vm::setArtistCols,
-                                        onActiveGroupChange = { activeArtistGroup = it },
+                                        onActiveGroupChange = { if (artistJumpLock == null) activeArtistGroup = it },
                                         onPullSearch = vm::openSearch,
                                         onPinchActive = { pinchActive = it },
                                         itemKey = { it.id },
-                                        tileContent = { artist, cols, mod ->
-                                            ArtistWallTile(artist, cols, mod) { onArtist(artist.id) }
+                                        tileContent = { artist, cols, waveMs, titleAlpha, mod ->
+                                            ArtistWallTile(artist, cols, waveMs, titleAlpha, mod) { onArtist(artist.id) }
                                         },
-                                        rowContent = { artist ->
-                                            ArtistWallRow(artist) { onArtist(artist.id) }
+                                        rowContent = { artist, waveMs ->
+                                            ArtistWallRow(artist, waveMs) { onArtist(artist.id) }
                                         },
                                     )
                                 }
@@ -322,7 +513,7 @@ fun LibraryScreen(
                 }
             },
         ) {
-            // Folding LargeTitleHeader over the GlassScene so glass buttons refract the wall
+            // Adaptive folding LargeTitleHeader over the GlassScene so glass buttons refract the wall
             LargeTitleHeader(
                 title = "Библиотека",
                 collapse = { collapse },
@@ -345,12 +536,20 @@ fun LibraryScreen(
                             }
                         }
                     } else {
-                        scope.launch { pagerState.animateScrollToPage(idx) }
+                        haptics.perform(HapticPattern.Page, fromUser = true)
+                        tapScrolling = true
+                        scope.launch {
+                            pagerState.animateScrollToPage(
+                                idx,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 360f),
+                            )
+                        }
                     }
                 },
                 horizontalPadding = horizontalPadding,
                 toolsWidth = if (showMenuBtn) 104.dp else 54.dp,
                 chipsHeight = chipsHeight,
+                isScrolling = activePaneScrolling,
                 tools = {
                     Box(Modifier.size(40.dp).liquidGlass(CircleShape, GlassTone.Chip, shadow = false), contentAlignment = Alignment.Center) {
                         RoundButton(
@@ -386,46 +585,60 @@ fun LibraryScreen(
                     {
                         when (currentTab) {
                             LibraryTab.Albums -> {
-                                val (_, offsets) = remember(ui.albumGroups, ui.albumView, ui.albumCols) {
+                                val (entries, offsets) = remember(ui.albumGroups, ui.albumView, ui.albumCols) {
                                     buildWallEntries(ui.albumGroups, ui.albumView, ui.albumCols)
                                 }
                                 QuickJumpChips(
                                     groups = ui.albumGroups,
-                                    activeIndex = activeAlbumGroup,
+                                    activeIndex = albumJumpLock ?: activeAlbumGroup,
                                     showCount = ui.albumSort == AlbumSort.Plays,
                                     horizontalPadding = horizontalPadding,
                                     onJump = { gi ->
-                                        activeAlbumGroup = gi
                                         val target = offsets.getOrNull(gi) ?: 0
-                                        scope.launch {
-                                            if (abs(target - albumsListState.firstVisibleItemIndex) > 18) {
-                                                albumsListState.scrollToItem(target)
-                                            } else {
-                                                albumsListState.animateScrollToItem(target)
-                                            }
-                                        }
+                                        val gKey = ui.albumGroups.getOrNull(gi)?.key ?: return@QuickJumpChips
+                                        activeAlbumGroup = gi
+                                        albumJumpJob?.cancel()
+                                        albumJumpJob = launchGroupJump(
+                                            listState = albumsListState,
+                                            targetEntry = target,
+                                            totalEntries = entries.size,
+                                            groupIndex = gi,
+                                            groupKey = gKey,
+                                            wallAlpha = albumWallAlpha,
+                                            wallOffsetY = albumWallOffsetY,
+                                            wallScale = albumWallScale,
+                                            setLock = { albumJumpLock = it },
+                                            setHighlight = { highlightedAlbumGroupKey = it },
+                                        )
                                     },
                                 )
                             }
                             LibraryTab.Artists -> {
-                                val (_, offsets) = remember(ui.artistGroups, ui.artistView, ui.artistCols) {
+                                val (entries, offsets) = remember(ui.artistGroups, ui.artistView, ui.artistCols) {
                                     buildWallEntries(ui.artistGroups, ui.artistView, ui.artistCols)
                                 }
                                 QuickJumpChips(
                                     groups = ui.artistGroups,
-                                    activeIndex = activeArtistGroup,
+                                    activeIndex = artistJumpLock ?: activeArtistGroup,
                                     showCount = ui.artistSort == ru.musixai.app.core.data.ArtistSort.Plays,
                                     horizontalPadding = horizontalPadding,
                                     onJump = { gi ->
-                                        activeArtistGroup = gi
                                         val target = offsets.getOrNull(gi) ?: 0
-                                        scope.launch {
-                                            if (abs(target - artistsListState.firstVisibleItemIndex) > 18) {
-                                                artistsListState.scrollToItem(target)
-                                            } else {
-                                                artistsListState.animateScrollToItem(target)
-                                            }
-                                        }
+                                        val gKey = ui.artistGroups.getOrNull(gi)?.key ?: return@QuickJumpChips
+                                        activeArtistGroup = gi
+                                        artistJumpJob?.cancel()
+                                        artistJumpJob = launchGroupJump(
+                                            listState = artistsListState,
+                                            targetEntry = target,
+                                            totalEntries = entries.size,
+                                            groupIndex = gi,
+                                            groupKey = gKey,
+                                            wallAlpha = artistWallAlpha,
+                                            wallOffsetY = artistWallOffsetY,
+                                            wallScale = artistWallScale,
+                                            setLock = { artistJumpLock = it },
+                                            setHighlight = { highlightedArtistGroupKey = it },
+                                        )
                                     },
                                 )
                             }
@@ -440,7 +653,7 @@ fun LibraryScreen(
                 Row(
                     Modifier
                         .statusBarsPadding()
-                        .padding(start = horizontalPadding, top = 100.dp + chipsHeight - 48.dp * collapse)
+                        .padding(start = horizontalPadding, top = 100.dp + chipsHeight - 44.dp * collapse)
                         .clip(RoundedCornerShape(999.dp))
                         .background(c.plate)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -452,7 +665,7 @@ fun LibraryScreen(
                 }
             }
 
-            // Sort & View MorphMenu
+            // Compact trigger-aligned Sort & View MorphMenu
             SortViewMenu(
                 morph = menuMorph,
                 anchor = menuAnchor,
@@ -483,7 +696,7 @@ fun LibraryScreen(
                 onClose = { newPlOpen = false },
             )
 
-            // Instant local search overlay
+            // Instant local search overlay (rendered in full-window host flush above keyboard)
             LibrarySearchOverlay(
                 open = ui.searchOpen,
                 results = ui.searchResults,
@@ -529,7 +742,7 @@ private fun PlaylistsPane(
         items(playlists, key = { it.first.id }) { (pl, covers) ->
             Column(Modifier.pressable(role = Press.Card) { onPlaylist(pl.id) }) {
                 Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))) {
-                    MosaicCover(covers, Modifier.fillMaxSize(), size = 180.dp, radius = 12.dp)
+                    MosaicCover(covers, Modifier.fillMaxSize(), size = 180.dp, radius = 12.dp, develop = true)
                 }
                 Text(
                     pl.name,
@@ -573,8 +786,19 @@ private fun PlaylistsPane(
     }
 }
 
-private fun listFold(state: LazyListState, rangePx: Float): Float =
-    if (state.firstVisibleItemIndex > 0) 1f else (state.firstVisibleItemScrollOffset / rangePx).coerceIn(0f, 1f)
+/**
+ * Pixel-continuous fold progress (0..1) across item 0 (e.g. a short GroupHeadingRow) into item 1,
+ * eliminating the abrupt jump that occurred when `firstVisibleItemIndex` flipped 0 -> 1.
+ */
+internal fun continuousListFold(state: LazyListState, item0StepPx: Float, rangePx: Float): Float {
+    val idx = state.firstVisibleItemIndex
+    val px = when {
+        idx == 0 -> state.firstVisibleItemScrollOffset.toFloat()
+        idx == 1 -> item0StepPx + state.firstVisibleItemScrollOffset.toFloat()
+        else -> rangePx
+    }
+    return (px / rangePx).coerceIn(0f, 1f)
+}
 
 private fun gridFold(state: androidx.compose.foundation.lazy.grid.LazyGridState, rangePx: Float): Float =
     if (state.firstVisibleItemIndex > 0) 1f else (state.firstVisibleItemScrollOffset / rangePx).coerceIn(0f, 1f)

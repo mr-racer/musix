@@ -1,17 +1,19 @@
 package ru.musixai.app.feature.library
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -37,21 +40,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -62,8 +73,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
@@ -74,9 +84,11 @@ import ru.musixai.app.core.designsystem.gesture.HapticPattern
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
+import ru.musixai.app.core.designsystem.gesture.rubberBand
 import ru.musixai.app.core.designsystem.motion.FlightKey
 import ru.musixai.app.core.designsystem.motion.FlightKind
 import ru.musixai.app.core.designsystem.motion.flightSpot
+import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.surface.GlassTone
 import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.text
@@ -128,6 +140,7 @@ internal fun <T> QuickJumpChips(
     modifier: Modifier = Modifier,
 ) {
     val c = MusixTheme.colors
+    val dark = MusixTheme.isDark
     val rowState = rememberLazyListState()
     LaunchedEffect(activeIndex) {
         if (activeIndex in groups.indices) {
@@ -136,20 +149,56 @@ internal fun <T> QuickJumpChips(
     }
     LazyRow(
         state = rowState,
-        modifier = modifier.fillMaxWidth().height(40.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(40.dp)
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                val fadeW = 20.dp.toPx()
+                if (rowState.canScrollBackward) {
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fadeW),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                if (rowState.canScrollForward) {
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - fadeW, endX = size.width),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
         contentPadding = PaddingValues(start = horizontalPadding, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         itemsIndexed(groups, key = { _, g -> g.key }) { i, g ->
             val on = i == activeIndex
-            val bg = if (on) c.text else if (MusixTheme.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)
-            val fg = if (on) c.bg else c.textMuted
+            val targetBg = when {
+                on -> c.text
+                dark -> Color.White.copy(alpha = 0.12f)
+                else -> Color(0xECFFFFFF)
+            }
+            val targetBorder = when {
+                on -> Color.Transparent
+                dark -> Color.White.copy(alpha = 0.09f)
+                else -> Color.Black.copy(alpha = 0.10f)
+            }
+            val targetFg = when {
+                on -> c.bg
+                dark -> c.text.copy(alpha = 0.84f)
+                else -> c.text.copy(alpha = 0.86f)
+            }
+            val bg by animateColorAsState(targetBg, tween(180), label = "chip_bg")
+            val borderColor by animateColorAsState(targetBorder, tween(180), label = "chip_bd")
+            val fg by animateColorAsState(targetFg, tween(180), label = "chip_fg")
             Row(
                 Modifier
                     .height(32.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(bg)
+                    .border(0.75.dp, borderColor, RoundedCornerShape(999.dp))
                     .pressable(role = Press.Chip) { onJump(i) }
                     .padding(horizontal = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -161,7 +210,11 @@ internal fun <T> QuickJumpChips(
                 }
                 Text(
                     g.name,
-                    style = MusixTheme.text.label.copy(fontSize = 13.sp, color = fg),
+                    style = MusixTheme.text.label.copy(
+                        fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = fg,
+                    ),
                     maxLines = 1,
                 )
                 if (showCount) {
@@ -191,22 +244,34 @@ internal fun <T> CollectionWall(
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     horizontalPadding: Dp,
+    isArtist: Boolean = false,
+    highlightedGroupKey: String? = null,
+    wallTransitionAlpha: () -> Float = { 1f },
+    wallTransitionOffsetY: () -> Float = { 0f },
+    wallTransitionScale: () -> Float = { 1f },
     onColsChange: (Int) -> Unit,
     onActiveGroupChange: (Int) -> Unit,
     onPullSearch: () -> Unit,
     onPinchActive: (Boolean) -> Unit,
     itemKey: (T) -> String,
-    tileContent: @Composable (T, Int, Modifier) -> Unit,
-    rowContent: @Composable (T) -> Unit,
+    tileContent: @Composable (T, Int, Int, () -> Float, Modifier) -> Unit,
+    rowContent: @Composable (T, Int) -> Unit,
 ) {
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
     val density = LocalDensity.current
+    val reduced = rememberReducedMotion()
     val scope = rememberCoroutineScope()
+
+    val currentGroups by rememberUpdatedState(groups)
+    val currentCols by rememberUpdatedState(cols)
+    val currentOnColsChange by rememberUpdatedState(onColsChange)
+    val currentOnPullSearch by rememberUpdatedState(onPullSearch)
+    val currentOnPinchActive by rememberUpdatedState(onPinchActive)
 
     val (entries, _) = remember(groups, view, cols) { buildWallEntries(groups, view, cols) }
 
-    // Track active group for chips & right-edge scrubber
+    // Track active group for top quick-jump chips (right-edge scrubber removed per owner feedback)
     val activeGroup by remember(entries, groups) {
         derivedStateOf {
             val first = listState.firstVisibleItemIndex
@@ -221,49 +286,56 @@ internal fun <T> CollectionWall(
     }
     LaunchedEffect(activeGroup) { onActiveGroupChange(activeGroup) }
 
-    // Scrubber pill visibility while scrolling
-    var showScrubber by remember { mutableStateOf(false) }
-    var lastScrubGroup by remember { mutableIntStateOf(-1) }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.distinctUntilChanged().collect { scrolling ->
-            if (scrolling && groups.size > 1) {
-                showScrubber = true
-            } else {
-                delay(700)
-                showScrubber = false
+    // Strict top-only Pull-to-Search: only eligible when the finger touches down while ALREADY at rest at top.
+    val pullThresholdPx = with(density) { 74.dp.toPx() }
+    val pullMaxPx = with(density) { 108.dp.toPx() }
+    val pullVisual = remember { Animatable(0f) }
+    var rawPullPx by remember { mutableFloatStateOf(0f) }
+    var pullArmed by remember { mutableStateOf(false) }
+    var pullEligible by remember { mutableStateOf(false) }
+
+    val topTouchGate = Modifier.pointerInput(listState) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            pullEligible = listState.firstVisibleItemIndex == 0 &&
+                listState.firstVisibleItemScrollOffset == 0 &&
+                !listState.isScrollInProgress
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                if (ev.changes.none { it.pressed }) {
+                    pullEligible = false
+                    break
+                }
             }
         }
     }
-    LaunchedEffect(activeGroup, showScrubber) {
-        if (showScrubber && lastScrubGroup >= 0 && activeGroup != lastScrubGroup) {
-            val atEdge = activeGroup == 0 || activeGroup == groups.lastIndex
-            haptics.perform(if (atEdge) HapticPattern.Edge else HapticPattern.Group, fromUser = true)
-        }
-        lastScrubGroup = activeGroup
-    }
 
-    // Pull-to-search overscroll at top of list
-    val pullThresholdPx = with(density) { 68.dp.toPx() }
-    var pullPx by remember { mutableFloatStateOf(0f) }
-    var pullArmed by remember { mutableStateOf(false) }
-    val nestedPull = remember(listState, pullThresholdPx) {
+    val nestedPull = remember(listState, pullThresholdPx, pullMaxPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && pullPx > 0f && available.y < 0f) {
-                    val consume = minOf(pullPx, -available.y)
-                    pullPx -= consume
-                    pullArmed = pullPx >= pullThresholdPx
-                    return Offset(0f, -consume)
+                if (source == NestedScrollSource.UserInput && rawPullPx > 0f && available.y < 0f) {
+                    val nextRaw = (rawPullPx + available.y).coerceAtLeast(0f)
+                    val consumedY = nextRaw - rawPullPx
+                    rawPullPx = nextRaw
+                    val visual = if (nextRaw <= 0f) 0f else rubberBand(nextRaw * 0.72f, pullMaxPx)
+                    scope.launch { pullVisual.snapTo(visual) }
+                    pullArmed = visual >= pullThresholdPx
+                    return Offset(0f, consumedY)
                 }
                 return Offset.Zero
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f &&
-                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                if (source == NestedScrollSource.UserInput &&
+                    pullEligible &&
+                    available.y > 0f &&
+                    listState.firstVisibleItemIndex == 0 &&
+                    listState.firstVisibleItemScrollOffset == 0
                 ) {
-                    pullPx = (pullPx + available.y * 0.45f).coerceAtMost(pullThresholdPx * 1.6f)
-                    val armedNow = pullPx >= pullThresholdPx
+                    rawPullPx = (rawPullPx + available.y).coerceAtMost(pullMaxPx * 3.2f)
+                    val visual = rubberBand(rawPullPx * 0.72f, pullMaxPx)
+                    scope.launch { pullVisual.snapTo(visual) }
+                    val armedNow = visual >= pullThresholdPx
                     if (armedNow && !pullArmed) {
                         haptics.perform(HapticPattern.Pull, fromUser = true)
                     }
@@ -274,211 +346,450 @@ internal fun <T> CollectionWall(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (pullPx > 0f) {
+                if (rawPullPx > 0f || pullVisual.value > 0.5f) {
                     val trigger = pullArmed
-                    pullPx = 0f
+                    rawPullPx = 0f
                     pullArmed = false
-                    if (trigger) onPullSearch()
+                    pullEligible = false
+                    if (trigger) {
+                        currentOnPullSearch()
+                        pullVisual.snapTo(0f)
+                    } else {
+                        scope.launch {
+                            pullVisual.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                        }
+                    }
                 }
                 return Velocity.Zero
             }
         }
     }
 
-    // Pinch-to-zoom (2 <-> 3 <-> 4 columns) without sideways drift
-    val pinchScale = remember { Animatable(1f) }
-    var pinchTargetCols by remember { mutableIntStateOf(cols) }
-    val pinchModifier = if (view == CollectionView.Grid) {
-        Modifier.pointerInput(cols) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false)
-                var zooming = false
-                var cumulativeZoom = 1f
-                var crossedNotch = false
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val pressed = event.changes.count { it.pressed }
-                    if (pressed >= 2) {
-                        if (!zooming) {
-                            zooming = true
-                            onPinchActive(true)
-                        }
-                        val z = event.calculateZoom()
-                        if (z != 1f) {
-                            cumulativeZoom = (cumulativeZoom * z).coerceIn(0.62f, 1.55f)
-                            val wantCols = when {
-                                cumulativeZoom < 1f -> (cols + 1).coerceAtMost(4)
-                                cumulativeZoom > 1f -> (cols - 1).coerceAtLeast(2)
-                                else -> cols
+    // Apple-Photos-style per-tile pinch morph (2 <-> 3 <-> 4 columns)
+    var activePinchPlan by remember { mutableStateOf<PinchPlan<T>?>(null) }
+    val pinchProgress = remember { Animatable(0f) }
+    var pinchBoundaryScale by remember { mutableFloatStateOf(1f) }
+    val topPadPx = with(density) { topContentPadding.toPx() }
+    val horizPadPx = with(density) { horizontalPadding.toPx() }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val viewportW = constraints.maxWidth.toFloat()
+        val viewportH = constraints.maxHeight.toFloat()
+
+        val pinchModifier = if (view == CollectionView.Grid) {
+            Modifier.pointerInput(viewportW, viewportH, topPadPx, horizPadPx, isArtist) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    var zooming = false
+                    var cumulativeZoom = 1f
+                    var crossedNotch = false
+                    var inPlan: PinchPlan<T>? = null
+                    var outPlan: PinchPlan<T>? = null
+                    var currentDir = 0
+                    var activePlan: PinchPlan<T>? = null
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.count { it.pressed }
+                        if (pressed >= 2 && (zooming || activePinchPlan == null)) {
+                            if (!zooming) {
+                                zooming = true
+                                currentOnPinchActive(true)
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val cx = if (centroid == Offset.Unspecified) viewportW * 0.5f else centroid.x
+                                val cy = if (centroid == Offset.Unspecified) viewportH * 0.42f else centroid.y
+
+                                // Snapshot exact Box-relative screen top of every currently visible GridRow
+                                // (LazyListItemInfo.offset is relative to content start, i.e. viewportStartOffset = -beforeContentPadding)
+                                val measured = HashMap<Pair<Int, Int>, Float>()
+                                val contentStartY = -listState.layoutInfo.viewportStartOffset.toFloat()
+                                val curEntries = buildWallEntries(currentGroups, CollectionView.Grid, currentCols).first
+                                for (info in listState.layoutInfo.visibleItemsInfo) {
+                                    val e = curEntries.getOrNull(info.index) as? WallEntry.GridRow ?: continue
+                                    measured[e.groupIndex to e.rowIndex] = contentStartY + info.offset.toFloat()
+                                }
+                                val c0 = currentCols
+                                inPlan = if (c0 < 4) {
+                                    buildPinchPlan(
+                                        groups = currentGroups,
+                                        fromCols = c0,
+                                        toCols = c0 + 1,
+                                        viewportWidthPx = viewportW,
+                                        viewportHeightPx = viewportH,
+                                        topContentPaddingPx = topPadPx,
+                                        horizontalPaddingPx = horizPadPx,
+                                        density = density.density,
+                                        isArtist = isArtist,
+                                        measuredRowTops = measured,
+                                        centroidX = cx,
+                                        centroidY = cy,
+                                        itemKey = itemKey,
+                                    )
+                                } else null
+                                outPlan = if (c0 > 2) {
+                                    buildPinchPlan(
+                                        groups = currentGroups,
+                                        fromCols = c0,
+                                        toCols = c0 - 1,
+                                        viewportWidthPx = viewportW,
+                                        viewportHeightPx = viewportH,
+                                        topContentPaddingPx = topPadPx,
+                                        horizontalPaddingPx = horizPadPx,
+                                        density = density.density,
+                                        isArtist = isArtist,
+                                        measuredRowTops = measured,
+                                        centroidX = cx,
+                                        centroidY = cy,
+                                        itemKey = itemKey,
+                                    )
+                                } else null
                             }
-                            pinchTargetCols = wantCols
-                            val canStep = wantCols != cols
-                            val displayScale = if (canStep) {
-                                1f + (cumulativeZoom - 1f) * 0.45f
+
+                            val z = event.calculateZoom()
+                            if (z != 1f) {
+                                cumulativeZoom = (cumulativeZoom * z).coerceIn(0.48f, 2.05f)
+                                val dir = if (cumulativeZoom < 1f) 1 else -1
+                                val chosen = if (dir > 0) inPlan else outPlan
+                                if (dir != currentDir) {
+                                    currentDir = dir
+                                    crossedNotch = false
+                                    activePlan = chosen
+                                    activePinchPlan = chosen
+                                }
+                                if (chosen != null) {
+                                    pinchBoundaryScale = 1f
+                                    val wA = wallGridMetrics(chosen.fromCols, viewportW, horizPadPx, density.density, isArtist).tileSizePx
+                                    val wB = wallGridMetrics(chosen.toCols, viewportW, horizPadPx, density.density, isArtist).tileSizePx
+                                    val ratio = wB / wA
+                                    val rawP = if (abs(1f - ratio) > 0.001f) (1f - cumulativeZoom) / (1f - ratio) else 0f
+                                    val p = when {
+                                        rawP < 0f -> -rubberBand(-rawP, 1f, 0.22f)
+                                        rawP > 1f -> 1f + rubberBand(rawP - 1f, 1f, 0.22f)
+                                        else -> rawP
+                                    }
+                                    scope.launch { pinchProgress.snapTo(p) }
+                                    val notch = p >= 0.45f
+                                    if (notch != crossedNotch) {
+                                        crossedNotch = notch
+                                        if (notch) haptics.perform(HapticPattern.Notch, fromUser = true)
+                                    }
+                                } else {
+                                    // At boundary (already 2 or 4 cols): subtle in-place rubber give
+                                    activePinchPlan = null
+                                    val over = (cumulativeZoom - 1f).coerceIn(-0.4f, 0.4f)
+                                    pinchBoundaryScale = 1f + over * 0.12f
+                                }
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } else if (zooming) {
+                            val plan = activePlan
+                            val pNow = pinchProgress.value
+                            if (plan != null && pNow >= 0.38f) {
+                                haptics.perform(HapticPattern.Detent, fromUser = true)
+                                // Trigger new column count immediately so LazyColumn recomposes behind the morph stage,
+                                // then align scroll once the new entries are laid out and the settle spring lands at 1f
+                                currentOnColsChange(plan.toCols)
+                                scope.launch {
+                                    if (reduced) {
+                                        pinchProgress.snapTo(1f)
+                                    } else {
+                                        pinchProgress.animateTo(1f, spring(dampingRatio = 0.88f, stiffness = 310f))
+                                    }
+                                    listState.scrollToItem(plan.commitTarget.entryIndex, plan.commitTarget.scrollOffsetPx)
+                                    withFrameNanos { }
+                                    activePinchPlan = null
+                                    pinchProgress.snapTo(0f)
+                                    pinchBoundaryScale = 1f
+                                    currentOnPinchActive(false)
+                                }
+                            } else if (plan != null) {
+                                scope.launch {
+                                    if (reduced) {
+                                        pinchProgress.snapTo(0f)
+                                    } else {
+                                        pinchProgress.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 380f))
+                                    }
+                                    activePinchPlan = null
+                                    pinchBoundaryScale = 1f
+                                    currentOnPinchActive(false)
+                                }
                             } else {
-                                1f + (cumulativeZoom - 1f) * 0.14f
+                                pinchBoundaryScale = 1f
+                                activePinchPlan = null
+                                currentOnPinchActive(false)
                             }
-                            scope.launch { pinchScale.snapTo(displayScale) }
-                            val prog = abs(cumulativeZoom - 1f) / 0.28f
-                            val notch = canStep && prog >= 0.45f
-                            if (notch != crossedNotch) {
-                                crossedNotch = notch
-                                if (notch) haptics.perform(HapticPattern.Notch, fromUser = true)
-                            }
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            break
+                        } else if (pressed == 0) {
+                            break
                         }
-                    } else if (zooming) {
-                        val prog = abs(cumulativeZoom - 1f) / 0.28f
-                        if (pinchTargetCols != cols && prog >= 0.40f) {
-                            haptics.perform(HapticPattern.Detent, fromUser = true)
-                            onColsChange(pinchTargetCols)
-                        }
-                        scope.launch {
-                            pinchScale.animateTo(1f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                        }
-                        onPinchActive(false)
-                        break
-                    } else if (pressed == 0) {
-                        break
                     }
                 }
             }
+        } else Modifier
+
+        val isMosaic = view == CollectionView.Grid && cols == 4
+        val padH = if (isMosaic) 2.dp else horizontalPadding
+        val colGap = when {
+            view == CollectionView.Rows -> 0.dp
+            cols == 4 -> 2.dp
+            cols == 3 -> 10.dp
+            else -> 14.dp
         }
-    } else Modifier
-
-    val isMosaic = view == CollectionView.Grid && cols == 4
-    val padH = if (isMosaic) 2.dp else horizontalPadding
-    val colGap = when {
-        view == CollectionView.Rows -> 0.dp
-        cols == 4 -> 2.dp
-        cols == 3 -> 10.dp
-        else -> 14.dp
-    }
-    val rowGap = when {
-        view == CollectionView.Rows -> 10.dp
-        cols == 4 -> 2.dp
-        cols == 3 -> 16.dp
-        else -> 20.dp
-    }
-
-    Box(Modifier.fillMaxSize().nestedScroll(nestedPull).then(pinchModifier)) {
-        if (!loaded) {
-            Column(
-                Modifier.fillMaxSize().padding(top = topContentPadding + 12.dp, start = horizontalPadding, end = horizontalPadding),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                repeat(3) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Skel(Modifier.weight(1f).aspectRatio(0.82f), 10.dp)
-                        Skel(Modifier.weight(1f).aspectRatio(0.82f), 10.dp)
-                    }
-                }
-            }
-        } else if (entries.isEmpty()) {
-            Box(Modifier.fillMaxSize().padding(top = topContentPadding + 40.dp, start = 32.dp, end = 32.dp), contentAlignment = Alignment.TopCenter) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(emptyTitle, style = MusixTheme.text.lead.copy(color = c.text))
-                    Empty(emptyBody)
-                }
-            }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().graphicsLayer {
-                    val s = pinchScale.value
-                    scaleX = s
-                    scaleY = s
-                },
-                contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
-                verticalArrangement = Arrangement.spacedBy(rowGap),
-            ) {
-                itemsIndexed(
-                    items = entries,
-                    key = { _, e ->
-                        when (e) {
-                            is WallEntry.Heading -> "h_${e.group.key}"
-                            is WallEntry.GridRow -> "r_${e.groupIndex}_${e.rowIndex}_${e.cols}_${itemKey(e.items.first())}"
-                            is WallEntry.LineItem -> "l_${e.groupIndex}_${itemKey(e.item)}"
-                        }
-                    },
-                ) { _, entry ->
-                    when (entry) {
-                        is WallEntry.Heading -> {
-                            GroupHeadingRow(
-                                group = entry.group,
-                                first = entry.first,
-                                horizontalPadding = horizontalPadding,
-                            )
-                        }
-                        is WallEntry.GridRow -> {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = padH),
-                                horizontalArrangement = Arrangement.spacedBy(colGap),
-                            ) {
-                                entry.items.forEach { item ->
-                                    tileContent(item, entry.cols, Modifier.weight(1f))
-                                }
-                                repeat(entry.cols - entry.items.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                        is WallEntry.LineItem -> {
-                            Box(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
-                                rowContent(entry.item)
-                            }
-                        }
-                    }
-                }
-            }
+        val rowGap = when {
+            view == CollectionView.Rows -> 10.dp
+            cols == 4 -> 2.dp
+            cols == 3 -> 16.dp
+            else -> 20.dp
         }
 
-        // Pull-to-search indicator pill
-        if (pullPx > 8f) {
-            val t = (pullPx / pullThresholdPx).coerceIn(0f, 1.3f)
-            Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = topContentPadding - 8.dp)
-                    .graphicsLayer {
-                        alpha = ((t - 0.15f) / 0.5f).coerceIn(0f, 1f)
-                        translationY = (t * 24.dp.toPx()) - 14.dp.toPx()
-                        val s = 0.7f + 0.3f * t.coerceAtMost(1f)
-                        scaleX = s; scaleY = s
+        val pinchStageActive = activePinchPlan != null
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(topTouchGate)
+                .nestedScroll(nestedPull)
+                .then(pinchModifier)
+        ) {
+            if (!loaded) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = topContentPadding + 12.dp, start = horizontalPadding, end = horizontalPadding),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    repeat(3) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Skel(Modifier.weight(1f).aspectRatio(0.82f), 10.dp)
+                            Skel(Modifier.weight(1f).aspectRatio(0.82f), 10.dp)
+                        }
                     }
-                    .liquidGlass(RoundedCornerShape(999.dp), GlassTone.Label, shadow = false)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(MusixIcons.Search, null, Modifier.size(14.dp), tint = c.text)
-                Text(
-                    if (pullArmed) "Отпусти — поиск" else "Потяни — поиск",
-                    style = MusixTheme.text.label.copy(fontSize = 12.5.sp, color = c.text),
+                }
+            } else if (entries.isEmpty()) {
+                Box(
+                    Modifier.fillMaxSize().padding(top = topContentPadding + 40.dp, start = 32.dp, end = 32.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(emptyTitle, style = MusixTheme.text.lead.copy(color = c.text))
+                        Empty(emptyBody)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = if (pinchStageActive) 0f else wallTransitionAlpha()
+                            val s = pinchBoundaryScale * wallTransitionScale()
+                            scaleX = s
+                            scaleY = s
+                            translationY = pullVisual.value + wallTransitionOffsetY()
+                        },
+                    contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
+                    verticalArrangement = Arrangement.spacedBy(rowGap),
+                ) {
+                    itemsIndexed(
+                        items = entries,
+                        key = { _, e ->
+                            when (e) {
+                                is WallEntry.Heading -> "h_${e.group.key}"
+                                is WallEntry.GridRow -> "r_${e.groupIndex}_${e.rowIndex}_${e.cols}_${itemKey(e.items.first())}"
+                                is WallEntry.LineItem -> "l_${e.groupIndex}_${itemKey(e.item)}"
+                            }
+                        },
+                    ) { entryIdx, entry ->
+                        when (entry) {
+                            is WallEntry.Heading -> {
+                                GroupHeadingRow(
+                                    group = entry.group,
+                                    first = entry.first,
+                                    horizontalPadding = horizontalPadding,
+                                    highlighted = highlightedGroupKey == entry.group.key,
+                                )
+                            }
+                            is WallEntry.GridRow -> {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = padH),
+                                    horizontalArrangement = Arrangement.spacedBy(colGap),
+                                ) {
+                                    entry.items.forEachIndexed { colIdx, item ->
+                                        val waveMs = ((colIdx * 42) + ((entry.rowIndex % 5) * 30)).coerceAtMost(220)
+                                        tileContent(item, entry.cols, waveMs, { 1f }, Modifier.weight(1f))
+                                    }
+                                    repeat(entry.cols - entry.items.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            is WallEntry.LineItem -> {
+                                val waveMs = ((entryIdx % 6) * 28).coerceAtMost(160)
+                                Box(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
+                                    rowContent(entry.item, waveMs)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // GPU-only Apple-Photos-style pinch morph stage (zero per-frame recomposition!)
+            activePinchPlan?.let { plan ->
+                PinchTransitionStage(
+                    plan = plan,
+                    progress = { pinchProgress.value },
+                    tileContent = tileContent,
+                )
+            }
+
+            // Spotlight-style Pull-to-Search pocket nested cleanly in the rubber-band gap above the wall
+            val pullPxNow = pullVisual.value
+            if (pullPxNow > 4f) {
+                PullToSearchPocket(
+                    pullPx = pullPxNow,
+                    thresholdPx = pullThresholdPx,
+                    armed = pullArmed,
+                    topOffset = topContentPadding,
                 )
             }
         }
+    }
+}
 
-        // Right-edge group scrubber pill (shown only while scrolling)
-        AnimatedVisibility(
-            visible = showScrubber && groups.size > 1,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp),
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(260)),
-        ) {
-            val g = groups.getOrNull(activeGroup)
-            if (g != null) {
-                Row(
-                    Modifier
-                        .liquidGlass(RoundedCornerShape(999.dp), GlassTone.Label, shadow = false)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    val flag = countryFlag(g.countryCode)
-                    if (flag.isNotEmpty()) Text(flag, fontSize = 12.sp)
-                    Text(g.name, style = MusixTheme.text.label.copy(fontSize = 12.sp, color = c.text), maxLines = 1)
+@Composable
+private fun <T> PinchTransitionStage(
+    plan: PinchPlan<T>,
+    progress: () -> Float,
+    tileContent: @Composable (T, Int, Int, () -> Float, Modifier) -> Unit,
+) {
+    val density = LocalDensity.current
+    val renderCols = plan.fromCols
+    val fadeTitlesOut = plan.toCols == 4 && plan.fromCols != 4
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        for (tile in plan.tiles) {
+            val wDp = with(density) { tile.rectA.width.toDp() }
+            Box(
+                Modifier
+                    .width(wDp)
+                    .graphicsLayer {
+                        val pRaw = progress()
+                        val p = pRaw.coerceIn(0f, 1f)
+                        val over = pRaw - p
+                        val elastic = 1f - (abs(over) * 0.32f).coerceAtMost(0.10f)
+                        val aw = tile.rectA.width
+                        val bw = tile.rectB.width
+                        val targetW = aw + (bw - aw) * p
+                        val curW = targetW * elastic
+                        val off = (targetW - curW) * 0.5f
+                        val ax = tile.rectA.left
+                        val ay = tile.rectA.top
+                        val bx = tile.rectB.left
+                        val by = tile.rectB.top
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = ax + (bx - ax) * p + off
+                        translationY = ay + (by - ay) * p + off
+                        val s = (curW / aw).coerceAtLeast(0.05f)
+                        scaleX = s
+                        scaleY = s
+                    }
+            ) {
+                tileContent(
+                    tile.item,
+                    renderCols,
+                    0,
+                    { if (fadeTitlesOut) (1f - progress().coerceIn(0f, 1f) * 1.7f).coerceIn(0f, 1f) else 1f },
+                    Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullToSearchPocket(
+    pullPx: Float,
+    thresholdPx: Float,
+    armed: Boolean,
+    topOffset: Dp,
+) {
+    val c = MusixTheme.colors
+    val density = LocalDensity.current
+    val t = (pullPx / thresholdPx).coerceIn(0f, 1.35f)
+    val clamped = t.coerceIn(0f, 1f)
+    val pocketHeightDp = with(density) { pullPx.toDp() }
+    val armedBg by animateColorAsState(
+        targetValue = if (armed) c.text else Color.Transparent,
+        animationSpec = tween(160),
+        label = "pull_bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (armed) c.bg else c.text,
+        animationSpec = tween(160),
+        label = "pull_ink",
+    )
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = topOffset)
+            .height(pocketHeightDp.coerceAtLeast(1.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val showAlpha = ((t - 0.12f) / 0.35f).coerceIn(0f, 1f)
+        val labelAlpha = ((t - 0.38f) / 0.42f).coerceIn(0f, 1f)
+        val scale = if (armed) 1.04f else 0.78f + 0.22f * clamped
+        Row(
+            Modifier
+                .graphicsLayer {
+                    alpha = showAlpha
+                    scaleX = scale
+                    scaleY = scale
                 }
+                .then(
+                    if (armed) {
+                        Modifier.clip(RoundedCornerShape(999.dp)).background(armedBg)
+                    } else {
+                        Modifier.liquidGlass(RoundedCornerShape(999.dp), GlassTone.Label, shadow = false)
+                    }
+                )
+                .padding(horizontal = if (labelAlpha > 0.05f) 14.dp else 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (!armed) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val sw = 1.6.dp.toPx()
+                        drawArc(
+                            color = c.text.copy(alpha = 0.16f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(sw),
+                        )
+                        drawArc(
+                            color = c.accent,
+                            startAngle = -90f,
+                            sweepAngle = 360f * clamped,
+                            useCenter = false,
+                            style = Stroke(sw, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                Icon(MusixIcons.Search, null, Modifier.size(12.dp), tint = iconTint)
+            }
+            if (labelAlpha > 0.05f) {
+                Text(
+                    if (armed) "Отпустить — поиск" else "Поиск",
+                    Modifier.graphicsLayer { alpha = labelAlpha },
+                    style = MusixTheme.text.label.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = if (armed) FontWeight.SemiBold else FontWeight.Medium,
+                        color = iconTint,
+                    ),
+                    maxLines = 1,
+                )
             }
         }
     }
@@ -489,11 +800,22 @@ private fun <T> GroupHeadingRow(
     group: LibraryGroup<T>,
     first: Boolean,
     horizontalPadding: Dp,
+    highlighted: Boolean = false,
 ) {
     val c = MusixTheme.colors
+    val titleColor by animateColorAsState(
+        targetValue = if (highlighted) c.accent else c.text,
+        animationSpec = tween(if (highlighted) 180 else 480),
+        label = "gh_color",
+    )
+    val dividerColor by animateColorAsState(
+        targetValue = if (highlighted) c.accent.copy(alpha = 0.55f) else c.border,
+        animationSpec = tween(if (highlighted) 180 else 480),
+        label = "gh_div",
+    )
     Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
         if (!first) {
-            HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), color = c.border)
+            HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), color = dividerColor)
         }
         Row(
             Modifier.fillMaxWidth().padding(top = if (first) 2.dp else 0.dp, bottom = 2.dp),
@@ -506,7 +828,7 @@ private fun <T> GroupHeadingRow(
             }
             Text(
                 group.name,
-                style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text),
+                style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = titleColor),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -527,6 +849,8 @@ internal fun AlbumWallTile(
     cols: Int,
     sealed: Boolean,
     peeling: Boolean,
+    waveDelayMs: Int = 0,
+    titleAlpha: () -> Float = { 1f },
     modifier: Modifier = Modifier,
     onPeelOpen: () -> Unit,
     onClick: () -> Unit,
@@ -555,6 +879,8 @@ internal fun AlbumWallTile(
                 size = null,
                 radius = radius,
                 shadow = cols != 4,
+                develop = true,
+                waveDelayMs = waveDelayMs,
             )
             if (sealed || peeling) {
                 ShrinkFilmOverlay(
@@ -565,41 +891,43 @@ internal fun AlbumWallTile(
             }
         }
         if (cols != 4) {
-            Text(
-                album.title,
-                Modifier
-                    .padding(top = if (cols == 2) 8.dp else 6.dp)
-                    .flightSpot(FlightKey.albumTitle(album.id), FlightKind.Word, text = titleSize),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                style = MusixTheme.text.body.copy(
-                    fontSize = titleSize,
-                    lineHeight = 1.22.em,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.012).em,
-                    color = c.text,
-                ),
-            )
-            Text(
-                listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
-                Modifier.padding(top = 2.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MusixTheme.text.caption.copy(fontSize = subSize, color = c.textSubtle),
-            )
+            Column(Modifier.graphicsLayer { alpha = titleAlpha() }) {
+                Text(
+                    album.title,
+                    Modifier
+                        .padding(top = if (cols == 2) 8.dp else 6.dp)
+                        .flightSpot(FlightKey.albumTitle(album.id), FlightKind.Word, text = titleSize),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.body.copy(
+                        fontSize = titleSize,
+                        lineHeight = 1.22.em,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.012).em,
+                        color = c.text,
+                    ),
+                )
+                Text(
+                    listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.caption.copy(fontSize = subSize, color = c.textSubtle),
+                )
+            }
         }
     }
 }
 
 @Composable
-internal fun AlbumWallRow(album: AlbumCard, sealed: Boolean, onClick: () -> Unit) {
+internal fun AlbumWallRow(album: AlbumCard, sealed: Boolean, waveDelayMs: Int = 0, onClick: () -> Unit) {
     val c = MusixTheme.colors
     Row(
         Modifier.fillMaxWidth().pressable(role = Press.Row, onClick = onClick).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).flightSpot(FlightKey.albumCover(album.id), radius = 8.dp)) {
-            Cover(album.image, album.title, album.artist.orEmpty(), size = 52.dp, radius = 8.dp, shadow = false)
+            Cover(album.image, album.title, album.artist.orEmpty(), size = 52.dp, radius = 8.dp, shadow = false, develop = true, waveDelayMs = waveDelayMs)
             if (sealed) {
                 Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.14f)))
             }
@@ -633,6 +961,8 @@ internal fun AlbumWallRow(album: AlbumCard, sealed: Boolean, onClick: () -> Unit
 internal fun ArtistWallTile(
     artist: ArtistCard,
     cols: Int,
+    waveDelayMs: Int = 0,
+    titleAlpha: () -> Float = { 1f },
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -659,40 +989,47 @@ internal fun ArtistWallTile(
                 size = null,
                 radius = radius,
                 shadow = cols != 4,
+                develop = true,
+                waveDelayMs = waveDelayMs,
             )
         }
         if (cols != 4) {
-            Text(
-                artist.name,
-                Modifier.padding(top = if (cols == 2) 8.dp else 6.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MusixTheme.text.body.copy(
-                    fontSize = titleSize,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.text,
-                ),
-            )
-            Text(
-                "${artist.tracks} ${pluralRu(artist.tracks, "песня", "песни", "песен")}",
-                Modifier.padding(top = 2.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MusixTheme.text.caption.copy(fontSize = subSize, color = c.textSubtle),
-            )
+            Column(
+                Modifier.graphicsLayer { alpha = titleAlpha() },
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    artist.name,
+                    Modifier.padding(top = if (cols == 2) 8.dp else 6.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.body.copy(
+                        fontSize = titleSize,
+                        fontWeight = FontWeight.SemiBold,
+                        color = c.text,
+                    ),
+                )
+                Text(
+                    "${artist.tracks} ${pluralRu(artist.tracks, "песня", "песни", "песен")}",
+                    Modifier.padding(top = 2.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.caption.copy(fontSize = subSize, color = c.textSubtle),
+                )
+            }
         }
     }
 }
 
 @Composable
-internal fun ArtistWallRow(artist: ArtistCard, onClick: () -> Unit) {
+internal fun ArtistWallRow(artist: ArtistCard, waveDelayMs: Int = 0, onClick: () -> Unit) {
     val c = MusixTheme.colors
     Row(
         Modifier.fillMaxWidth().pressable(role = Press.Row, onClick = onClick).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(50.dp).clip(CircleShape)) {
-            Cover(artist.image, artist.name, "", size = 50.dp, radius = 25.dp, shadow = false)
+            Cover(artist.image, artist.name, "", size = 50.dp, radius = 25.dp, shadow = false, develop = true, waveDelayMs = waveDelayMs)
         }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
             Text(

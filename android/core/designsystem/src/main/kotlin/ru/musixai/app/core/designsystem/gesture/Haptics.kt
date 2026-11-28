@@ -46,6 +46,12 @@ enum class HapticPattern(internal val fallback: HapticCue, internal val fastGate
     Create(HapticCue.Confirm),
     Press(HapticCue.Press),
     Page(HapticCue.Tick),
+    /** Subtle spring-winding micro-tick as the user pulls a tab swipe against resistance. */
+    Tension(HapticCue.Tick, fastGate = true),
+    /** Crisp physical detent when a swipe overcomes resistance and commits the page change. */
+    PageBreak(HapticCue.Threshold),
+    /** Soft release when a swipe retreats below the commit threshold without switching. */
+    TensionRelease(HapticCue.ThresholdOff, fastGate = true),
 }
 
 /** A shared gate prevents separate controls from producing a burst of haptics. */
@@ -201,6 +207,9 @@ private fun compositionSteps(pattern: HapticPattern): List<PrimStep> {
         HapticPattern.Create -> listOf(PrimStep(click, 0.60f, 0), PrimStep(click, 1.0f, 70))
         HapticPattern.Press -> listOf(PrimStep(click, 0.70f, 0))
         HapticPattern.Page -> listOf(PrimStep(quickFall, 0.35f, 0), PrimStep(tick, 0.30f, 34))
+        HapticPattern.Tension -> listOf(PrimStep(lowTick, 0.34f, 0))
+        HapticPattern.PageBreak -> listOf(PrimStep(quickRise, 0.55f, 0), PrimStep(click, 0.90f, 12))
+        HapticPattern.TensionRelease -> listOf(PrimStep(quickFall, 0.30f, 0))
     }
 }
 
@@ -218,6 +227,9 @@ private fun waveformFallback(pattern: HapticPattern): Pair<LongArray, IntArray> 
     HapticPattern.Create -> longArrayOf(0, 8, 70, 14) to intArrayOf(0, 150, 0, 245)
     HapticPattern.Press -> longArrayOf(0, 8) to intArrayOf(0, 175)
     HapticPattern.Page -> longArrayOf(0, 6, 34, 5) to intArrayOf(0, 90, 0, 75)
+    HapticPattern.Tension -> longArrayOf(0, 4) to intArrayOf(0, 72)
+    HapticPattern.PageBreak -> longArrayOf(0, 8, 12, 12) to intArrayOf(0, 130, 0, 225)
+    HapticPattern.TensionRelease -> longArrayOf(0, 6) to intArrayOf(0, 70)
 }
 
 internal fun legacyHaptic(cue: HapticCue, sdk: Int): Int = when (cue) {

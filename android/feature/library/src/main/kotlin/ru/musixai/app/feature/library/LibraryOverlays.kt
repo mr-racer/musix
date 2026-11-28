@@ -18,8 +18,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -69,6 +74,7 @@ import ru.musixai.app.core.designsystem.gesture.HapticPattern
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
+import ru.musixai.app.core.designsystem.surface.FullscreenOverlay
 import ru.musixai.app.core.designsystem.surface.GlassTone
 import ru.musixai.app.core.designsystem.surface.Morph
 import ru.musixai.app.core.designsystem.surface.MorphFrom
@@ -100,10 +106,19 @@ internal fun SortViewMenu(
         anchor = anchor,
         onClose = onClose,
         radiusFrom = 20.dp,
-        scrim = 0.28f,
-        radiusTo = 22.dp,
+        scrim = 0.24f,
+        radiusTo = 20.dp,
         glass = GlassTone.Deep,
         tilt = 4f,
+        maxWidth = 262.dp,
+        from = MorphFrom(
+            glass = GlassTone.Chip,
+            face = {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(MusixIcons.Menu, null, Modifier.size(18.dp), tint = c.text)
+                }
+            },
+        ),
     ) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Text(
@@ -190,7 +205,7 @@ private fun SortRow(
         Modifier
             .fillMaxWidth()
             .then(if (enabled) Modifier.pressable(role = Press.Row, onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -322,24 +337,38 @@ internal fun LibrarySearchOverlay(
     val haptics = LocalMusixHaptics.current
     val focus = remember { FocusRequester() }
 
-    BackHandler(enabled = open, onBack = onClose)
-
-    AnimatedVisibility(
-        visible = open,
-        enter = fadeIn(tween(200)),
-        exit = fadeOut(tween(180)),
-    ) {
-        LaunchedEffect(Unit) {
-            runCatching { focus.requestFocus() }
+    var mounted by remember { mutableStateOf(open) }
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(open) {
+        if (open) {
+            mounted = true
+            visible = true
+        } else if (mounted) {
+            visible = false
+            delay(200)
+            mounted = false
         }
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(c.bg)
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding(),
+    }
+
+    FullscreenOverlay(open = mounted) {
+        BackHandler(enabled = open, onBack = onClose)
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(200)) + slideInVertically(spring(dampingRatio = 0.92f, stiffness = 420f)) { it / 16 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(180)) { it / 18 },
         ) {
+            LaunchedEffect(Unit) {
+                delay(40)
+                runCatching { focus.requestFocus() }
+            }
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(c.bg)
+                    .statusBarsPadding()
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
+            ) {
             // Results list (reverseLayout so results sit cleanly near the search bar at the bottom)
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -488,6 +517,7 @@ internal fun LibrarySearchOverlay(
                     onClick = onClose,
                 )
             }
+        }
         }
     }
 }

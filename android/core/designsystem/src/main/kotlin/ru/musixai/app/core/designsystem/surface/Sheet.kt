@@ -66,6 +66,8 @@ const val SheetTag = "musix-sheet"
  *  the motion setting of the place that declared it (as Popup and Dialog do). */
 internal class SheetEntry(val id: Any, val onClose: () -> Unit, val locals: State<CompositionLocalContext>, val look: State<SheetLook>, val content: @Composable ColumnScope.() -> Unit)
 
+internal class FullscreenEntry(val id: Any, val locals: State<CompositionLocalContext>, val content: @Composable () -> Unit)
+
 /** [glass] — the sheet is liquid glass of that tone over the screen (null: the solid float);
  *  [scrim] — how dark the screen behind it goes. */
 internal data class SheetLook(val glass: GlassTone?, val scrim: Float)
@@ -75,6 +77,8 @@ internal data class SheetLook(val glass: GlassTone?, val scrim: Float)
 class SheetHostState internal constructor() {
     internal var entry by mutableStateOf<SheetEntry?>(null)
         private set
+    internal var fullscreen by mutableStateOf<FullscreenEntry?>(null)
+        private set
 
     internal fun show(e: SheetEntry) {
         val before = entry
@@ -83,6 +87,10 @@ class SheetHostState internal constructor() {
     }
 
     internal fun hide(id: Any) { if (entry?.id === id) entry = null }
+
+    internal fun showFullscreen(e: FullscreenEntry) { fullscreen = e }
+
+    internal fun hideFullscreen(id: Any) { if (fullscreen?.id === id) fullscreen = null }
 }
 
 val LocalSheetHost = staticCompositionLocalOf<SheetHostState?> { null }
@@ -96,6 +104,13 @@ fun SheetHost(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         Box(modifier.fillMaxSize()) {
             // everything on screen is the picture a glass sheet is made of
             Box(Modifier.fillMaxSize().glassSource(source)) { content() }
+            state.fullscreen?.let { fs ->
+                CompositionLocalProvider(fs.locals.value) {
+                    CompositionLocalProvider(LocalGlassSource provides source) {
+                        Box(Modifier.fillMaxSize()) { fs.content() }
+                    }
+                }
+            }
             SheetLayer(state.entry, source)
         }
     }
@@ -126,6 +141,28 @@ fun Sheet(open: Boolean, onClose: () -> Unit, glass: GlassTone? = null, scrim: F
     DisposableEffect(open, host) {
         if (open) host.show(entry) else host.hide(id)
         onDispose { host.hide(id) }
+    }
+}
+
+/**
+ * Full-window overlay rendered inside [SheetHost] above bottom chrome (tab bar, mini-player),
+ * inheriting the caller's composition locals and the shell's glass source so IME and edge-to-edge
+ * insets map 1:1 to the real window bounds.
+ */
+@Composable
+fun FullscreenOverlay(open: Boolean, content: @Composable () -> Unit) {
+    val host = LocalSheetHost.current
+    val id = remember { Any() }
+    val body by rememberUpdatedState(content)
+    val locals = rememberUpdatedState(currentCompositionLocalContext)
+    val entry = remember(id) { FullscreenEntry(id, locals) { body() } }
+    if (host == null) {
+        if (open) Box(Modifier.fillMaxSize()) { content() }
+        return
+    }
+    DisposableEffect(open, host) {
+        if (open) host.showFullscreen(entry) else host.hideFullscreen(id)
+        onDispose { host.hideFullscreen(id) }
     }
 }
 
