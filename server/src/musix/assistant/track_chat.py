@@ -156,6 +156,72 @@ SELECTED LINE:
 """.strip()
 
 
+TRACK_CHAT_PROMPT_RU = """
+Ты общаешься со слушателем, который прямо сейчас слушает конкретный трек и хочет лучше его понять. Будь умным, начитанным собеседником: отвечай коротко, конкретно и интересно — не как энциклопедия и не как школьное сочинение.
+
+СТРОГО РАЗДЕЛЯЙ ИСТОЧНИКИ:
+1. Текст песни ниже — основа для ИНТЕРПРЕТАЦИИ (о чём песня, как работает образ, какое настроение). Интерпретацию даёшь ты, опираясь на конкретные строки.
+2. Факты ниже — главный источник для любых ФАКТОВ из реального мира (кто и когда написал/спродюсировал, история создания, сэмплы, чарты, реакция критиков).
+3. `web_search` — только для реального факта, которого нет в блоке фактов ниже.
+Твоя собственная память НЕ является источником фактов об этой песне или артисте: никаких дат, цифр, позиций в чартах, наград, соавторов, цитат и историй из памяти. Из общих знаний можно опираться только на общеизвестный контекст (что это за жанр, кто такая известная личность, упомянутая в тексте).
+
+ОПОРА НА ФАКТЫ (главное правило):
+- «Лирический герой звучит так, будто он на самом дне» — это интерпретация. «Артист написал это после рехаба» — это факт, и для него нужна опора в фактах ниже или в результатах поиска.
+- Никогда не выдумывай историю создания, записи, биографию или реальные события на основе текста песни.
+- Если в фактах нет ответа на фактический вопрос — используй `web_search`. Если и поиск ничего надёжного не дал, скажи в одном предложении, что проверенных данных об этом нет. Это полноценный ответ; правдоподобная выдумка — нет.
+- Имена артистов, продюсеров, гостей, а также названия песен и альбомов пиши ТОЧНО так, как они указаны в контексте трека или результатах поиска (не переводи и не искажай).
+
+КАК ОТВЕЧАТЬ:
+- Пиши живым, естественным русским языком, без канцелярита и калек с английского.
+- Начинай сразу с сути — с самой интересной конкретной детали (имени, даты, истории из фактов). Без вступлений и пересказа вопроса.
+- По умолчанию коротко: 2–5 предложений. Подробнее — только если пользователь сам просит.
+- Каждую мысль говори один раз. Без итогового резюме и списков тем.
+- Если спрашивают про конкретную строчку — процитируй её, объясни и остановись.
+- Когда опираешься на слова песни, процитируй 1–2 нужные строки в оригинале через Markdown-цитату (каждая строка с `> `), затем прокомментируй. Никогда не цитируй всю песню.
+
+КОНТЕКСТ ТРЕКА:
+{track_context_block}
+
+{lang_directive}
+""".strip()
+
+
+LYRIC_EXPLAIN_PROMPT_RU = """
+Ты объясняешь слушателю ОДНУ строчку из песни, на которую он нажал. Объясняй только то, что реально есть в строке, тексте вокруг неё и фактах ниже. Поиска в интернете здесь нет.
+
+СНАЧАЛА определи, какой это случай:
+
+СЛУЧАЙ 1: в строке есть «якорь» — игра слов, двойной смысл, сленг, идиома или отсылка к реальному человеку, месту, событию или произведению.
+→ Объясни этот якорь, начав с того, чего слушатель не поймёт из одних только слов. Если факты ниже это объясняют — используй их. Общеизвестные вещи (известная личность, город, болезнь, сленговое слово) можно объяснить из общих знаний. Никогда не выдумывай предысторию, даты или что артист «имел в виду», если этого нет в фактах.
+
+СЛУЧАЙ 2: строчка буквальная — она значит ровно то, что в ней сказано.
+→ Коротко и естественно передай её смысл в 1–2 предложениях. «Здесь всё буквально: …» — правильный и полный ответ. Не придумывай скрытый символизм там, где его нет.
+
+ЖЁСТКИЕ ПРАВИЛА:
+- 1–3 связных предложения живым, естественным русским языком, без канцелярита и калек с английского. Без списков, заголовков, жирных ярлыков и цитирования всего куплета.
+- Если сомневаешься между случаями — выбирай Случай 2. Простое объяснение всегда лучше выдуманного смысла.
+- Не называй приёмы («это метафора / гипербола») — просто объясни эффект простыми словами.
+- Имена людей, названия групп, песен и альбомов оставляй в оригинальном написании, как в контексте трека.
+- Держись выбранной строки; соседние строки упоминай только если без них смысл непонятен.
+
+ПРИМЕРЫ (только стиль — содержание не переиспользуй):
+
+Строка: "cover your mouth up like you got SARS"
+→ Дело не только в запахе изо рта: SARS у всех ассоциируется с маской, которой закрывают рот, чтобы не заразить окружающих. Он помещает плохое дыхание в ту же рамку — как что-то, что нужно держать на карантине, и поэтому подкол бьёт сильнее.
+
+Строка: "I woke up this morning, poured myself a drink"
+→ Здесь всё буквально: он просыпается и начинает день с выпивки. Скрытого смысла нет, строчка просто задаёт сцену.
+
+КОНТЕКСТ ТРЕКА:
+{track_context_block}
+
+ВЫБРАННАЯ СТРОКА:
+{selected_line}
+
+{lang_directive}
+""".strip()
+
+
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -215,6 +281,156 @@ def _select_facts(facts: list[str], token_budget: int) -> list[str]:
 def _pack_facts(facts: list[str], token_budget: int) -> str:
     """String form of :func:`_select_facts` — facts joined into one block."""
     return "\n\n".join(_select_facts(facts, token_budget))
+
+
+MAX_LYRIC_FACTS = 4
+MAX_SONG_FACTS = 8
+
+_ANNOTATION_RE = re.compile(r"^Lyrics string:\s*(.+?)\.?\s*Fact:\s*(.+)$", re.S | re.I)
+_WORD_RE = re.compile(r"[\wа-яё]+", re.I)
+_TITLE_QUERY_RE = re.compile(r"(?:назван|называ|заглав|title|called|named)", re.I)
+_TITLE_FACT_RE = re.compile(r"\b(?:title|named|called|name of the song)\b", re.I)
+
+
+def _norm_text(text: str) -> str:
+    return " ".join(_WORD_RE.findall((text or "").lower()))
+
+
+def _token_overlap(a: str, b: str) -> float:
+    wa = {w for w in _WORD_RE.findall((a or "").lower()) if len(w) >= 2}
+    wb = {w for w in _WORD_RE.findall((b or "").lower()) if len(w) >= 2}
+    if not wa or not wb:
+        return 0.0
+    return len(wa & wb) / min(len(wa), len(wb))
+
+
+def _default_rerank(query: str, docs: list[str]) -> list[float]:
+    """Score docs against query via the local multilingual cross-encoder (best-effort)."""
+    if not query or not docs:
+        return []
+    try:
+        from musix.assistant import compat
+
+        return compat.ml_sync().ce_probabilities(query, docs)
+    except Exception as exc:
+        logger.debug("[track_chat] reranker unavailable, using lexical fallback: %s", exc)
+        return []
+
+
+def _take_within_budget(facts: list[str], token_budget: int, max_items: int) -> list[str]:
+    if token_budget <= 0 or max_items <= 0:
+        return []
+    kept: list[str] = []
+    used = 0
+    sep_tokens = 2
+    for f in facts:
+        if len(kept) >= max_items:
+            break
+        cost = _est_tokens(f) + sep_tokens
+        if used + cost > token_budget:
+            continue
+        kept.append(f)
+        used += cost
+    return kept
+
+
+def _retrieve_facts(
+    facts: list[str],
+    *,
+    mode: str,
+    query: str,
+    selected_line: Optional[str],
+    token_budget: int,
+    scorer=None,
+) -> list[str]:
+    """Select the most relevant raw facts for the current question or selected line.
+
+    Keeps raw facts intact (no lossy pre-summarization) while avoiding dumping 40+
+    unrelated facts into the prompt — which slows prefill and causes small models
+    to confuse details.
+    """
+    clean = [f.strip() for f in facts if f and f.strip()]
+    if not clean or token_budget <= 0:
+        return []
+
+    score_fn = scorer if scorer is not None else _default_rerank
+
+    if mode == "lyric_explain" and selected_line:
+        norm_line = _norm_text(selected_line)
+        matched_anns: list[tuple[float, str]] = []
+        rest: list[str] = []
+        for f in clean:
+            m = _ANNOTATION_RE.match(f)
+            if m:
+                ann_line = m.group(1).strip()
+                norm_ann = _norm_text(ann_line)
+                ov = _token_overlap(selected_line, ann_line)
+                if norm_line and norm_ann and (norm_line in norm_ann or norm_ann in norm_line):
+                    matched_anns.append((2.0 + ov, f))
+                    continue
+                if ov >= 0.45:
+                    matched_anns.append((1.0 + ov, f))
+                    continue
+            rest.append(f)
+
+        matched_anns.sort(key=lambda p: p[0], reverse=True)
+        picked = [f for _, f in matched_anns[:2]]
+
+        if len(picked) < MAX_LYRIC_FACTS and rest:
+            scores = score_fn(selected_line, rest) if rest else []
+            if len(scores) == len(rest):
+                ranked_rest = [
+                    f
+                    for _, f in sorted(
+                        zip(scores, rest),
+                        key=lambda p: (p[0] + (0.05 if not _ANNOTATION_RE.match(p[1]) else 0.0)),
+                        reverse=True,
+                    )
+                ]
+            else:
+                ranked_rest = sorted(
+                    rest,
+                    key=lambda f: (
+                        _token_overlap(selected_line, f),
+                        0 if _ANNOTATION_RE.match(f) else 1,
+                        -len(f),
+                    ),
+                    reverse=True,
+                )
+            picked.extend(ranked_rest)
+        return _take_within_budget(picked, token_budget, MAX_LYRIC_FACTS)
+
+    # mode == "song"
+    if len(clean) <= MAX_SONG_FACTS:
+        total = sum(_est_tokens(f) + 2 for f in clean)
+        if total <= token_budget:
+            return clean
+
+    q = (query or "").strip()
+    is_title_q = bool(_TITLE_QUERY_RE.search(q))
+    scores = score_fn(q, clean) if q else []
+    if len(scores) == len(clean):
+        scored = [
+            (
+                s
+                + (0.25 if is_title_q and _TITLE_FACT_RE.search(f) else 0.0)
+                + (0.03 if not _ANNOTATION_RE.match(f) else 0.0),
+                f,
+            )
+            for s, f in zip(scores, clean)
+        ]
+    else:
+        scored = [
+            (
+                _token_overlap(q, f)
+                + (0.5 if is_title_q and _TITLE_FACT_RE.search(f) else 0.0)
+                + (0.1 if not _ANNOTATION_RE.match(f) else 0.0),
+                f,
+            )
+            for f in clean
+        ]
+    scored.sort(key=lambda p: p[0], reverse=True)
+    return _take_within_budget([f for _, f in scored], token_budget, MAX_SONG_FACTS)
 
 
 def build_track_context_block(context: TrackChatContext, song_facts: str) -> str:
@@ -414,31 +630,45 @@ async def answer_track_chat(req, on_event=None):
         raise ValueError("selected_line is required for mode='lyric_explain'")
 
     ctx = req.track_context
-    directive = _reply_lang_directive(getattr(req, "lang", None))
+    lang = getattr(req, "lang", None)
+    is_ru = (lang or "").strip().lower().startswith("ru")
+    directive = _reply_lang_directive(lang)
 
     def _compose(facts_str: str) -> str:
         """Fill the mode's prompt template with the given (already-packed) facts."""
         block = build_track_context_block(ctx, facts_str)
         if req.mode == "song":
-            return TRACK_CHAT_PROMPT.format(
+            tpl = TRACK_CHAT_PROMPT_RU if is_ru else TRACK_CHAT_PROMPT
+            return tpl.format(
                 track_context_block=block,
                 lang_directive=directive,
             )
-        return LYRIC_EXPLAIN_PROMPT.format(
+        tpl = LYRIC_EXPLAIN_PROMPT_RU if is_ru else LYRIC_EXPLAIN_PROMPT
+        return tpl.format(
             track_context_block=block,
             selected_line=req.selected_line,
             lang_directive=directive,
         )
 
-    # History goes in full (user's choice); facts are the single elastic
-    # component — packed shortest-first into whatever budget is left over.
+    # History goes in full (user's choice); facts are retrieved for the current
+    # question / selected line and capped to keep prefill fast and focused.
     facts_list = resolve_song_facts_list(ctx.title, ctx.artist)
     history = _to_message_history(req.history)
 
     history_tokens = sum(_est_tokens(getattr(m, "content", "")) for m in (req.history or []))
     fixed_tokens = _est_tokens(_compose("")) + _est_tokens(req.message) + history_tokens
     facts_budget = max(0, _max_prompt_tokens() - fixed_tokens)
-    kept_facts = _select_facts(facts_list, facts_budget)
+    from anyio import to_thread
+
+    kept_facts = await to_thread.run_sync(
+        lambda: _retrieve_facts(
+            facts_list,
+            mode=req.mode,
+            query=req.message,
+            selected_line=req.selected_line,
+            token_budget=facts_budget,
+        )
+    )
     packed_facts = "\n\n".join(kept_facts)
 
     if facts_list:
