@@ -81,7 +81,7 @@ _RX = {
         re.I,
     ),
     "hits": re.compile(
-        r"^(?:хиты|главные хиты|самые популярные (?:песни|треки)|популярное|топ)\s+(?:у\s+)?(.+?)\??$",
+        r"^(?:(?:главные\s+)?хиты|(?:самые\s+)?популярн\w+\s+(?:песни|треки)|популярное|топ(?:\s+\d+)?(?:\s+(?:песен|треков))?)\s+(?:у\s+)?(.+?)\??$",
         re.I,
     ),
     "best": re.compile(r"^(?:лучшее|лучшие (?:песни|треки)|любимое)\s+(?:у\s+)?(.+?)\??$", re.I),
@@ -309,9 +309,11 @@ async def _personal(
     from musix.contexts.assistant import knobs as K
     from musix.contexts.assistant import listener
 
-    k = K.resolve(req.get("message", ""))
+    k = K.resolve(req.get("message", ""), objective=kind in ("hits", "producer", "guest"))
     if kind == "hits":
-        k = replace(k, pick="source", taste="off")
+        k = replace(k, pick="source", taste="off", moment="ignore")
+    elif kind in ("producer", "guest") and k.moment == "auto":
+        k = replace(k, moment="ignore")
     prev = [str(t) for t in ((req.get("slots") or {}).get("last_playlist_ids") or [])]
     by_id = {str(r["id"]): r for r in rows}
     pool = [{"track_id": t} for t in list(by_id)[: listener.pool_size(want)]]

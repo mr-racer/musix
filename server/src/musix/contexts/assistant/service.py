@@ -62,6 +62,7 @@ async def get(
     ids = _track_ids(row.result) if row.result else []
     ts = await get_tracks(s, account_id, ids) if ids else []
     subject = ((row.result or {}).get("answer") or {}).get("subject") or {}
+    next_album = ((row.result or {}).get("playlist") or {}).get("next_album") or {}
     return S.TurnOut(
         id=row.id,
         kind=row.kind,
@@ -70,7 +71,11 @@ async def get(
         error=row.error,
         tracks={str(t.id): t for t in ts},
         images=await load_images(
-            s, base_url, secret, [t.cover_image_id for t in ts] + [subject.get("image_id")]
+            s,
+            base_url,
+            secret,
+            [t.cover_image_id for t in ts]
+            + [subject.get("image_id"), next_album.get("cover_image_id")],
         ),
         created_at=row.created_at,
         finished_at=row.finished_at,
@@ -191,7 +196,7 @@ async def run(
     try:
         async with turn_lock(sm):
             if row.kind == "track_chat":
-                result = await _track_chat(sm, row.account_id, req, sink)
+                result = await _track_chat(sm, q, llm, row.account_id, req, sink)
             else:
                 result = await _assistant(sm, q, ml, llm, row.account_id, req, sink)
     except Exception as e:
@@ -330,7 +335,7 @@ async def _personal(
     if not tracks:
         return
     message = req.get("message", "")
-    k = K.resolve(message, meta.get("model"))
+    k = K.resolve(message, meta.get("model"), objective=bool(meta.get("work")))
     want = int(meta.get("want") or len(tracks))
     named = bool((req.get("hint") or {}).get("artist_slug")) or bool(meta.get("artist"))
     async with sm() as s:
@@ -381,6 +386,46 @@ async def _enrich(
     async with sm() as s:
         if ans and ans.get("answer"):
             subj = ans.get("subject") or {}
+            my_albums = (
+                await s.execute(
+                    sa.text(
+                        "SELECT DISTINCT al.id, al.title, coalesce(al.original_year, al.year) AS year,"
+                        " coalesce(ar.name, '') AS artist, al.cover_image_id"
+                        " FROM albums al JOIN tracks t ON t.album_id = al.id"
+                        " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
+                        " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                    ),
+                    {"a": account_id},
+                )
+            ).mappings().all()
+            q_fold = f" {fold(req.get('message', ''))} "
+            # If the listener asked about an album in their library, attach it as the subject card.
+            if subj.get("kind") != "song":
+                matched_album = None
+                if subj.get("kind") == "album" and subj.get("album_id"):
+                    matched_album = next(
+                        (al for al in my_albums if str(al["id"]) == str(subj["album_id"])), None
+                    )
+                if matched_album is None:
+                    cands_al = [
+                        al
+                        for al in my_albums
+                        if len(fold(al["title"])) >= 3 and f" {fold(al['title'])} " in q_fold
+                    ]
+                    if cands_al:
+                        matched_album = max(cands_al, key=lambda al: len(fold(al["title"])))
+                if matched_album is not None:
+                    sub_parts = [p for p in (matched_album["artist"], matched_album["year"]) if p]
+                    subj = {
+                        "kind": "album",
+                        "album_id": str(matched_album["id"]),
+                        "title": matched_album["title"],
+                        "subtitle": " В· ".join(str(p) for p in sub_parts) or "Р°Р»СЊР±РѕРј",
+                        "image_id": str(matched_album["cover_image_id"])
+                        if matched_album["cover_image_id"]
+                        else None,
+                    }
+                    ans["subject"] = subj
             if subj.get("track_id"):
                 with contextlib.suppress(ValueError):
                     subj["image_id"] = await s.scalar(
@@ -389,6 +434,14 @@ async def _enrich(
                             tracks.c.account_id == account_id,
                         )
                     )
+            elif subj.get("kind") == "album" and subj.get("album_id") and not subj.get("image_id"):
+                with contextlib.suppress(ValueError):
+                    img = await s.scalar(
+                        sa.select(albums.c.cover_image_id).where(
+                            albums.c.id == uuid.UUID(str(subj["album_id"]))
+                        )
+                    )
+                    subj["image_id"] = str(img) if img else None
             elif subj.get("artist_slug"):
                 a = artists.c
                 subj["image_id"] = await s.scalar(
@@ -396,7 +449,8 @@ async def _enrich(
                         a.slug == subj["artist_slug"]
                     )
                 )
-            text = f" {fold(ans['answer'])} "
+            raw_ans = ans["answer"]
+            text = f" {fold(raw_ans)} "
             mine = (
                 await s.execute(
                     sa.text(
@@ -406,11 +460,47 @@ async def _enrich(
                     {"a": account_id},
                 )
             ).all()
-            out["links"] = [
-                {"name": n, "slug": sl}
+            links: list[dict[str, Any]] = [
+                {"kind": "artist", "name": n, "slug": sl}
                 for n, sl in mine
                 if len(fold(n)) >= 3 and f" {fold(n)} " in text
             ][:8]
+            seen_names = {fold(x["name"]) for x in links}
+            # Library albums mentioned in the answer (prefer quoted or >= 5 chars to avoid false hits)
+            for al in sorted(my_albums, key=lambda r: -len(r["title"])):
+                ft = fold(al["title"])
+                if len(ft) < 4 or ft in seen_names:
+                    continue
+                quoted = f"В«{al['title']}В»" in raw_ans or f'"{al["title"]}"' in raw_ans
+                if quoted or (len(ft) >= 5 and f" {ft} " in text):
+                    links.append({"kind": "album", "name": al["title"], "album_id": str(al["id"])})
+                    seen_names.add(ft)
+                if len(links) >= 14:
+                    break
+            # Library songs mentioned in quotes in the answer
+            if len(links) < 16:
+                my_songs = (
+                    await s.execute(
+                        sa.text(
+                            "SELECT DISTINCT ON (lower(t.title)) t.id, t.title"
+                            " FROM tracks t LEFT JOIN account_track_stats s"
+                            "   ON s.track_id = t.id AND s.account_id = :a"
+                            " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                            " ORDER BY lower(t.title), coalesce(s.listens, 0) DESC"
+                        ),
+                        {"a": account_id},
+                    )
+                ).all()
+                for tid, title in my_songs:
+                    ft = fold(title)
+                    if len(ft) < 4 or ft in seen_names:
+                        continue
+                    if f"В«{title}В»" in raw_ans or f'"{title}"' in raw_ans:
+                        links.append({"kind": "song", "name": title, "track_id": str(tid)})
+                        seen_names.add(ft)
+                    if len(links) >= 18:
+                        break
+            out["links"] = links
             labels: list[str] = []
             for e in ans.get("evidence") or []:
                 if not e.get("used"):
@@ -488,12 +578,24 @@ async def _enrich(
 
 
 async def _track_chat(
-    sm: SM, account_id: uuid.UUID, req: dict[str, Any], sink: Any
+    sm: SM,
+    q: AsyncQdrantClient,
+    llm: Llm,
+    account_id: uuid.UUID,
+    req: dict[str, Any],
+    sink: Any,
 ) -> dict[str, Any]:
     from musix.assistant.models import ChatMessage, TrackChatContext, TrackChatRequest
     from musix.assistant.track_chat import answer_track_chat
+    from musix.contexts.assistant import listen_next
 
     tid = uuid.UUID(str(req["track_id"]))
+    if req.get("mode") == "song" and listen_next.is_listen_next(req.get("message", "")):
+        nxt = await listen_next.answer_listen_next(
+            sm, q, llm, account_id, tid, req.get("lang") or "ru", sink
+        )
+        if nxt is not None:
+            return nxt
     async with sm() as s:
         t = (
             await s.execute(

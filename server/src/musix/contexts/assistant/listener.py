@@ -58,6 +58,7 @@ WHERE account_id = :a AND updated_at > now() - make_interval(mins => 15)
 ORDER BY updated_at DESC LIMIT 1""")
 _ALBUMS = sa.text("""
 SELECT al.id, al.title, coalesce(ar.name, '') AS artist,
+       al.cover_image_id, coalesce(al.original_year, al.year) AS year,
        count(t.id) AS n,
        count(t.id) FILTER (WHERE s.fulls > 0) AS heard
 FROM albums al
@@ -65,7 +66,7 @@ JOIN tracks t ON t.album_id = al.id AND t.account_id = :a AND t.deleted_at IS NU
 LEFT JOIN artists ar ON ar.id = al.album_artist_id
 LEFT JOIN account_track_stats s ON s.account_id = :a AND s.track_id = t.id
 WHERE al.id = ANY(:ids)
-GROUP BY al.id, al.title, ar.name""")
+GROUP BY al.id, al.title, ar.name, al.cover_image_id, al.original_year, al.year""")
 
 
 SHORT_S = 90  # as contexts.sound.query.MIN_SONG_S
@@ -186,7 +187,14 @@ async def next_album(
             continue
         if r.heard / r.n >= NEXT_ALBUM_HEARD:
             continue
-        return {"album_id": al, "title": r.title, "artist": r.artist, "tracks": r.n}
+        return {
+            "album_id": al,
+            "title": r.title,
+            "artist": r.artist,
+            "tracks": r.n,
+            "year": r.year,
+            "cover_image_id": str(r.cover_image_id) if r.cover_image_id else None,
+        }
     return None
 
 
@@ -268,34 +276,35 @@ def note(asm: Assembly, nxt: dict[str, Any] | None, lang: str = "ru") -> str:
     new = sum(("new" in w or "new_from_known" in w) for w in why)
     if lang != "ru":
         parts = []
-        if asm.bridge:
-            parts.append(f"The first {asm.bridge} lead over from what is playing now.")
+        if asm.bridge == 1:
+            parts.append("The first track eases in from what's playing now.")
+        elif asm.bridge > 1:
+            parts.append(
+                "Started with a couple of tracks closer to what's playing for a smoother transition."
+            )
         if fire >= MENTION and asm.weight > 0:
             parts.append(f"{fire} of {shown} sit close to what you marked with fire.")
         if asm.dropped.get("recent"):
             parts.append("What you heard in the last three days is left out.")
-        if nxt:
-            parts.append(f"To go deeper — «{nxt['title']}» by {nxt['artist']}, the whole album.")
         return " ".join(parts)
     parts = []
-    if asm.bridge:
+    if asm.bridge == 1:
+        parts.append("Первый трек — мягкий переход от того, что сейчас играет.")
+    elif asm.bridge == 2:
         parts.append(
-            f"Первые {_n(asm.bridge, 'песня', 'песни', 'песен')} — мостик от того, что играет"
-            " сейчас: так настроение меняется плавно."
-            if asm.bridge > 1
-            else "Первая песня — мостик от того, что играет сейчас."
+            "В начале — пара треков поближе к твоему текущему звуку, чтобы переход был мягче."
         )
-    elif asm.moment == "follow":
-        parts.append("Начинаю с того, что ближе к играющему сейчас.")
+    elif asm.bridge > 2:
+        parts.append(
+            f"В начале — {_n(asm.bridge, 'трек', 'трека', 'треков')} поближе к твоему текущему"
+            " звуку, чтобы переход был мягче."
+        )
     if asm.weight > 0 and fire >= MENTION:
         parts.append(f"{fire} из {shown} — рядом с тем, что ты отметил огнём.")
     if asm.weight > 0 and MENTION <= new < shown:
         parts.append(f"{_n(new, 'песня', 'песни', 'песен').capitalize()} ты ещё не слушал.")
     if asm.dropped.get("recent"):
         parts.append("Слышанное за последние три дня убрал.")
-    if nxt:
-        who = f" {nxt['artist']}" if nxt.get("artist") else ""
-        parts.append(f"Хочешь глубже — альбом «{nxt['title']}»{who} целиком.")
     return " ".join(parts)
 
 

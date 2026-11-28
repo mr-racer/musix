@@ -97,8 +97,9 @@ Fields:
   arc: "rise" when the energy should build (workout, a run, getting going); "fall"
     when it should settle (before sleep, winding down); "wave" for a party or a
     long drive; otherwise "flat".
-  moment: "shift" when the user wants to change the mood they are in now; "follow"
-    when they want more of what is playing; otherwise null.
+  moment: "ignore" for objective/reference lists (popular songs, hits, soundtrack,
+    producer, discography); "shift" when the user wants to change the mood they are in now;
+    "follow" when they want more of what is playing; otherwise null.
 - rationale: one short sentence, in the user's language, on what you understood.
 
 EXAMPLES

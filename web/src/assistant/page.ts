@@ -38,6 +38,7 @@ type Item = { q: string; intent: Kind; hint?: R | null; [k: string]: any };
 
 export interface AssistantDeps {
   openArtist: (id: string) => void;
+  openAlbum: (id: string) => void;
   initial?: string; // a question to ask on arrival
 }
 
@@ -410,13 +411,13 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     });
   }
 
-  type Scn = { kind: Kind; q: string; secs: number; title?: string; blurb?: string | null; source?: string | null; tracks?: string[]; hits?: R[]; message?: string;
+  type Scn = { kind: Kind; q: string; secs: number; title?: string; blurb?: string | null; source?: string | null; tracks?: string[]; nextAlbum?: R | null; hits?: R[]; message?: string;
     confidence?: string; text?: string; subject?: R | null; sources?: string[]; next?: Item[]; links?: R[] };
   function scenario(q: string, r: R | null, secs: number, err?: string | null): Scn {
     const ids = (list: R[] | undefined) => (list ?? []).map((t) => String(t.track_id)).filter((id) => T.has(id));
     if (r?.intent === "playlist" || r?.intent === "audio_search") {
       const tracks = ids(r.playlist?.tracks);
-      if (tracks.length) return { kind: r.intent as Kind, q, secs, title: r.playlist?.title || q, blurb: r.playlist?.blurb, source: r.playlist?.source, tracks };
+      if (tracks.length) return { kind: r.intent as Kind, q, secs, title: r.playlist?.title || q, blurb: r.playlist?.blurb, source: r.playlist?.source, tracks, nextAlbum: r.playlist?.next_album ?? null };
     }
     if (r?.intent === "lyrics_search") {
       // the song is the one the server settled on (`best_hit`), not the top of `hits`: those are in
@@ -544,6 +545,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     const ids = scn.tracks ?? (scn.hits ?? []).map((h) => String(h.track.track_id));
     const out = ids.slice(0, 15).map((id) => cover(T.get(id)?.coverImageId, 216));
     if (scn.subject?.image_id) out.push(cover(scn.subject.image_id, 248));
+    if (scn.nextAlbum?.cover_image_id) out.push(cover(scn.nextAlbum.cover_image_id, 108));
     return out.filter(Boolean);
   }
 
@@ -655,7 +657,13 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
       <div class="rise" style="--d:120"><h1>${esc(scn.title)}</h1><div class="sub">${ids.length} ${plural(ids.length, "песня", "песни", "песен")} · ${mins} мин</div>
       ${scn.blurb || src ? `<p>${esc(scn.blurb || "")} ${src ? `<span class="src">${esc(src)}</span>` : ""}</p>` : ""}
       <div class="acts"><button class="btn solid" type="button" data-play="0">${icon("Play", 16)}Слушать</button><button class="btn ${G}" type="button" data-save>${icon("Plus", 16)}Сохранить</button><button class="btn ${G} round" type="button" aria-label="Перемешать" data-shuffle>${icon("Shuffle", 16)}</button></div></div></div>
-      <div class="rows">${ids.map(rowHTML).join("")}</div>`;
+      <div class="rows">${ids.map(rowHTML).join("")}</div>${nextAlbumHTML(scn.nextAlbum)}`;
+  }
+  function nextAlbumHTML(na: R | null | undefined) {
+    if (!na?.album_id) return "";
+    const pic = na.cover_image_id ? cover(na.cover_image_id, 108) : "";
+    const meta = [na.artist, na.year, na.tracks ? `${na.tracks} ${plural(na.tracks, "трек", "трека", "треков")}` : ""].filter(Boolean).join(" · ");
+    return `<button type="button" class="next-album rise" style="--d:460" data-album="${esc(na.album_id)}">${pic ? `<img src="${pic}" alt="">` : ""}<span class="na-body"><small>Альбом целиком</small><b>${esc(na.title)}</b><span>${esc(meta)}</span></span><span class="na-go">Открыть ${icon("ChevronRight", 14)}</span></button>`;
   }
   function bars(id: string) { let s = ""; for (let i = 0; i < 18; i++) s += `<b style="--h:${Math.round(22 + 78 * hash(id + i))};--i:${i}"></b>`; return s; }
   function renderSound(body: HTMLElement, scn: Scn) {
@@ -666,7 +674,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     body.innerHTML = `<div class="snd-head rise" style="--d:80"><h1>${esc(title)}</h1><div class="sub">${ids.length} ${plural(ids.length, "песня", "песни", "песен")} из твоей библиотеки, близких по звуку</div>
       ${scn.blurb ? `<p>${esc(scn.blurb)}</p>` : ""}
       <div class="acts"><button class="btn solid" type="button" data-play="0">${icon("Play", 16)}Слушать всё</button><button class="btn ${G}" type="button" data-save>${icon("Plus", 16)}Сохранить как плейлист</button></div></div>
-      <div class="grid">${ids.map((id, i) => { const t = tr(id); return `<div class="tile" data-play="${i}"><div class="cw"><img src="${cover(t.coverImageId, 216)}" alt="" data-fly="12" data-cid="${t.coverImageId ?? ""}"><span class="wave">${bars(id)}</span><span class="pl">${icon("Play", 18)}</span></div><b>${esc(t.titleDisplay ?? t.title)}</b><span>${esc(t.artistDisplay)}</span></div>`; }).join("")}</div>`;
+      <div class="grid">${ids.map((id, i) => { const t = tr(id); return `<div class="tile" data-play="${i}"><div class="cw"><img src="${cover(t.coverImageId, 216)}" alt="" data-fly="12" data-cid="${t.coverImageId ?? ""}"><span class="wave">${bars(id)}</span><span class="pl">${icon("Play", 18)}</span></div><b>${esc(t.titleDisplay ?? t.title)}</b><span>${esc(t.artistDisplay)}</span></div>`; }).join("")}</div>${nextAlbumHTML(scn.nextAlbum)}`;
   }
   function verse(lyrics: string | null | undefined, line: string | null | undefined) {
     const ls = String(lyrics || "").split("\n").filter((x) => x.trim());
@@ -691,19 +699,25 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     let out = html;
     for (const l of [...links].sort((a, b) => String(b.name).length - String(a.name).length)) {
       const n = esc(l.name), i = out.indexOf(n);
-      if (i >= 0 && !out.slice(0, i).includes(`>${n}<`) && !/<a [^>]*$/.test(out.slice(0, i))) out = out.slice(0, i) + `<a href="#" data-artist="${n}">${n}</a>` + out.slice(i + n.length);
+      if (i < 0 || out.slice(0, i).includes(`>${n}<`) || /<a [^>]*$/.test(out.slice(0, i))) continue;
+      let tag = "";
+      if (l.kind === "album" && l.album_id) tag = `<a href="#" data-album="${esc(l.album_id)}">${n}</a>`;
+      else if (l.kind === "song" && l.track_id && T.has(String(l.track_id))) tag = `<a href="#" data-track="${esc(l.track_id)}">${n}</a>`;
+      else tag = `<a href="#" data-artist="${n}">${n}</a>`;
+      out = out.slice(0, i) + tag + out.slice(i + n.length);
     }
     return out;
   }
   function renderAnswer(body: HTMLElement, scn: Scn) {
     const s = scn.subject, text = scn.text || "", paras = text.split(/\n\n+/);
     nextItems = scn.next ?? [];
-    const pic = s?.image_id ? cover(s.image_id, 248) : "", song = s?.kind === "song";
+    const pic = s?.image_id ? cover(s.image_id, 248) : "", song = s?.kind === "song", album = s?.kind === "album";
     if (song && s?.track_id && T.has(String(s.track_id))) playIds = [String(s.track_id)];
-    const aside = s && pic ? `<aside class="ans-aside"><div class="cw${song ? "" : " round"}"><img src="${pic}" alt="" data-fly="${song ? 14 : 999}" data-cid="${s.image_id}"></div>
-      <b class="rise" style="--d:350">${esc(s.title)}</b><span class="rise" style="--d:400">${esc(s.subtitle || (song ? "" : "артист"))}</span>
+    const aside = s && (pic || album) ? `<aside class="ans-aside">${pic ? `<div class="cw${song || album ? "" : " round"}"><img src="${pic}" alt="" data-fly="${song || album ? 14 : 999}" data-cid="${s.image_id}"></div>` : ""}
+      <b class="rise" style="--d:350">${esc(s.title)}</b><span class="rise" style="--d:400">${esc(s.subtitle || (song ? "" : album ? "альбом" : "артист"))}</span>
       ${song && s.track_id && T.has(String(s.track_id)) ? `<button class="btn solid rise" style="--d:480" type="button" data-play="0">${icon("Play", 16)}Слушать</button>`
-        : !song && s.title ? `<button class="btn ${G} rise" style="--d:480" type="button" data-artist="${esc(s.title)}">Открыть</button>` : ""}</aside>` : "";
+        : album && s.album_id ? `<button class="btn solid rise" style="--d:480" type="button" data-album="${esc(s.album_id)}">Открыть альбом</button>`
+        : !song && !album && s.title ? `<button class="btn ${G} rise" style="--d:480" type="button" data-artist="${esc(s.title)}">Открыть</button>` : ""}</aside>` : "";
     const tail = 400 + Math.min(text.length, 900) * 6;
     body.innerHTML = `<div class="ans-grid"><div class="ans-main"><div class="ans-text"></div>${(scn.sources ?? []).length ? `<div class="ans-src rise" style="--d:${tail}">${scn.sources!.map((x) => `<b>${esc(x)}</b>`).join("")}</div>` : ""}
       <div class="follow">${nextItems.slice(0, 4).map((f, i) => `<button class="rise" style="--d:${tail + 200 + i * 90};--c:${KIND[kindOf(f.intent)].c}" type="button" data-next="${i}"><i></i>${esc(f.q)}</button>`).join("")}</div></div>${aside}</div>`;
@@ -854,6 +868,8 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     const p = t.closest<HTMLElement>("[data-play]"); if (p) { play(+p.dataset.play!); return; }
     const sh = t.closest<HTMLElement>("[data-shuffle]"); if (sh) { play(0, true); return; }
     const sv = t.closest<HTMLButtonElement>("[data-save]"); if (sv && !sv.classList.contains("saved")) { void save(sv); return; }
+    const al = t.closest<HTMLElement>("[data-album]"); if (al) { e.preventDefault(); deps.openAlbum(al.dataset.album!); return; }
+    const tk = t.closest<HTMLElement>("[data-track]"); if (tk) { e.preventDefault(); const tr0 = T.get(tk.dataset.track!); if (tr0) void player.playTracks([fromTrack(tr0, "assistant", playTurn)], 0); return; }
     const ar = t.closest<HTMLElement>("[data-artist]"); if (ar) { e.preventDefault(); void openArtist(ar.dataset.artist!); }
   });
   on(document, "keydown", (e: KeyboardEvent) => { if (e.key === "Escape" && (app.classList.contains("answering") || app.classList.contains("working"))) void reset(); });

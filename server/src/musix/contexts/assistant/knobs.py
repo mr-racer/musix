@@ -59,6 +59,16 @@ _FALL = re.compile(
 )
 _SHIFT = re.compile(r"\b(?:смени\w* настроени\w*|сменить вайб|что[- ]то другое|по[- ]другому)\b")
 _FOLLOW = re.compile(r"\b(?:в том же духе|ещ[её] такого|ещ[её] такое|продолж\w*|more like this)\b")
+_OBJECTIVE = re.compile(
+    r"\b(?:хит\w*|популярн\w*|известн\w*|топ\w*|чарт\w*|саундтрек\w*|ost|из фильма|из игры|из сериала"
+    r"|продюс\w*|спродюсир\w*|фит\w*|с участием|featuring|hits|popular|chart|soundtrack)\b"
+)
+
+
+def is_objective(message: str) -> bool:
+    """Objective/reference list where current playing track should not reorder the result."""
+    t = fold(message)
+    return bool(_OBJECTIVE.search(t))
 _MINUTES = re.compile(r"\bна\s+(\d{1,3})\s*(минут\w*|мин\b|час\w*|ч\b)|\bна\s+(час|полчаса)\b")
 
 
@@ -91,7 +101,7 @@ def from_words(message: str) -> dict[str, Any]:
     return out
 
 
-def resolve(message: str, model: Any = None) -> Knobs:
+def resolve(message: str, model: Any = None, *, objective: bool = False) -> Knobs:
     """The turn's knobs: the sentence's own, then the model's re-ordering ones, then the
     model's narrowing ones only where the sentence carries them too."""
     words = from_words(message)
@@ -116,7 +126,13 @@ def resolve(message: str, model: Any = None) -> Knobs:
         minutes=words.get("minutes"),
     )
     if k.pick == "source":
-        k = replace(k, taste="off")
+        k = replace(k, taste="off", moment="ignore")
+    elif (objective or is_objective(message)) and "moment" not in words:
+        k = replace(
+            k,
+            moment="ignore",
+            taste="off" if one("taste", TASTE) != "strong" else k.taste,
+        )
     return k
 
 

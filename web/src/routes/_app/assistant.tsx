@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { mountAssistant } from "../../assistant/page";
+import { useGatefold } from "../../ui/Gatefold";
 
 type Search = { q?: string };
 
@@ -21,6 +22,7 @@ function AssistantView() {
     if (first.current) void nav({ to: "/assistant", search: {}, replace: true });
     return mountAssistant(host.current!, {
       openArtist: (id) => void nav({ to: "/artist/$id", params: { id } }),
+      openAlbum: (id) => useGatefold.getState().show({ id, cover: null, from: null }),
       initial: first.current,
     });
   }, [nav]);
