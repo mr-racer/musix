@@ -17,7 +17,9 @@ import kotlinx.coroutines.flow.update
 import ru.musixai.app.core.data.PlayerRepository
 import ru.musixai.app.core.data.AssistantRepository
 import ru.musixai.app.core.data.PlaylistRepository
+import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.Playlist
+import ru.musixai.app.core.model.Track
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewModelScope
 import ru.musixai.app.core.model.PlayerContext
@@ -25,6 +27,13 @@ import ru.musixai.app.core.player.Handoff
 import ru.musixai.app.core.player.PlayerController
 import ru.musixai.app.core.player.PlayerState
 import javax.inject.Inject
+
+data class ChatEntry(
+    val mine: Boolean,
+    val text: String,
+    val tracks: List<Track> = emptyList(),
+    val images: Map<String, Image> = emptyMap(),
+)
 
 data class PlayerUi(
     val player: PlayerState = PlayerState(),
@@ -37,7 +46,7 @@ data class PlayerUi(
     val burst: Pair<String, Long>? = null,  // (fire|water, nonce): the combustion replays per tap
     val addOpen: Boolean = false,
     val chatOpen: Boolean = false,
-    val chat: List<Pair<Boolean, String>> = emptyList(),  // (mine, text)
+    val chat: List<ChatEntry> = emptyList(),
     val chatStage: String? = null,
     val chatStream: String? = null,               // the reply so far, while the model writes it
     val chatFor: String? = null,                  // the chat belongs to this track (v1 useTrackChat(trackId))
@@ -152,7 +161,7 @@ class PlayerViewModel @Inject constructor(
         val job = askJob ?: return
         if (local.value.chatStage == null) return
         job.cancel()
-        local.update { u -> u.copy(chatStage = null, chatStream = null, chat = u.chat + (false to STOPPED)) }
+        local.update { u -> u.copy(chatStage = null, chatStream = null, chat = u.chat + ChatEntry(false, STOPPED)) }
     }
 
     /** «Вернуть»: a removed song goes back where it stood (after the current one, then moved). */
@@ -172,17 +181,32 @@ class PlayerViewModel @Inject constructor(
             local.update { it.copy(chatStage = null, chatStream = null) }
         }
         if (local.value.chatFor != id) local.update { it.copy(chat = emptyList(), chatFor = id) }
-        val history = local.value.chat.takeLast(6).map { (mine, text) -> (if (mine) "user" else "assistant") to text }
-        local.update { it.copy(chatOpen = true, chat = it.chat + (true to message), chatStage = "Думаю…") }
+        val history = local.value.chat.takeLast(6).map { e -> (if (e.mine) "user" else "assistant") to e.text }
+        local.update { it.copy(chatOpen = true, chat = it.chat + ChatEntry(true, message), chatStage = "Думаю…") }
         askJob = viewModelScope.launch {
             val r = runCatching {
                 assistant.trackChat(id, message, line, history, onStage = { s -> local.update { it.copy(chatStage = s) } },
                     onText = { t -> local.update { it.copy(chatStream = t.ifEmpty { null }) } })
             }
             if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
-            local.update { u -> u.copy(chatStage = null, chatStream = null, chat = u.chat + (false to (r.getOrNull()?.text ?: "Не получилось ответить"))) }
+            val ans = r.getOrNull()
+            local.update { u ->
+                u.copy(
+                    chatStage = null,
+                    chatStream = null,
+                    chat = u.chat + ChatEntry(
+                        mine = false,
+                        text = ans?.text ?: "Не получилось ответить",
+                        tracks = ans?.tracks.orEmpty(),
+                        images = ans?.images.orEmpty(),
+                    ),
+                )
+            }
         }
     }
+
+    fun playRecommended(trackId: String) = player.playTracks(listOf(trackId), 0, context = "assistant")
+    fun queueNext(trackId: String) = player.playNext(trackId)
 
     /** «+»: the current track into a playlist (offline-first, through the outbox). */
     fun addTo(p: Playlist?, newName: String? = null, close: Boolean = true) = viewModelScope.launch {

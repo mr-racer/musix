@@ -95,7 +95,9 @@ class AssistantRepository @Inject constructor(private val api: MusixApi, private
 
     private fun parse(t: JsonObject): AssistantAnswer {
         val r = t["result"] as? JsonObject
-        val tracks = (t["tracks"] as? JsonObject).orEmpty().mapNotNull { (_, v) -> runCatching { ApiJson.decodeFromJsonElement(TrackOut.serializer(), v).model() }.getOrNull() }
+        val trackMap = (t["tracks"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> runCatching { k to ApiJson.decodeFromJsonElement(TrackOut.serializer(), v).model() }.getOrNull() }.toMap()
+        val orderedIds = (r?.get("tracks") as? JsonArray).orEmpty().mapNotNull { ((it as? JsonObject)?.get("track_id") as? JsonPrimitive)?.content }
+        val tracks = if (orderedIds.isNotEmpty()) orderedIds.mapNotNull { trackMap[it] } else trackMap.values.toList()
         val images = (t["images"] as? JsonObject).orEmpty().mapNotNull { (k, v) -> runCatching { k to ApiJson.decodeFromJsonElement(ImageData.serializer(), v).model() }.getOrNull() }.toMap()
         fun str(o: JsonObject?, k: String) = (o?.get(k) as? JsonPrimitive)?.content?.takeIf { it != "null" && it.isNotBlank() }
         // a track-chat turn answers `{message, web_search_used}`; the bubbles render markdown

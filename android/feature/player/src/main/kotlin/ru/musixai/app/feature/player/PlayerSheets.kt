@@ -385,7 +385,7 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
         wasBusy = false
         // the song changed under the answer: its conversation is gone, the field just opens again
         if (ui.chat.isEmpty()) { folded = false; status = ""; rb = RichboxState.Empty; placeholder = "Спросить о песне…"; return@LaunchedEffect }
-        val stopped = ui.chat.lastOrNull()?.let { !it.first && it.second == STOPPED } == true
+        val stopped = ui.chat.lastOrNull()?.let { !it.mine && it.text == STOPPED } == true
         rb = if (stopped) RichboxState.Cancelled else RichboxState.Done
         status = if (stopped) "Остановлено" else "Готово"
         delay(if (stopped) 700 else 520)
@@ -406,12 +406,56 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
             }
         }
         // the thread: each turn a chapter — the listener's line on the right, the answer in reading text
+        var queuedIds by remember(ui.player.trackId) { mutableStateOf(emptySet<String>()) }
         val turns = ui.chat.chunkedTurns()
         turns.forEachIndexed { i, (q, a) ->
             if (i > 0) TurnRule(accent, Modifier.padding(top = 16.dp, bottom = 13.dp)) else Spacer(Modifier.height(14.dp))
             AskedLine(q, accent)
-            val answer = a ?: (if (i == turns.lastIndex) ui.chatStream else null)
+            val answer = a?.text ?: (if (i == turns.lastIndex) ui.chatStream else null)
             if (answer != null && answer != STOPPED) Text(answer, Modifier.padding(top = 12.dp), style = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = c.text))
+            val recTracks = a?.tracks.orEmpty()
+            if (recTracks.isNotEmpty()) {
+                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    recTracks.forEach { tr ->
+                        val queued = tr.id in queuedIds
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .pressable(role = Press.Row) { vm.playRecommended(tr.id) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ru.musixai.app.core.designsystem.content.Cover(
+                                a?.images?.get(tr.coverImageId),
+                                tr.title,
+                                tr.artist,
+                                size = 42.dp,
+                                radius = 8.dp,
+                                shadow = false,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(tr.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.text))
+                                Text(tr.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, color = c.textMuted))
+                            }
+                            Box(
+                                Modifier.size(36.dp).clip(RoundedCornerShape(18.dp))
+                                    .pressable(role = Press.Chip) {
+                                        vm.queueNext(tr.id)
+                                        queuedIds = queuedIds + tr.id
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    if (queued) MusixIcons.Check else MusixIcons.QueueNext,
+                                    contentDescription = "Следующим в очередь",
+                                    modifier = Modifier.size(18.dp),
+                                    tint = if (queued) accent else c.textMuted,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         AnimatedVisibility(qs.isNotEmpty() && !busy && !folded, enter = fadeIn(tween(220)), exit = shrinkVertically(tween(300)) + fadeOut(tween(300))) {
             Column(Modifier.padding(top = 8.dp)) {
@@ -432,10 +476,10 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
 
 internal const val STOPPED = "\u0000stopped"
 
-/** (question, answer?) pairs from the flat (mine, text) chat. */
-private fun List<Pair<Boolean, String>>.chunkedTurns(): List<Pair<String, String?>> {
-    val out = ArrayList<Pair<String, String?>>()
-    for ((mine, t) in this) if (mine) out += t to null else if (out.isNotEmpty() && out.last().second == null) out[out.lastIndex] = out.last().first to t
+/** (question, answer?) pairs from the flat chat entries. */
+private fun List<ChatEntry>.chunkedTurns(): List<Pair<String, ChatEntry?>> {
+    val out = ArrayList<Pair<String, ChatEntry?>>()
+    for (e in this) if (e.mine) out += e.text to null else if (out.isNotEmpty() && out.last().second == null) out[out.lastIndex] = out.last().first to e
     return out
 }
 
