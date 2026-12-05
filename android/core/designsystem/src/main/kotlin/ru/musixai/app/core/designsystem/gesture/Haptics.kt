@@ -52,6 +52,8 @@ enum class HapticPattern(internal val fallback: HapticCue, internal val fastGate
     PageBreak(HapticCue.Threshold),
     /** Soft release when a swipe retreats below the commit threshold without switching. */
     TensionRelease(HapticCue.ThresholdOff, fastGate = true),
+    /** Gentle inward breath when a tapped question or chip launches into the assistant orb. */
+    Absorb(HapticCue.Tick),
 }
 
 /** A shared gate prevents separate controls from producing a burst of haptics. */
@@ -210,6 +212,7 @@ private fun compositionSteps(pattern: HapticPattern): List<PrimStep> {
         HapticPattern.Tension -> listOf(PrimStep(lowTick, 0.34f, 0))
         HapticPattern.PageBreak -> listOf(PrimStep(quickRise, 0.55f, 0), PrimStep(click, 0.90f, 12))
         HapticPattern.TensionRelease -> listOf(PrimStep(quickFall, 0.30f, 0))
+        HapticPattern.Absorb -> listOf(PrimStep(quickRise, 0.40f, 0), PrimStep(tick, 0.50f, 40))
     }
 }
 
@@ -230,6 +233,7 @@ private fun waveformFallback(pattern: HapticPattern): Pair<LongArray, IntArray> 
     HapticPattern.Tension -> longArrayOf(0, 4) to intArrayOf(0, 72)
     HapticPattern.PageBreak -> longArrayOf(0, 8, 12, 12) to intArrayOf(0, 130, 0, 225)
     HapticPattern.TensionRelease -> longArrayOf(0, 6) to intArrayOf(0, 70)
+    HapticPattern.Absorb -> longArrayOf(0, 6, 40, 9) to intArrayOf(0, 110, 0, 155)
 }
 
 internal fun legacyHaptic(cue: HapticCue, sdk: Int): Int = when (cue) {

@@ -1,35 +1,35 @@
 package ru.musixai.app.feature.assistant
 
-import android.os.Build
+import android.graphics.Color as AndroidColor
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredHeight
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -38,34 +38,40 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -73,429 +79,1305 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil3.compose.AsyncImage
+import com.kyant.backdrop.backdrops.LayerBackdrop
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import ru.musixai.app.core.data.AsxIdea
+import ru.musixai.app.core.data.AsxHint
+import ru.musixai.app.core.data.AsxHome
 import ru.musixai.app.core.data.AsxOptions
-import ru.musixai.app.core.data.AsxSampleCard
+import ru.musixai.app.core.data.AsxSampleHook
+import ru.musixai.app.core.data.AsxSubject
 import ru.musixai.app.core.data.AsxTrack
-import ru.musixai.app.core.data.AsxTurn
 import ru.musixai.app.core.data.AssistantTurns
+import ru.musixai.app.core.data.HomeRepository
+import ru.musixai.app.core.data.LibraryRepository
+import ru.musixai.app.core.data.PlayerRepository
 import ru.musixai.app.core.data.PlaylistRepository
-import ru.musixai.app.core.designsystem.MusixFontFamilies
+import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.Cover
+import ru.musixai.app.core.designsystem.content.Eq
+import ru.musixai.app.core.designsystem.content.TurnRule
+import ru.musixai.app.core.designsystem.control.Pill
+import ru.musixai.app.core.designsystem.control.PillStyle
+import ru.musixai.app.core.designsystem.control.RoundButton
+import ru.musixai.app.core.designsystem.gesture.HapticCue
+import ru.musixai.app.core.designsystem.gesture.HapticPattern
+import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
+import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
-import ru.musixai.app.core.designsystem.motion.rise
+import ru.musixai.app.core.designsystem.motion.DotOrb
+import ru.musixai.app.core.designsystem.motion.DotOrbState
+import ru.musixai.app.core.designsystem.motion.TextShimmer
+import ru.musixai.app.core.designsystem.surface.BorderBeamPalette
+import ru.musixai.app.core.designsystem.surface.GlassScene
+import ru.musixai.app.core.designsystem.surface.GlassTone
+import ru.musixai.app.core.designsystem.surface.Sheet
+import ru.musixai.app.core.designsystem.surface.borderBeam
+import ru.musixai.app.core.designsystem.surface.glassInk
+import ru.musixai.app.core.designsystem.surface.glassSource
+import ru.musixai.app.core.designsystem.surface.liquidGlass
+import ru.musixai.app.core.designsystem.surface.rememberGlassSource
+import ru.musixai.app.core.designsystem.text
+import ru.musixai.app.core.model.Weather
 import ru.musixai.app.core.player.PlayerController
+import java.util.Calendar
 import javax.inject.Inject
 
-/** A past turn («Недавнее»): the query, its intent colour, the whole result and its slots. */
-data class AsxPast(val id: Long, val message: String, val turn: AsxTurn, val savedPlaylist: String? = null)
-
 data class AssistantUi(
-    val input: String = "", val query: String = "", val busy: Boolean = false, val stage: String = "", val intent: String? = null,
-    val turn: AsxTurn? = null, val failed: Boolean = false, val contextId: String? = null, val slots: JsonObject? = null,
-    val ideas: List<AsxIdea> = emptyList(), val samples: List<AsxSampleCard> = emptyList(), val history: List<AsxPast> = emptyList(),
-    val openId: Long? = null, val saving: Boolean = false, val asleep: Boolean = false,
-    val stream: String? = null,  // the answer so far, while the model writes it
+    val input: String = "",
+    val modeSel: AssistantMode? = null,
+    val busy: Boolean = false,
+    val stage: String = "",
+    val activeOrbState: DotOrbState? = null,
+    val activeIntent: String? = null,
+    val thread: List<ThreadTurn> = emptyList(),
+    val pinnedSubject: AsxSubject? = null,
+    val contextId: String? = null,
+    val slots: JsonObject? = null,
+    val home: AsxHome = AsxHome(),
+    val samples: List<AsxSampleHook> = emptyList(),
+    val deck: List<DeckCard> = emptyList(),
+    val deckIndex: Int = 0,
+    val deckTotal: Int = 0,
+    val weather: Weather? = null,
+    val topArtistFallback: String? = null,
+    val activeSong: ActiveSongInfo? = null,
+    val playingTrackId: String? = null,
+    val isPlaying: Boolean = false,
+    val queuedOrder: Map<String, Int> = emptyMap(),
+    val sessionHistory: List<SessionPast> = emptyList(),
+    val offline: Boolean = false,
+    val asleep: Boolean = false,
 ) {
-    val orb: OrbState get() = when {
-        asleep -> OrbState.Sleep
-        busy -> OrbState.Work
-        failed || turn?.empty == true -> OrbState.Fail
-        turn != null -> OrbState.Done
-        else -> OrbState.Idle
+    val hasThread: Boolean get() = thread.isNotEmpty()
+    val lastTurn: ThreadTurn? get() = thread.lastOrNull()
+    val orbState: DotOrbState get() = when {
+        busy -> activeOrbState ?: orbStateForIntent(activeIntent)
+        lastTurn?.turn?.clarify?.isNotEmpty() == true -> DotOrbState.Shaping
+        modeSel != null -> modeSel.orbState
+        else -> DotOrbState.Breathing
     }
-    val savedPlaylist: String? get() = history.firstOrNull { it.id == openId }?.savedPlaylist
 }
 
 @HiltViewModel
 class AssistantViewModel @Inject constructor(
-    private val turns: AssistantTurns, private val player: PlayerController, private val playlists: PlaylistRepository,
+    private val turns: AssistantTurns,
+    private val player: PlayerController,
+    private val playerRepo: PlayerRepository,
+    private val homeRepo: HomeRepository,
+    private val libraryRepo: LibraryRepository,
+    private val playlists: PlaylistRepository,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(AssistantUi())
     val ui: StateFlow<AssistantUi> = _ui
 
+    private var activeJob: Job? = null
+    private var nextTurnId = 1L
+
     init {
-        viewModelScope.launch { val i = turns.ideas(); _ui.update { it.copy(ideas = i) } }
-        viewModelScope.launch { val s = turns.samples(); _ui.update { it.copy(samples = s) } }
+        refreshFront()
+        observePlayer()
+        observeHomeCache()
     }
 
-    fun input(t: String) = _ui.update { it.copy(input = t) }
-    fun submit() { val t = _ui.value.input.trim(); if (t.isNotEmpty()) { send(t); _ui.update { it.copy(input = "") } } }
-
-    /** v1 `send(text, opts)`: the orb takes the intent's colour as soon as the route frame lands. */
-    fun send(text: String, opts: AsxOptions = AsxOptions()) {
-        if (_ui.value.busy) return
-        val prev = _ui.value
-        _ui.update { it.copy(busy = true, stage = "", intent = opts.intent, failed = false, query = text) }
-        val history = prev.history.take(4).reversed().flatMap { h ->
-            listOf("user" to h.message, "assistant" to (h.turn.answer?.text ?: h.turn.playlist?.title ?: h.turn.search?.message ?: ""))
-        }.filter { it.second.isNotBlank() }
+    private fun observeHomeCache() {
         viewModelScope.launch {
-            val r = runCatching {
-                turns.send(text, opts, history, prev.slots, player.state.value.trackId) { f ->
-                    _ui.update { u ->
-                        if (f.stage == "answer_delta") u.copy(stream = f.text?.ifEmpty { null })
-                        else u.copy(stage = f.human ?: u.stage, intent = f.intent ?: u.intent)
+            homeRepo.home.collect { h ->
+                _ui.update { it.copy(weather = h.weather) }
+            }
+        }
+        viewModelScope.launch {
+            val top = runCatching { libraryRepo.topArtists(1).firstOrNull()?.title }.getOrNull()
+            if (!top.isNullOrBlank()) _ui.update { it.copy(topArtistFallback = top) }
+        }
+    }
+
+    private fun observePlayer() {
+        viewModelScope.launch {
+            // Subscribe ONLY to track/play/recency transitions — never to 4 Hz positionMs ticks!
+            player.state
+                .map { Triple(it.trackId, it.isPlaying, it.lastActiveAtMs) }
+                .distinctUntilChanged()
+                .collect { (trackId, isPlaying, _) ->
+                    val ps = player.state.value
+                    val active = ps.hasActiveSong()
+                    if (!active || trackId == null) {
+                        _ui.update { it.copy(activeSong = null, playingTrackId = trackId, isPlaying = isPlaying) }
+                    } else {
+                        val cached = playerRepo.cached(trackId)
+                        val info = ActiveSongInfo(
+                            trackId = trackId,
+                            title = ps.title.ifBlank { cached?.track?.title.orEmpty() },
+                            artist = ps.artist.ifBlank { cached?.track?.artist.orEmpty() },
+                            isPlaying = isPlaying,
+                            producer = cached?.producers?.firstOrNull()?.text,
+                            hasSamples = cached?.samples?.isNotEmpty() == true,
+                            accentDark = cached?.image?.palette?.accentDark?.let(::parseHexColor),
+                            accentLight = cached?.image?.palette?.accentLight?.let(::parseHexColor),
+                        )
+                        _ui.update { it.copy(activeSong = info, playingTrackId = trackId, isPlaying = isPlaying) }
+                        if (cached == null) {
+                            launch {
+                                val ctx = runCatching { playerRepo.context(trackId) }.getOrNull() ?: return@launch
+                                _ui.update { cur ->
+                                    val s = cur.activeSong?.takeIf { it.trackId == trackId } ?: return@update cur
+                                    cur.copy(
+                                        activeSong = s.copy(
+                                            title = s.title.ifBlank { ctx.track.title },
+                                            artist = s.artist.ifBlank { ctx.track.artist },
+                                            producer = ctx.producers.firstOrNull()?.text,
+                                            hasSamples = ctx.samples.isNotEmpty(),
+                                            accentDark = ctx.image?.palette?.accentDark?.let(::parseHexColor),
+                                            accentLight = ctx.image?.palette?.accentLight?.let(::parseHexColor),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            }
-            val t = r.getOrNull()
-            if (t == null) {
-                val forbidden = r.exceptionOrNull()?.message?.contains("403") == true
-                _ui.update { it.copy(busy = false, stage = "", failed = true, intent = null, asleep = forbidden, stream = null) }
-                return@launch
-            }
-            _ui.update { u ->
-                val keep = !t.empty && t.clarify.isEmpty() && t.disambiguate.isEmpty()
-                val past = if (keep) AsxPast(System.currentTimeMillis(), text, t) else null
-                u.copy(busy = false, stage = "", stream = null, turn = t, intent = t.intent, contextId = t.contextId, slots = t.slots ?: u.slots,
-                    history = (listOfNotNull(past) + u.history).take(12), openId = past?.id)
-            }
         }
     }
 
-    /** Back to the front page: the pages the answer read go now (v1 resetTurn); slots stay. */
-    fun reset() {
-        _ui.value.contextId?.let { id -> viewModelScope.launch { turns.release(id) } }
-        _ui.update { it.copy(turn = null, failed = false, intent = null, query = "", stage = "", contextId = null, openId = null) }
-    }
-
-    fun open(p: AsxPast) = _ui.update { it.copy(turn = p.turn, query = p.message, intent = p.turn.intent, slots = p.turn.slots ?: it.slots, contextId = null, failed = false, openId = p.id) }
-
-    fun play(rows: List<AsxTrack>, i: Int) {
-        val ids = rows.mapNotNull { it.id }
-        val at = rows.getOrNull(i)?.id?.let { ids.indexOf(it) } ?: 0
-        if (ids.isNotEmpty()) player.playTracks(ids, at.coerceAtLeast(0), "queue")
-    }
-
-    fun next(t: AsxTrack) { t.id?.let(player::playNext) }
-
-    fun savePlaylist() {
-        val u = _ui.value
-        val p = u.turn?.playlist ?: return
-        if (u.saving || u.savedPlaylist != null) return
-        _ui.update { it.copy(saving = true) }
+    fun refreshFront() {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         viewModelScope.launch {
-            val id = runCatching { playlists.create(p.title ?: "Подборка ИИ", u.query.ifBlank { null }).also { playlists.add(it, p.tracks.mapNotNull { t -> t.id }) } }.getOrNull()
-            _ui.update { s -> s.copy(saving = false, history = s.history.map { h -> if (h.id == s.openId && id != null) h.copy(savedPlaylist = id) else h }) }
+            val homeRes = runCatching { turns.home(hour) }
+            val home = homeRes.getOrNull()
+            val samples = turns.sampleHooks()
+            if (home != null) {
+                val deck = buildDeck(home, samples)
+                _ui.update {
+                    it.copy(
+                        home = home,
+                        samples = samples,
+                        deck = deck,
+                        deckIndex = 0,
+                        deckTotal = deck.size,
+                        offline = false,
+                    )
+                }
+            } else {
+                val deck = buildDeck(_ui.value.home, samples)
+                _ui.update {
+                    it.copy(
+                        samples = samples,
+                        deck = deck.ifEmpty { it.deck },
+                        deckTotal = if (deck.isNotEmpty()) deck.size else it.deckTotal,
+                        offline = it.home.cards.isEmpty() && it.home.orbit.isEmpty() && samples.isEmpty(),
+                    )
+                }
+            }
         }
     }
 
-    suspend fun artistId(slug: String) = turns.artistId(slug)
+    fun setInput(value: String) = _ui.update { it.copy(input = value) }
+
+    fun selectMode(mode: AssistantMode?) = _ui.update {
+        it.copy(modeSel = if (it.modeSel == mode) null else mode)
+    }
+
+    fun clearPinnedSubject() = _ui.update { it.copy(pinnedSubject = null) }
+
+    fun rotateDeck() = _ui.update { u ->
+        if (u.deck.size <= 1) u
+        else u.copy(deck = u.deck.drop(1) + u.deck.first(), deckIndex = u.deckIndex + 1)
+    }
+
+    fun submit() {
+        val u = _ui.value
+        val text = u.input.trim()
+        if (text.isEmpty() || u.busy) return
+        val mode = u.modeSel
+        val subj = u.pinnedSubject
+        val opts = AsxOptions(
+            intent = mode?.intent,
+            contextId = u.contextId,
+            subjectTrackId = subj?.trackId,
+            subjectArtistSlug = subj?.takeIf { it.trackId == null }?.artistSlug,
+        )
+        _ui.update { it.copy(input = "", modeSel = null) }
+        send(text, opts, preferredOrb = mode?.orbState)
+    }
+
+    fun send(text: String, opts: AsxOptions = AsxOptions(), preferredOrb: DotOrbState? = null) {
+        if (_ui.value.busy) return
+        val turnId = nextTurnId++
+        val startMs = System.currentTimeMillis()
+        val prev = _ui.value
+        val initialOrb = preferredOrb ?: opts.intent?.let(::orbStateForIntent) ?: DotOrbState.Working
+        val pending = ThreadTurn(
+            id = turnId,
+            query = text,
+            intent = opts.intent,
+            fastKind = opts.hint?.kind,
+            live = true,
+        )
+        _ui.update {
+            it.copy(
+                busy = true,
+                stage = "Думаю…",
+                activeOrbState = initialOrb,
+                activeIntent = opts.intent,
+                thread = it.thread + pending,
+                offline = false,
+            )
+        }
+        val history = prev.thread.takeLast(4).flatMap { h ->
+            listOf(
+                "user" to h.query,
+                "assistant" to (h.turn?.answer?.text ?: h.turn?.playlist?.title ?: h.turn?.search?.message ?: ""),
+            )
+        }.filter { it.second.isNotBlank() }
+
+        activeJob?.cancel()
+        activeJob = viewModelScope.launch {
+            try {
+                val result = turns.send(text, opts, history, prev.slots, player.state.value.trackId) { frame ->
+                    _ui.update { u ->
+                        val nextIntent = frame.intent ?: u.activeIntent
+                        val nextOrb = when {
+                            frame.stage == "rerank" -> DotOrbState.Solving
+                            frame.stage == "web" || frame.stage == "search_web" -> DotOrbState.Searching
+                            opts.hint?.kind in setOf("producer", "guest") -> DotOrbState.Connecting
+                            nextIntent != null -> orbStateForIntent(nextIntent)
+                            else -> u.activeOrbState ?: DotOrbState.Working
+                        }
+                        if (frame.stage == "answer_delta") {
+                            u.copy(
+                                activeIntent = nextIntent,
+                                activeOrbState = nextOrb,
+                                thread = u.thread.map { t ->
+                                    if (t.id == turnId) t.copy(stream = frame.text?.ifEmpty { null }, intent = nextIntent ?: t.intent) else t
+                                },
+                            )
+                        } else {
+                            u.copy(
+                                stage = frame.human?.takeIf { it.isNotBlank() } ?: u.stage,
+                                activeIntent = nextIntent,
+                                activeOrbState = nextOrb,
+                            )
+                        }
+                    }
+                }
+                val elapsed = System.currentTimeMillis() - startMs
+                _ui.update { u ->
+                    val updatedThread = u.thread.map { t ->
+                        if (t.id == turnId) t.copy(
+                            intent = result.intent ?: t.intent,
+                            turn = result,
+                            stream = null,
+                            elapsedMs = elapsed,
+                            failed = false,
+                        ) else t
+                    }
+                    val keep = !result.empty && result.clarify.isEmpty() && result.disambiguate.isEmpty()
+                    val past = if (keep) SessionPast(
+                        id = turnId, query = text, intent = result.intent, fastKind = opts.hint?.kind,
+                        turn = result, elapsedMs = elapsed, atMs = System.currentTimeMillis(),
+                    ) else null
+                    u.copy(
+                        busy = false,
+                        stage = "",
+                        activeOrbState = null,
+                        activeIntent = result.intent,
+                        thread = updatedThread,
+                        pinnedSubject = result.answer?.subject ?: u.pinnedSubject,
+                        contextId = result.contextId ?: u.contextId,
+                        slots = result.slots ?: u.slots,
+                        sessionHistory = (listOfNotNull(past) + u.sessionHistory).take(20),
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                val forbidden = e.message?.contains("403") == true
+                _ui.update { u ->
+                    u.copy(
+                        busy = false,
+                        stage = "",
+                        activeOrbState = null,
+                        asleep = forbidden,
+                        thread = u.thread.map { t -> if (t.id == turnId) t.copy(failed = true, stream = null) else t },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Cancels an active in-flight turn cleanly; removes an empty pending placeholder or keeps what streamed. */
+    fun stop() {
+        activeJob?.cancel()
+        activeJob = null
+        _ui.update { u ->
+            val cleaned = u.thread.mapNotNull { t ->
+                if (t.turn == null && !t.failed) {
+                    if (t.stream.isNullOrBlank()) null
+                    else t.copy(
+                        turn = ru.musixai.app.core.data.AsxTurn(
+                            intent = t.intent ?: "general",
+                            playlist = null, search = null,
+                            answer = ru.musixai.app.core.data.AsxAnswer(t.stream, emptyList(), null, null, null, null, true, emptyList(), emptyList()),
+                            clarify = emptyList(), disambiguate = emptyList(), slots = null, contextId = null, error = null,
+                        ),
+                        stream = null,
+                    )
+                } else t
+            }
+            u.copy(busy = false, stage = "", activeOrbState = null, thread = cleaned)
+        }
+    }
+
+    /** Back to the idle front screen: releases server context while keeping session history. */
+    fun reset() {
+        activeJob?.cancel()
+        activeJob = null
+        _ui.value.contextId?.let { id -> viewModelScope.launch { turns.release(id) } }
+        _ui.update {
+            it.copy(
+                busy = false,
+                stage = "",
+                activeOrbState = null,
+                activeIntent = null,
+                thread = emptyList(),
+                pinnedSubject = null,
+                contextId = null,
+                modeSel = null,
+            )
+        }
+    }
+
+    fun openPast(past: SessionPast) {
+        activeJob?.cancel()
+        activeJob = null
+        val entry = ThreadTurn(
+            id = past.id,
+            query = past.query,
+            intent = past.intent,
+            fastKind = past.fastKind,
+            turn = past.turn,
+            elapsedMs = past.elapsedMs,
+            savedPlaylistId = past.savedPlaylistId,
+            live = false,
+        )
+        _ui.update {
+            it.copy(
+                busy = false,
+                stage = "",
+                activeOrbState = null,
+                activeIntent = past.intent,
+                thread = listOf(entry),
+                pinnedSubject = past.turn.answer?.subject,
+                contextId = null,
+                slots = past.turn.slots ?: it.slots,
+            )
+        }
+    }
+
+    fun play(rows: List<AsxTrack>, index: Int, shuffle: Boolean = false) {
+        val ids = rows.mapNotNull { it.id }
+        if (ids.isEmpty()) return
+        if (shuffle) {
+            val shuffled = ids.shuffled()
+            player.playTracks(shuffled, 0, "queue")
+        } else {
+            val targetId = rows.getOrNull(index)?.id
+            val at = targetId?.let { ids.indexOf(it) }?.takeIf { it >= 0 } ?: 0
+            player.playTracks(ids, at, "queue")
+        }
+    }
+
+    fun toggleQueue(track: AsxTrack) {
+        val id = track.id ?: return
+        val cur = _ui.value.queuedOrder
+        if (id in cur) {
+            _ui.update { it.copy(queuedOrder = it.queuedOrder - id) }
+        } else {
+            player.playNext(id)
+            val next = (cur.values.maxOrNull() ?: 0) + 1
+            _ui.update { it.copy(queuedOrder = it.queuedOrder + (id to next)) }
+        }
+    }
+
+    fun savePlaylist(turnId: Long) {
+        val entry = _ui.value.thread.firstOrNull { it.id == turnId } ?: return
+        val pl = entry.turn?.playlist ?: return
+        if (entry.savingPlaylist || entry.savedPlaylistId != null) return
+        _ui.update { u ->
+            u.copy(thread = u.thread.map { if (it.id == turnId) it.copy(savingPlaylist = true) else it })
+        }
+        viewModelScope.launch {
+            val savedId = runCatching {
+                playlists.create(pl.title ?: "Подборка ИИ", entry.query.ifBlank { null }).also { pid ->
+                    playlists.add(pid, pl.tracks.mapNotNull { it.id })
+                }
+            }.getOrNull()
+            _ui.update { u ->
+                u.copy(
+                    thread = u.thread.map { if (it.id == turnId) it.copy(savingPlaylist = false, savedPlaylistId = savedId) else it },
+                    sessionHistory = u.sessionHistory.map { if (it.id == turnId && savedId != null) it.copy(savedPlaylistId = savedId) else it },
+                )
+            }
+        }
+    }
+
+    suspend fun artistId(slug: String): String? = turns.artistId(slug)
 }
 
-private data class Star(val text: String, val intent: String)
+private fun parseHexColor(hex: String): Color? = runCatching { Color(AndroidColor.parseColor(hex)) }.getOrNull()
 
-// v1 ASX_PHRASES (ru); a phone shows four (s3/s4 hidden at ≤ 640 px)
-private val STARS = listOf(
-    Star("Расскажи про конфликт Канье и Тейлор", "general"), Star("Песни с неофициальным появлением Майкла Джексона", "playlist"),
-    Star("хиты Kanye West", "playlist"), Star("что-нибудь спокойное на вечер", "audio_search"),
-    Star("песня, где поётся, что гравитация всегда выигрывает", "lyrics_search"), Star("какие сэмплы в «Stronger»?", "general"),
-)
+/* ======================================================================================
+ * Screen Composable — «Точки»
+ * ====================================================================================== */
 
-// v1 ASX_TEMPLATES (ru): «Быстрые подборки»
-private val TEMPLATES = listOf("под тренировку" to "собери плейлист под тренировку", "утренний кофе" to "собери спокойный плейлист на утро",
-    "песни из игр" to "собери песни из видеоигр", "хиты нулевых" to "собери хиты нулевых")
-
-/**
- * v1 `AssistantSection` on a phone (golden assistant-*-phone): a muted aurora; the orb in a
- * constellation of example wishes (tap one to ask it); the caption under it — the idle
- * question, the stage shimmering while it works, what it found; the composer as a line of
- * light; the answer (a playlist, a search, an answer, or a question back); and, while idle,
- * the entry points — facts from the library, sample hooks, quick playlists — and «Недавнее».
- */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val c = MusixTheme.colors
     val dark = MusixTheme.isDark
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val openArtist: (String) -> Unit = { slug -> scope.launch { vm.artistId(slug)?.let(onArtist) } }
-    val compact = ui.turn != null || ui.failed
-    Box(Modifier.fillMaxSize().background(c.bg)) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 120.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().aurora()) {
-                Hero(ui, compact, onStar = { vm.send(it) }, onOrb = { if (compact) vm.reset() })
+    val haptics = LocalMusixHaptics.current
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+
+    var inputFocused by remember { mutableStateOf(false) }
+    var historyOpen by remember { mutableStateOf(false) }
+    var revealing by remember { mutableStateOf(false) }
+    var skipReveal by remember { mutableIntStateOf(0) }
+    val working = ui.busy || revealing
+
+    val openArtistSlug: (String) -> Unit = { slug ->
+        scope.launch { vm.artistId(slug)?.let(onArtist) }
+    }
+
+    BackHandler(enabled = ui.hasThread || ui.busy || historyOpen) {
+        when {
+            historyOpen -> historyOpen = false
+            ui.busy -> vm.stop()
+            else -> vm.reset()
+        }
+    }
+
+    // Orb rest tint: takes playing cover's accent while music is active (strictly dot colour, no halo!)
+    val restTint = when {
+        ui.offline || ui.asleep -> Color(0xFF8B8B98)
+        ui.activeSong != null -> (if (dark) ui.activeSong!!.accentDark else ui.activeSong!!.accentLight) ?: orbColorFor(DotOrbState.Breathing)
+        else -> orbColorFor(DotOrbState.Breathing)
+    }
+    val targetOrbColor = if (ui.orbState == DotOrbState.Breathing) restTint else orbColorFor(ui.orbState)
+    val orbColor by animateColorAsState(targetOrbColor, tween(600), label = "orbColor")
+    val beamPalette = beamPaletteFor(ui.orbState)
+
+    val cal = remember { Calendar.getInstance() }
+    val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK)
+    val hour = cal.get(Calendar.HOUR_OF_DAY)
+    val greeting = remember(dayOfWeek, hour, ui.weather, ui.home.orbit, ui.topArtistFallback) {
+        buildGreeting(dayOfWeek, hour, ui.weather, ui.home, ui.topArtistFallback)
+    }
+    val quickTiles = remember(ui.activeSong, ui.home.orbit, hour, ui.weather, ui.topArtistFallback) {
+        buildQuickTiles(ui.activeSong, ui.home, hour, ui.weather, ui.topArtistFallback)
+    }
+
+    val scroll = rememberScrollState()
+    LaunchedEffect(ui.thread.size) {
+        if (ui.thread.size > 1) scroll.animateScrollTo(scroll.maxValue)
+        else if (ui.thread.isEmpty()) scroll.scrollTo(0)
+    }
+
+    // Subtle GlassScene background gives Kyant Liquid Glass genuine optical depth to refract
+    GlassScene(
+        Modifier.fillMaxSize(),
+        background = {
+            Box(
+                Modifier.fillMaxSize().background(c.bg).drawBehind {
+                    val wash = orbColor.copy(alpha = if (dark) 0.09f else 0.06f)
+                    drawCircle(
+                        Brush.radialGradient(
+                            0f to wash,
+                            0.65f to wash.copy(alpha = 0.01f),
+                            1f to Color.Transparent,
+                            center = Offset(size.width * 0.5f, size.height * 0.22f),
+                            radius = size.width * 0.9f,
+                        ),
+                        radius = size.width * 0.9f,
+                        center = Offset(size.width * 0.5f, size.height * 0.22f),
+                    )
+                },
+            )
+        },
+    ) {
+        // Record the scrollable screen content as a glass source for the floating top chrome & bottom bar
+        val contentGlass = rememberGlassSource()
+
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val compactWidth = maxWidth <= 368.dp
+            val hPad = if (compactWidth) 16.dp else 20.dp
+            val heroOrbSize = when {
+                compactWidth -> 132.dp
+                maxWidth >= 440.dp -> 164.dp
+                else -> 152.dp
             }
-            Composer(ui, vm)
-            // the answer appears while the model writes it; the finished card replaces it
-            if (ui.busy) ui.stream?.let { DraftAnswer(it) }
-            val t = ui.turn
-            if (t != null) {
-                if (t.clarify.isNotEmpty()) ClarifyRow(t.clarify) { o -> vm.send(ui.query, AsxOptions(intent = o.intent)) }
-                if (t.disambiguate.isNotEmpty()) WhoRail(t.disambiguate) { o -> vm.send(ui.query, AsxOptions(intent = "general", subjectTrackId = o.trackId, subjectArtistSlug = o.artistSlug)) }
-                t.playlist?.let { p -> PlaylistCard(p, ui.query, ui.savedPlaylist != null, ui.saving, { i -> vm.play(p.tracks, i) }, vm::next, vm::savePlaylist) }
-                t.search?.let { s ->
-                    val all = listOfNotNull(s.best?.track) + s.hits.map { it.track }.filter { h -> h.id != s.best?.track?.id }
-                    SearchCard(s, ui.query, { i -> vm.play(all, i) }, vm::next, onArtist)
-                }
-                t.answer?.let { a -> AnswerCard(a, ui.query, { q, o -> vm.send(q, o) }, ui.contextId, { i -> vm.play(a.related, i) }, vm::next, openArtist) }
-            }
-            if (ui.orb == OrbState.Idle) {
-                if (ui.ideas.isNotEmpty()) Section("Интересное в вашей музыке") {
-                    for (f in ui.ideas) FactLine(f) {
-                        vm.send("объясни: ${f.fact}", AsxOptions(intent = "general", focusFact = f.fact, subjectTrackId = f.trackId,
-                            subjectArtistSlug = if (f.trackId == null) f.artistSlug else null))
-                    }
-                }
-                if (ui.samples.isNotEmpty()) Section("Что зашито в битах") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (s in ui.samples) SampleStar(s) { vm.send(s.prompt, AsxOptions(intent = s.intent ?: "general", focusKind = "samples", subjectTrackId = s.trackId)) }
-                    }
-                }
-                Section("Быстрые подборки") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((label, prompt) in TEMPLATES) Text(label, Modifier.pressable { vm.send(prompt, AsxOptions(intent = "playlist")) }.padding(vertical = 6.dp, horizontal = 2.dp),
-                            style = MusixTheme.type.body.copy(fontSize = 13.sp, fontStyle = FontStyle.Italic, letterSpacing = 0.03.em, color = if (dark) Color(0x9EEEEEF3) else Color(0x99161620)))
-                    }
-                }
-            }
-            if (ui.history.isNotEmpty()) Section("Недавнее", top = 52.dp) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally)) {
-                    for (h in ui.history.take(8)) {
-                        val on = h.id == ui.openId
-                        val col = intentColor(h.turn.intent)
-                        Box(Modifier.pressable { vm.open(h) }.padding(8.dp)) {
-                            Box(Modifier.size(7.dp).graphicsLayer { alpha = if (on) 1f else 0.5f; val s = if (on) 1.4f else 1f; scaleX = s; scaleY = s }
-                                .dropShadow(CircleShape, Shadow(radius = 12.dp, color = col)).background(col, CircleShape))
+
+            // 1 · Scrollable body (recorded into contentGlass so floating glass buttons & docked input refract it)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(c.bg)
+                    .glassSource(contentGlass),
+            ) {
+                AnimatedContent(
+                    targetState = ui.hasThread,
+                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
+                    label = "asxMode",
+                ) { inThread ->
+                    if (!inThread) {
+                        // ==================== IDLE FRONT PAGE ====================
+                        // Flow: Hero DotOrb → Greeting phrases → 3 Adaptive Quick Tiles →
+                        // Liquid Glass Input Bar (closer to assistant!) → 5-Card Deck
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .statusBarsPadding()
+                                .imePadding()
+                                .padding(start = hPad, end = hPad, top = 46.dp, bottom = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            // Hero DotOrb (pure colored dots, no translucent backing circle)
+                            Box(
+                                Modifier
+                                    .size(heroOrbSize)
+                                    .pressable(role = Press.Icon, haptic = HapticCue.Press) {
+                                        runCatching { focusRequester.requestFocus() }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DotOrb(
+                                    state = ui.orbState,
+                                    color = orbColor,
+                                    size = heroOrbSize,
+                                    hero = true,
+                                    speed = if (ui.offline || ui.asleep) 0.35f else 1f,
+                                    paused = historyOpen,
+                                )
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+
+                            // Greeting with inline tappable quick actions (or offline/asleep notice)
+                            if (ui.asleep) {
+                                Text(
+                                    "Ассистент сейчас недоступен",
+                                    textAlign = TextAlign.Center,
+                                    style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium, color = c.textMuted),
+                                )
+                            } else if (ui.offline) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        "Нет связи с сервером. Ответы вернутся, когда появится сеть",
+                                        textAlign = TextAlign.Center,
+                                        style = MusixTheme.text.heading.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium, lineHeight = 1.38.em, color = c.textMuted),
+                                    )
+                                    Pill(
+                                        text = "Повторить",
+                                        onClick = { haptics.perform(HapticPattern.Press, fromUser = true); vm.refreshFront() },
+                                        style = PillStyle.Soft,
+                                        leading = { Icon(MusixIcons.Refresh, null, Modifier.size(16.dp), tint = c.text) },
+                                    )
+                                }
+                            } else {
+                                GreetingBlock(
+                                    greeting = greeting,
+                                    onPick = { phrase ->
+                                        haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                        vm.send(phrase.action.query, phrase.action.opts, phrase.action.orbState)
+                                    },
+                                )
+                            }
+
+                            Spacer(Modifier.height(20.dp))
+
+                            // 3 Adaptive Quick Tiles (contextual to active/recent song OR quiet quick-start)
+                            QuickTilesSection(
+                                activeSong = ui.activeSong,
+                                tiles = quickTiles,
+                                enabled = !ui.offline && !ui.asleep,
+                                onTile = { tile ->
+                                    when (val act = tile.action) {
+                                        is QuickAction.Ask -> {
+                                            haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                            vm.send(act.query, act.opts, act.orbState)
+                                        }
+                                        is QuickAction.FocusMode -> {
+                                            haptics.perform(HapticPattern.Press, fromUser = true)
+                                            vm.selectMode(act.mode)
+                                            runCatching { focusRequester.requestFocus() }
+                                        }
+                                    }
+                                },
+                            )
+
+                            Spacer(Modifier.height(18.dp))
+
+                            // Liquid Glass Input Bar with BorderBeam RIGHT BETWEEN Quick Tiles and 5-Card Deck
+                            ModeChipsRow(
+                                visible = inputFocused && !ui.busy,
+                                selected = ui.modeSel,
+                                glassSource = null, // reads GlassScene background cleanly
+                                onSelect = { m ->
+                                    haptics.perform(HapticPattern.Press, fromUser = true)
+                                    vm.selectMode(m)
+                                },
+                            )
+                            GlassInputBar(
+                                value = ui.input,
+                                onValueChange = vm::setInput,
+                                placeholder = when {
+                                    ui.offline -> "Нет сети"
+                                    ui.modeSel != null -> ui.modeSel?.placeholder ?: "Строчка, настроение или вопрос"
+                                    else -> "Строчка, настроение или вопрос"
+                                },
+                                enabled = !ui.offline && !ui.asleep,
+                                working = working,
+                                stageText = ui.stage.ifBlank { "Думаю…" },
+                                beamActive = inputFocused || working,
+                                beamPalette = beamPalette,
+                                pinnedSubject = null,
+                                glassSource = null, // reads GlassScene ambient layer (never itself!)
+                                focusRequester = focusRequester,
+                                onFocusChanged = { inputFocused = it },
+                                onClearSubject = {},
+                                onSend = {
+                                    focusManager.clearFocus()
+                                    haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                    vm.submit()
+                                },
+                                onStop = {
+                                    haptics.perform(HapticPattern.Press, fromUser = true)
+                                    if (ui.busy) vm.stop() else skipReveal++
+                                },
+                            )
+
+                            // 5-Card Swipeable Deck below the input bar
+                            if (ui.deck.isNotEmpty() && !ui.asleep) {
+                                Spacer(Modifier.height(20.dp))
+                                AssistantDeck(
+                                    cards = ui.deck,
+                                    cardIndex = ui.deckIndex,
+                                    totalCount = ui.deckTotal,
+                                    enabled = !ui.offline && !ui.busy,
+                                    onAsk = { card ->
+                                        haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                        vm.send(card.ask, card.opts, card.orbState)
+                                    },
+                                    onSwipeNext = vm::rotateDeck,
+                                )
+                            }
+                        }
+                    } else {
+                        // ==================== ANSWER THREAD ====================
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .statusBarsPadding()
+                                .imePadding()
+                                .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
+                        ) {
+                            ui.thread.forEachIndexed { idx, entry ->
+                                key(entry.id) {
+                                    if (idx > 0) {
+                                        TurnRule(orbColorFor(orbStateForIntent(entry.intent)), Modifier.padding(vertical = 22.dp))
+                                    }
+                                    val isLast = idx == ui.thread.lastIndex
+                                    AssistantTurnView(
+                                        entry = entry,
+                                        playingTrackId = ui.playingTrackId,
+                                        isPlaying = ui.isPlaying,
+                                        queuedOrder = ui.queuedOrder,
+                                        skipReveal = if (isLast) skipReveal else 0,
+                                        glassSource = null, // inside contentGlass: uses GlassScene layer
+                                        waitingOrbState = if (isLast && ui.busy) ui.orbState else null,
+                                        waitingOrbColor = orbColor,
+                                        waitingStage = ui.stage,
+                                        onSettled = { settled -> if (isLast) revealing = !settled },
+                                        onPlay = vm::play,
+                                        onToggleQueue = vm::toggleQueue,
+                                        onSavePlaylist = vm::savePlaylist,
+                                        onAsk = { q, opts ->
+                                            haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                            vm.send(q, opts)
+                                        },
+                                        onArtistId = onArtist,
+                                        onArtistSlug = openArtistSlug,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-                ui.history.firstOrNull { it.id == ui.openId }?.let {
-                    Text(it.message, Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MusixTheme.type.body.copy(fontSize = 11.5.sp, color = c.textMuted))
+            }
+
+            // 2 · Floating Top Chrome (outside contentGlass so Kyant Liquid Glass genuinely refracts!)
+            if (ui.hasThread) {
+                // Soft top veil only in answer thread so scrolled text melts behind the floating chrome
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(104.dp)
+                        .background(Brush.verticalGradient(0f to c.bg, 0.62f to c.bg.copy(alpha = 0.88f), 1f to Color.Transparent)),
+                )
+            }
+
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = hPad, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (ui.hasThread) {
+                    // Docked mini DotOrb (tap to start a new question) + intent / live stage line
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .pressable(role = Press.Chip, haptic = HapticCue.Press) { vm.reset() }
+                            .padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DotOrb(
+                            state = ui.orbState,
+                            color = orbColor,
+                            size = 40.dp,
+                            paused = historyOpen,
+                        )
+                        val last = ui.lastTurn
+                        if (ui.busy) {
+                            TextShimmer(
+                                text = ui.stage.ifBlank { "Думаю…" },
+                                style = MusixTheme.text.body.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                                base = c.textMuted,
+                                light = c.text,
+                            )
+                        } else if (last != null) {
+                            val sec = last.elapsedMs / 1000f
+                            val secStr = if (sec > 0.05f) " · " + (if (sec < 10f) "%.1f".format(sec) else "%.0f".format(sec)).replace('.', ',') + " с" else ""
+                            Text(
+                                "${intentLabel(last.intent, last.fastKind)}$secStr",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MusixTheme.text.caption.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.textMuted),
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+
+                // Subtle Liquid Glass top buttons (matching LibraryScreen's clean glass tools, no harsh edges)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedVisibility(
+                        visible = ui.hasThread,
+                        enter = fadeIn(tween(220)) + scaleIn(tween(240), initialScale = 0.78f),
+                        exit = fadeOut(tween(150)) + scaleOut(tween(160), targetScale = 0.78f),
+                    ) {
+                        GlassCircleTool(
+                            icon = MusixIcons.Close,
+                            contentDescription = "Новый вопрос",
+                            source = contentGlass,
+                            onClick = {
+                                haptics.perform(HapticPattern.Press, fromUser = true)
+                                vm.reset()
+                            },
+                        )
+                    }
+                    GlassCircleTool(
+                        icon = MusixIcons.Clock,
+                        contentDescription = "Недавние вопросы",
+                        source = contentGlass,
+                        onClick = {
+                            haptics.perform(HapticPattern.Press, fromUser = true)
+                            focusManager.clearFocus()
+                            historyOpen = true
+                        },
+                    )
+                }
+            }
+
+            // 3 · Docked Liquid Glass Input Bar at bottom ONLY in Answer / Working mode
+            AnimatedVisibility(
+                visible = ui.hasThread,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                enter = fadeIn(tween(260)) + expandVertically(expandFrom = Alignment.Bottom),
+                exit = fadeOut(tween(180)) + shrinkVertically(shrinkTowards = Alignment.Bottom),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to c.bg.copy(alpha = 0.85f), 1f to c.bg))
+                        .imePadding()
+                        .padding(start = hPad, end = hPad, top = 10.dp, bottom = 12.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        ModeChipsRow(
+                            visible = inputFocused && !working,
+                            selected = ui.modeSel,
+                            glassSource = contentGlass,
+                            onSelect = { m ->
+                                haptics.perform(HapticPattern.Press, fromUser = true)
+                                vm.selectMode(m)
+                            },
+                        )
+                        GlassInputBar(
+                            value = ui.input,
+                            onValueChange = vm::setInput,
+                            placeholder = ui.modeSel?.placeholder ?: "Спросить ещё…",
+                            enabled = !ui.offline && !ui.asleep,
+                            working = working,
+                            stageText = ui.stage.ifBlank { "Думаю…" },
+                            beamActive = inputFocused || working,
+                            beamPalette = beamPalette,
+                            pinnedSubject = ui.pinnedSubject,
+                            glassSource = contentGlass,
+                            focusRequester = focusRequester,
+                            onFocusChanged = { inputFocused = it },
+                            onClearSubject = vm::clearPinnedSubject,
+                            onSend = {
+                                focusManager.clearFocus()
+                                haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                vm.submit()
+                            },
+                            onStop = {
+                                haptics.perform(HapticPattern.Press, fromUser = true)
+                                if (ui.busy) vm.stop() else skipReveal++
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // 4 · History Sheet («Недавние вопросы») — real liquid glass Sheet from core/designsystem
+    Sheet(open = historyOpen, onClose = { historyOpen = false }, glass = GlassTone.Deep, scrim = 0.38f) {
+        HistorySheetContent(
+            session = ui.sessionHistory,
+            sky = ui.home.sky,
+            onClose = { historyOpen = false },
+            onOpenSession = { past ->
+                historyOpen = false
+                vm.openPast(past)
+            },
+            onReaskSky = { sky ->
+                historyOpen = false
+                haptics.perform(HapticPattern.Absorb, fromUser = true)
+                vm.send(sky.q, AsxOptions(intent = sky.intent))
+            },
+        )
+    }
+}
+
+/* ==================== Sub-components ==================== */
+
+/** Clean 40 dp Liquid Glass icon button (matches LibraryScreen's top glass tools, zero harsh rings). */
+@Composable
+private fun GlassCircleTool(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    source: LayerBackdrop?,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .size(40.dp)
+            .pressable(role = Press.Icon, onClick = onClick)
+            .liquidGlass(CircleShape, GlassTone.Chip, shadow = false, source = source, onArt = false),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription, Modifier.size(19.dp), tint = glassInk(onArt = false))
+    }
+}
+
+/** Greeting sentence whose underlined inline phrases launch fast actions directly. */
+@Composable
+private fun GreetingBlock(greeting: GreetingData, onPick: (QuickPhrase) -> Unit) {
+    val c = MusixTheme.colors
+    val text = remember(greeting, c.text, c.textMuted) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = c.textMuted)) { append(greeting.prefix) }
+            if (greeting.phrases.isNotEmpty()) append(" ")
+            greeting.phrases.forEachIndexed { idx, p ->
+                val col = orbColorFor(p.orbState)
+                if (idx > 0) {
+                    withStyle(SpanStyle(color = c.textMuted)) {
+                        append(if (idx == greeting.phrases.lastIndex) " или " else ", ")
+                    }
+                }
+                withStyle(SpanStyle(color = col)) { append("•\u00A0") }
+                val linkStyle = TextLinkStyles(
+                    SpanStyle(
+                        color = c.text,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                )
+                withLink(LinkAnnotation.Clickable("ph$idx", linkStyle) { onPick(p) }) {
+                    append(p.label)
+                }
+            }
+            if (greeting.phrases.isNotEmpty()) withStyle(SpanStyle(color = c.textMuted)) { append("?") }
+        }
+    }
+    Text(
+        text = text,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        textAlign = TextAlign.Center,
+        style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium, lineHeight = 1.4.em, letterSpacing = (-0.01).em),
+    )
+}
+
+/** Three adaptive quick-action tiles: song-contextual when music is active, general quick-start when quiet. */
+@Composable
+private fun QuickTilesSection(
+    activeSong: ActiveSongInfo?,
+    tiles: List<QuickTile>,
+    enabled: Boolean,
+    onTile: (QuickTile) -> Unit,
+) {
+    val c = MusixTheme.colors
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (activeSong != null) {
+                Eq(activeSong.isPlaying, c.accent, height = 11.dp)
+                val prefix = if (activeSong.isPlaying) "Сейчас играет" else "Недавно играла"
+                Text(
+                    "$prefix «${activeSong.title}»",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.caption.copy(fontSize = 13.sp, color = c.textMuted),
+                )
+            } else {
+                Text(
+                    "Быстрый старт",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MusixTheme.text.caption.copy(fontSize = 13.sp, color = c.textSubtle),
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (tile in tiles) {
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(c.plate)
+                        .pressable(enabled = enabled, role = Press.Chip) { onTile(tile) }
+                        .padding(horizontal = 11.dp, vertical = 10.dp),
+                ) {
+                    DotOrb(tile.orbState, orbColorFor(tile.orbState), size = 20.dp, paused = true)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        tile.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.body.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = c.text),
+                    )
+                    Text(
+                        tile.subtitle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.caption.copy(fontSize = 11.5.sp, color = c.textSubtle),
+                    )
                 }
             }
         }
     }
 }
 
-/** `.asn-aurora`: three violet fields behind the constellation, still on a phone (v1's battery
- *  rule). Drawn behind the hero and past its edges (it takes no room), unblurred — the gradients
- *  are soft on their own, and a blur clipped by its canvas left a hard edge under the hero. */
+/** Collapsible liquid glass mode pills shown while the input bar is focused. */
 @Composable
-private fun Modifier.aurora(): Modifier {
-    val dark = MusixTheme.isDark
-    val k = if (dark) 0.55f else 0.28f
-    return drawBehind {
-        fun field(cx: Float, cy: Float, rx: Float, col: Color) {
-            val c0 = col.copy(alpha = col.alpha * k)
-            drawCircle(Brush.radialGradient(listOf(c0, c0.copy(alpha = c0.alpha * 0.3f), Color.Transparent), Offset(cx, cy), rx), rx, Offset(cx, cy))
-        }
-        val w = size.width
-        field(w * 0.25f, w * 0.20f, w * 0.80f, Color(0x577C5BFF))
-        field(w * 0.88f, w * 0.30f, w * 0.72f, Color(0x6B3A2F7D))
-        field(w * 0.55f, w * 0.70f, w * 0.68f, Color(0x61233A6B))
-    }
-}
-
-/** `.asn-hero`: the constellation (idle only), the halo, the orb, the caption. 300 dp, 126 dp once answered. */
-@Composable
-private fun Hero(ui: AssistantUi, compact: Boolean, onStar: (String) -> Unit, onOrb: () -> Unit) {
-    val c = MusixTheme.colors
-    val dark = MusixTheme.isDark
-    val ease = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
-    val h by animateDpAsState(if (compact) 126.dp else 300.dp, tween(500, easing = ease), label = "hero")
-    val os by animateDpAsState(if (compact) 72.dp else 136.dp, tween(500, easing = ease), label = "orb")
-    val top by animateDpAsState(if (compact) 16.dp else 44.dp, tween(500, easing = ease), label = "top")
-    val idle = ui.orb == OrbState.Idle
-    val starsA by animateFloatAsState(if (idle && !compact) 1f else 0f, tween(500), label = "stars")
-    BoxWithConstraints(Modifier.fillMaxWidth().height(h)) {
-        val w = maxWidth
-        if (starsA > 0f) {
-            // .asn-s1 / s2 / s5 / s6 — the phone's four
-            StarAt(STARS[1], w * 0.04f, h * 0.11f, null, starsA, onStar)
-            StarAt(STARS[0], null, h * 0.07f, w * 0.06f, starsA, onStar)
-            StarAt(STARS[4], w * 0.14f, h * 0.82f, null, starsA, onStar)
-            StarAt(STARS[5], null, h * 0.86f, w * 0.16f, starsA, onStar)
-        }
-        // .asn-glow: the halo behind the orb, in the state's two colours
-        val pal = orbPalette(ui.orb, ui.intent, dark)
-        val g1 by animateColorAsState(pal.glow.first, tween(800), label = "g1")
-        val g2 by animateColorAsState(pal.glow.second, tween(800), label = "g2")
-        Canvas(Modifier.align(Alignment.TopCenter).offset(y = top + os / 2 - os * 1.15f).requiredSize(os * 2.3f)
-            .graphicsLayer { alpha = if (ui.orb == OrbState.Sleep) 0.25f else 1f }) {
-            // no blur: the gradient is soft on its own, and a static unbounded blur next to the
-            // composer's moving glow crashed the emulator's renderer
-            // stops closed at 1.0: a radial gradient ending short of it crashed the emulator's renderer
-            drawCircle(Brush.radialGradient(0f to g1.copy(alpha = 0.34f), 0.42f to g2.copy(alpha = 0.14f), 0.7f to Color.Transparent, 1f to Color.Transparent))
-        }
-        Box(Modifier.align(Alignment.TopCenter).offset(y = top - 20.dp).then(if (compact) Modifier.pressable(onClick = onOrb) else Modifier)) {
-            AiOrb(ui.orb, ui.intent, os)
-        }
-        Box(Modifier.align(Alignment.TopCenter).offset(y = top + os + if (compact) 12.dp else 20.dp).padding(horizontal = 14.dp)) { Caption(ui, compact) }
-    }
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.BoxScope.StarAt(s: Star, left: Dp?, top: Dp, right: Dp?, alpha: Float, onStar: (String) -> Unit) {
-    val dark = MusixTheme.isDark
-    // placed straight in the hero's box: a wrapper of its own would leave the star outside its
-    // parent's bounds, and touches there never reach it
-    Row(Modifier.align(if (left != null) Alignment.TopStart else Alignment.TopEnd)
-        .offset(x = left ?: -(right ?: 0.dp), y = top).graphicsLayer { this.alpha = alpha }
-        .pressable { onStar(s.text) }.padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        IntentDot(s.intent, 5.dp)
-        Text(s.text, maxLines = 1, style = MusixTheme.type.body.copy(fontSize = 11.sp, fontWeight = FontWeight.Light, letterSpacing = 0.05.em,
-            color = if (dark) Color(0xEBC9C3E8) else Color(0xDB38305A)))
-    }
-}
-
-/** `.aio-capt`: what the orb is doing, in words. */
-@Composable
-private fun Caption(ui: AssistantUi, compact: Boolean) {
-    val dark = MusixTheme.isDark
-    val size = if (compact) 13.sp else 15.5.sp
-    val base = MusixTheme.type.body.copy(fontSize = size, textAlign = TextAlign.Center)
-    when (ui.orb) {
-        OrbState.Sleep -> Text("ИИ сейчас недоступен", Modifier.rise(distance = 5.dp, durationMs = 400), style = base.copy(letterSpacing = 0.02.em, color = if (dark) Color(0xFFE8C2CC) else Color(0xFFA05568)))
-        OrbState.Idle -> Text("найти, собрать или рассказать?", style = base.copy(fontFamily = MusixFontFamilies.SerifDisplay, fontStyle = FontStyle.Italic, color = if (dark) Color(0xFFA49EC4) else Color(0x80161620)))
-        OrbState.Work -> androidx.compose.runtime.key(ui.stage) { Shimmer(ui.stage.ifBlank { "думаю…" }, base) }
-        OrbState.Fail -> Text("ничего не нашлось — спроси иначе", Modifier.rise(distance = 5.dp, durationMs = 400), style = base.copy(letterSpacing = 0.02.em, color = if (dark) Color(0xFFE8C2CC) else Color(0xFFA05568)))
-        OrbState.Done -> {
-            val t = ui.turn
-            val text = when {
-                t?.playlist != null -> "${t.playlist!!.tracks.size} ${ruTracks(t.playlist!!.tracks.size)}"
-                t?.answer?.subject?.title != null -> t.answer!!.subject!!.title!!
-                t?.search?.best != null -> t.search!!.best!!.track.title
-                else -> ""
+private fun ModeChipsRow(
+    visible: Boolean,
+    selected: AssistantMode?,
+    glassSource: LayerBackdrop?,
+    onSelect: (AssistantMode) -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically() + fadeIn(tween(200)),
+        exit = shrinkVertically() + fadeOut(tween(150)),
+    ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (m in AssistantMode.entries) {
+                val on = selected == m
+                val col = orbColorFor(m.orbState)
+                val shape = RoundedCornerShape(999.dp)
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .pressable(role = Press.Chip) { onSelect(m) }
+                        .liquidGlass(shape, GlassTone.Chip, shadow = false, source = glassSource, onArt = false)
+                        .then(if (on) Modifier.background(col.copy(alpha = 0.22f), shape) else Modifier)
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    DotOrb(m.orbState, col, size = 15.dp, paused = !on)
+                    Text(
+                        m.label,
+                        maxLines = 1,
+                        style = MusixTheme.text.label.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                            color = glassInk(onArt = false),
+                        ),
+                    )
+                }
             }
-            Text(text, Modifier.rise(distance = 5.dp, durationMs = 400), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = base.copy(letterSpacing = 0.02.em, color = if (dark) Color(0xFFC9E6D2) else Color(0xFF3F7D58)))
         }
     }
 }
 
-/** `.aio-shimmer`: the stage line with a light sweeping through it, 2.1 s — a fixed gradient slid
- *  across the text (SrcAtop in its own layer), never a new gradient per frame. */
+/**
+ * Unified Liquid Glass search/composer bar with [borderBeam] and inline Send/Stop morph inside its
+ * right slot (never a detached floating stop circle above the bar).
+ */
 @Composable
-private fun Shimmer(text: String, style: TextStyle) {
-    val dark = MusixTheme.isDark
-    val t = rememberInfiniteTransition(label = "shimmer")
-    val x by t.animateFloat(1f, -1f, infiniteRepeatable(tween(2100, easing = LinearEasing), RepeatMode.Restart), label = "x")
-    val colors = if (dark) listOf(Color(0x59EEEEF3), Color.White, Color(0xFF8FB2FF), Color(0x59EEEEF3)) else listOf(Color(0x59161620), Color(0xFF161620), Color(0xFF3D63C9), Color(0x59161620))
-    val sweep = androidx.compose.runtime.remember(dark) { Brush.horizontalGradient(colors) }
-    Text(text, Modifier.rise(distance = 5.dp, durationMs = 350)
-        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val w = size.width
-            translate(left = w * x) {
-                drawRect(sweep, topLeft = Offset(-w, 0f), size = androidx.compose.ui.geometry.Size(w * 3, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.SrcAtop)
-            }
-        }, style = style.copy(fontWeight = FontWeight.Medium, color = colors[0]))
-}
-
-/** `.asn-line`: the composer as a line of light — an italic serif input, a hairline with a travelling glow, «Спросить ✦». */
-@Composable
-private fun Composer(ui: AssistantUi, vm: AssistantViewModel) {
-    val dark = MusixTheme.isDark
-    Column(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val style = TextStyle(fontFamily = MusixFontFamilies.SerifDisplay, fontStyle = FontStyle.Italic, fontSize = 17.sp, textAlign = TextAlign.Center,
-                color = if (dark) Color(0xFFEEEEF3) else Color(0xFF161620))
-            if (ui.input.isEmpty()) Text("строчка из песни, желание или вопрос…", Modifier.padding(top = 8.dp, bottom = 13.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = style.copy(color = if (dark) Color(0xBFA49EC4) else Color(0x6B161620)))
-            BasicTextField(ui.input, vm::input, Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 13.dp), singleLine = true, textStyle = style,
-                cursorBrush = SolidColor(Color(0xFFFF78C8)), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { vm.submit() }))
-        }
-        Underline()
-        val enabled = !ui.busy && ui.input.isNotBlank()
-        Text(if (ui.busy) "Думаю…" else "Спросить ✦", Modifier.padding(top = 16.dp).graphicsLayer { alpha = if (enabled || ui.busy) 1f else 0.5f }
-            .dropShadow(RoundedCornerShape(999.dp), Shadow(radius = 28.dp, spread = (-14).dp, color = Color(0xB37C5BFF), offset = DpOffset(0.dp, 10.dp)))
-            .clip(RoundedCornerShape(999.dp))
-            .background(Brush.linearGradient(if (dark) listOf(Color(0x4D7C5BFF), Color(0x29FF78C8), Color(0x387C5BFF)) else listOf(Color(0x297C5BFF), Color(0x1AFF78C8), Color(0x1F7C5BFF))))
-            .border(1.dp, if (dark) Color(0x29FFFFFF) else Color(0x3D6042DC), RoundedCornerShape(999.dp))
-            .pressable(enabled) { vm.submit() }.padding(horizontal = 28.dp, vertical = 11.dp),
-            style = MusixTheme.type.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.07.em, color = if (dark) Color(0xFFEEEEF3) else Color(0xFF3A2F6B)))
-        if ((ui.turn != null || ui.failed) && !ui.busy) Text("✕ Сбросить ответ", Modifier.padding(top = 12.dp).clip(RoundedCornerShape(999.dp)).pressable(onClick = vm::reset)
-            .padding(horizontal = 12.dp, vertical = 5.dp), style = MusixTheme.type.body.copy(fontSize = 12.sp, letterSpacing = 0.04.em, color = if (dark) Color(0x6BEEEEF3) else Color(0x6B161620)))
-    }
-}
-
-/** `.asn-underline`: a hairline fading at both ends, a violet-pink glow sliding along it (14 s on a
- *  phone). The glow is redrawn in solid colours (two halves) rather than a moving gradient layer:
- *  moving layers beside the orb's blurred ring crashed the emulator's renderer; the home's
- *  equalizer is drawn this way and never did. */
-@Composable
-private fun Underline() {
-    val dark = MusixTheme.isDark
-    val t = rememberInfiniteTransition(label = "line")
-    val k by t.animateFloat(0f, 1f, infiniteRepeatable(tween(14_000, easing = LinearEasing)), label = "k")
-    val line = if (dark) Color(0x3DEEEEF3) else Color(0x38161620)
-    val fade = androidx.compose.runtime.remember(line) { Brush.horizontalGradient(0f to Color.Transparent, 0.3f to line, 0.7f to line, 1f to Color.Transparent) }
-    Box(Modifier.fillMaxWidth().height(4.dp)) {
-        Box(Modifier.align(Alignment.Center).fillMaxWidth().height(1.dp).background(fade))
-        Canvas(Modifier.fillMaxSize()) {
-            val ping = if (k < 0.5f) k * 2 else 2 - k * 2  // asnGlowSlide: 12 % → 78 % → 12 %
-            val x = size.width * (0.12f + 0.66f * (0.5f - 0.5f * kotlin.math.cos(ping * Math.PI.toFloat())))
-            val gw = size.width * 0.1f
-            val cr = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
-            drawRoundRect(Color(0xA67C5BFF), Offset(x, 0f), androidx.compose.ui.geometry.Size(gw * 0.6f, size.height), cr)
-            drawRoundRect(Color(0xA6FF78C8), Offset(x + gw * 0.4f, 0f), androidx.compose.ui.geometry.Size(gw * 0.6f, size.height), cr)
-        }
-    }
-}
-
-@Composable
-private fun Section(label: String, top: Dp = 36.dp, content: @Composable () -> Unit) {
-    val dark = MusixTheme.isDark
-    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = top).rise(distance = 8.dp, durationMs = 380), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label.uppercase(), Modifier.padding(bottom = 14.dp), style = MusixTheme.type.body.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.22.em,
-            color = if (dark) Color(0x61EEEEF3) else Color(0x66161620)))
-        content()
-    }
-}
-
-/** `.asn-fact`: a round attribution picture with a violet glow, the fact, «объяснить →». */
-@Composable
-private fun FactLine(f: AsxIdea, onClick: () -> Unit) {
-    val dark = MusixTheme.isDark
-    Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).pressable(onClick = onClick).padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(44.dp).dropShadow(CircleShape, Shadow(radius = 22.dp, spread = (-6).dp, color = Color(0xCC7C5BFF))).clip(CircleShape)
-            .background(Brush.linearGradient(listOf(Color(0xFF31245E), Color(0xFF7C5BFF))))) {
-            f.image?.let { AsyncImage(it.url(96), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        }
-        Text(f.fact, Modifier.weight(1f), style = MusixTheme.type.body.copy(fontSize = 13.sp, lineHeight = 1.5.em, color = if (dark) Color(0xA8EEEEF3) else Color(0xA3161620)))
-        Text("объяснить →", style = MusixTheme.type.body.copy(fontSize = 11.5.sp, color = Color(0xFF5EE6C8)))
-    }
-}
-
-/** `.asn-smp`: a «double star» pill — the cover, the hook, the amber count. */
-@Composable
-private fun SampleStar(s: AsxSampleCard, onClick: () -> Unit) {
-    val dark = MusixTheme.isDark
-    Row(Modifier.padding(vertical = 2.dp).clip(RoundedCornerShape(999.dp)).pressable(onClick = onClick).padding(start = 9.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF3A3210), Color(0xFFE0B341))))
-            .border(1.dp, Color(0x1FFFFFFF), CircleShape)) {
-            s.cover?.let { AsyncImage(it.url(96), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        }
-        Text(s.prompt.replaceFirstChar { it.uppercase() }, style = MusixTheme.type.body.copy(fontSize = 12.5.sp, color = if (dark) Color(0xA8EEEEF3) else Color(0xA3161620)))
-        s.badge?.let {
-            Text(it, Modifier.border(1.dp, Color(0x59FFB35C), RoundedCornerShape(999.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
-                style = MusixTheme.type.body.copy(fontSize = 10.5.sp, color = Color(0xFFFFB35C)))
-        }
-    }
-}
-
-/** The answer while it is still being written: the same voice as the finished card, no sources yet. */
-@Composable
-private fun DraftAnswer(text: String) {
+private fun GlassInputBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    enabled: Boolean,
+    working: Boolean,
+    stageText: String,
+    beamActive: Boolean,
+    beamPalette: BorderBeamPalette,
+    pinnedSubject: AsxSubject?,
+    glassSource: LayerBackdrop?,
+    focusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
+    onClearSubject: () -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
     val c = MusixTheme.colors
-    Column(Modifier.padding(top = 22.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.aiBubble).padding(horizontal = 18.dp, vertical = 16.dp)) {
-        ru.musixai.app.core.designsystem.content.Markdown(text, MusixTheme.type.body.copy(fontSize = 14.5.sp, lineHeight = 1.65.em, color = c.text))
+    val shape = RoundedCornerShape(26.dp)
+    val ink = glassInk(onArt = false)
+    val inkSoft = glassInk(onArt = false, soft = true)
+    val canSend = enabled && !working && value.isNotBlank()
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .liquidGlass(shape, GlassTone.Deep, shadow = false, source = glassSource, onArt = false)
+            .borderBeam(active = beamActive, cornerRadius = 26.dp, palette = beamPalette)
+            .padding(start = if (pinnedSubject != null && !working) 6.dp else 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (working) {
+            // While working/streaming: sleek shimmering stage caption inside the pill + inline Stop on right
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                TextShimmer(
+                    text = stageText,
+                    style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium),
+                    base = inkSoft,
+                    light = ink,
+                )
+            }
+            Box(
+                Modifier
+                    .size(38.dp)
+                    .pressable(role = Press.Icon) { onStop() }
+                    .liquidGlass(CircleShape, GlassTone.Chip, shadow = false, source = glassSource, onArt = false),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(ink))
+            }
+        } else {
+            // Optional removable subject chip in answer thread
+            val subjTitle = pinnedSubject?.title
+            if (pinnedSubject != null && !subjTitle.isNullOrBlank()) {
+                Row(
+                    Modifier
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(c.text.copy(alpha = 0.09f))
+                        .padding(start = 4.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Cover(pinnedSubject.image, subjTitle, "", size = 26.dp, radius = 13.dp, shadow = false)
+                    Text(
+                        subjTitle,
+                        Modifier.widthIn(max = 124.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = ink),
+                    )
+                    Box(
+                        Modifier.size(24.dp).clip(CircleShape).pressable(role = Press.Icon) { onClearSubject() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(MusixIcons.Close, "Убрать тему", Modifier.size(13.dp), tint = inkSoft)
+                    }
+                }
+            }
+
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        placeholder,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.body.copy(fontSize = 15.sp, color = inkSoft),
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { onFocusChanged(it.isFocused) },
+                    enabled = enabled,
+                    singleLine = true,
+                    textStyle = MusixTheme.text.body.copy(fontSize = 15.sp, color = ink),
+                    cursorBrush = SolidColor(ink),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = canSend,
+                enter = scaleIn(tween(220), initialScale = 0.5f) + fadeIn(tween(180)),
+                exit = scaleOut(tween(150), targetScale = 0.5f) + fadeOut(tween(140)),
+            ) {
+                Box(
+                    Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(ink)
+                        .pressable(role = Press.Icon) { onSend() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(MusixIcons.ArrowUp, "Отправить", Modifier.size(18.dp), tint = c.bg)
+                }
+            }
+        }
     }
+}
+
+/** History bottom sheet content: instant session reopens + server `sky` questions. */
+@Composable
+private fun HistorySheetContent(
+    session: List<SessionPast>,
+    sky: List<ru.musixai.app.core.data.AsxSkyItem>,
+    onClose: () -> Unit,
+    onOpenSession: (SessionPast) -> Unit,
+    onReaskSky: (ru.musixai.app.core.data.AsxSkyItem) -> Unit,
+) {
+    val c = MusixTheme.colors
+    Row(
+        Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Недавние вопросы",
+            Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MusixTheme.text.heading.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.025).em, color = c.text),
+        )
+        RoundButton(MusixIcons.Close, "Закрыть", onClose, filled = false)
+    }
+
+    val seen = remember(session) { session.map { it.query.lowercase() }.toSet() }
+    val remote = remember(sky, seen) { sky.filter { it.q.lowercase() !in seen }.take(14) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 22.dp, end = 22.dp, top = 4.dp, bottom = 24.dp),
+    ) {
+        if (session.isEmpty() && remote.isEmpty()) {
+            Text(
+                "Здесь появятся твои вопросы — можно будет вернуться к любому ответу.",
+                Modifier.padding(vertical = 20.dp),
+                style = MusixTheme.text.reading.copy(fontSize = 15.sp, color = c.textMuted),
+            )
+            return@Column
+        }
+        if (session.isNotEmpty()) {
+            Text("В этой сессии", Modifier.padding(top = 6.dp, bottom = 6.dp), style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSubtle))
+            for (p in session) {
+                val st = orbStateForIntent(p.intent)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .pressable(role = Press.Row, haptic = HapticCue.Press) { onOpenSession(p) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DotOrb(st, orbColorFor(st), size = 20.dp, paused = true)
+                    Text(p.query, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text))
+                    Text(formatClock(p.atMs), style = MusixTheme.text.number.copy(fontSize = 12.sp, color = c.textSubtle))
+                }
+            }
+        }
+        if (remote.isNotEmpty()) {
+            Text("Ранее", Modifier.padding(top = 14.dp, bottom = 6.dp), style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = c.textSubtle))
+            for (s in remote) {
+                val st = orbStateForIntent(s.intent)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .pressable(role = Press.Row, haptic = HapticCue.Press) { onReaskSky(s) }
+                        .padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    DotOrb(st, orbColorFor(st), size = 20.dp, paused = true)
+                    Text(s.q, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text))
+                    Icon(MusixIcons.ChevronRight, null, Modifier.size(15.dp), tint = c.textSubtle)
+                }
+            }
+        }
+    }
+}
+
+private fun formatClock(ms: Long): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = ms }
+    return "%02d:%02d".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
 }
