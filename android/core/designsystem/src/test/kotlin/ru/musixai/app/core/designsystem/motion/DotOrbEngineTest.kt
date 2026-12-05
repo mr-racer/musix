@@ -29,4 +29,20 @@ class DotOrbEngineTest {
         val frame = DotOrbEngine.frame(resolved, 320f, 1.5)
         assertTrue("connecting should draw edges", frame.lines.isNotEmpty())
     }
+
+    @Test fun morphProducesSortedFiniteMidFrame() {
+        val a = DotOrbEngine.frame(DotOrbEngine.resolve(DotOrbState.Breathing, 160f, true), 320f, 1.0)
+        val b = DotOrbEngine.frame(DotOrbEngine.resolve(DotOrbState.Connecting, 160f, true), 320f, 1.5)
+        val sortedA = sortDotsForMorph(a.dots, 160f, 160f)
+        for (t in listOf(0f, 0.25f, 0.5f, 0.75f, 1f)) {
+            val mid = morphOrbFrames(sortedA, a.lines, b, t, 160f, 160f)
+            assertTrue("empty morph dots at $t", mid.dots.isNotEmpty())
+            for (i in mid.dots.indices) {
+                val d = mid.dots[i]
+                assertTrue("NaN morph dot at $t", d.x.isFinite() && d.y.isFinite() && d.z.isFinite() && d.r.isFinite())
+                assertTrue("non-positive radius at $t", d.r > 0f)
+                if (i > 0) assertTrue("not z-sorted at $t", mid.dots[i - 1].z <= d.z)
+            }
+        }
+    }
 }

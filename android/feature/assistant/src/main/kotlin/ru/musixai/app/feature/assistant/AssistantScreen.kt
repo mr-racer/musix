@@ -6,6 +6,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInVertically
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import ru.musixai.app.core.data.StatsRepository
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -32,6 +39,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -153,6 +161,8 @@ data class AssistantUi(
     val deckIndex: Int = 0,
     val deckTotal: Int = 0,
     val weather: Weather? = null,
+    val statsPhrases: List<String> = emptyList(),
+    val tipSeed: Int = 0,
     val topArtistFallback: String? = null,
     val activeSong: ActiveSongInfo? = null,
     val playingTrackId: String? = null,
@@ -180,6 +190,7 @@ class AssistantViewModel @Inject constructor(
     private val homeRepo: HomeRepository,
     private val libraryRepo: LibraryRepository,
     private val playlists: PlaylistRepository,
+    private val statsRepo: StatsRepository,
 ) : ViewModel() {
     private val _ui = MutableStateFlow(AssistantUi())
     val ui: StateFlow<AssistantUi> = _ui
@@ -202,6 +213,18 @@ class AssistantViewModel @Inject constructor(
         viewModelScope.launch {
             val top = runCatching { libraryRepo.topArtists(1).firstOrNull()?.title }.getOrNull()
             if (!top.isNullOrBlank()) _ui.update { it.copy(topArtistFallback = top) }
+        }
+        viewModelScope.launch {
+            statsRepo.listeningPhrases.collect { list ->
+                if (list.isNotEmpty()) {
+                    _ui.update { u -> u.copy(statsPhrases = list.shuffled()) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            if (_ui.value.statsPhrases.isEmpty()) {
+                runCatching { statsRepo.refresh() }
+            }
         }
     }
 
@@ -316,6 +339,7 @@ class AssistantViewModel @Inject constructor(
     fun send(text: String, opts: AsxOptions = AsxOptions(), preferredOrb: DotOrbState? = null) {
         if (_ui.value.busy) return
         val turnId = nextTurnId++
+        _ui.update { it.copy(tipSeed = it.tipSeed + 1, statsPhrases = if (it.statsPhrases.size > 1) it.statsPhrases.shuffled() else it.statsPhrases) }
         val startMs = System.currentTimeMillis()
         val prev = _ui.value
         val initialOrb = preferredOrb ?: opts.intent?.let(::orbStateForIntent) ?: DotOrbState.Working
@@ -633,6 +657,35 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                 else -> 152.dp
             }
 
+            val singleWaiting = ui.thread.size == 1 && ui.busy && ui.thread[0].turn == null && ui.thread[0].stream.isNullOrBlank()
+            val screenStage = when {
+                !ui.hasThread -> 0 // Home
+                singleWaiting -> 1 // Centered Working
+                else -> 2 // Answer Thread
+            }
+            val workingOrbSize = (heroOrbSize + 24.dp).coerceAtMost(184.dp)
+            val density = LocalDensity.current
+            val statusTopPx = WindowInsets.statusBars.getTop(density).toFloat()
+            val maxHeightPx = with(density) { maxHeight.toPx() }
+            val homeOrbTopPx = statusTopPx + with(density) { 46.dp.toPx() }
+            val homeOrbSizePx = with(density) { heroOrbSize.toPx() }
+            val workingOrbSizePx = with(density) { workingOrbSize.toPx() }
+            // True center between top chrome (statusTop + 72.dp) and bottom tip card + docked input (~208.dp)
+            val workAreaTopPx = statusTopPx + with(density) { 72.dp.toPx() }
+            val workAreaBottomPx = (maxHeightPx - with(density) { 206.dp.toPx() }).coerceAtLeast(workAreaTopPx + workingOrbSizePx)
+            val workingOrbCenterY = (workAreaTopPx + workAreaBottomPx) * 0.5f - with(density) { 10.dp.toPx() }
+            val homeOrbCenterY = homeOrbTopPx + homeOrbSizePx * 0.5f
+
+            val orbSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 230f)
+            val workProgress by animateFloatAsState(if (screenStage == 1) 1f else 0f, orbSpring, label = "orbWork")
+            val orbVisible by animateFloatAsState(if (screenStage == 2) 0f else 1f, tween(240, easing = CubicBezierEasing(0.22f, 0.9f, 0.3f, 1f)), label = "orbVis")
+            val orbScaleTarget = when (screenStage) {
+                0 -> (heroOrbSize.value / workingOrbSize.value).coerceIn(0.6f, 1f)
+                1 -> 1f
+                else -> 0.84f
+            }
+            val orbScale by animateFloatAsState(orbScaleTarget, orbSpring, label = "orbScale")
+
             // 1 · Scrollable body (recorded into contentGlass so floating glass buttons & docked input refract it)
             Box(
                 Modifier
@@ -641,13 +694,22 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                     .glassSource(contentGlass),
             ) {
                 AnimatedContent(
-                    targetState = ui.hasThread,
-                    transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) },
-                    label = "asxMode",
-                ) { inThread ->
-                    if (!inThread) {
+                    targetState = screenStage,
+                    transitionSpec = {
+                        when (targetState) {
+                            1 -> (fadeIn(tween(340, delayMillis = 90)) + slideInVertically(tween(360, delayMillis = 90)) { 22 })
+                                .togetherWith(fadeOut(tween(210)))
+                            2 -> fadeIn(tween(300, delayMillis = 40))
+                                .togetherWith(fadeOut(tween(180)))
+                            else -> fadeIn(tween(320, delayMillis = 70))
+                                .togetherWith(fadeOut(tween(190)))
+                        }
+                    },
+                    label = "asxStage",
+                ) { stage ->
+                    if (stage == 0) {
                         // ==================== IDLE FRONT PAGE ====================
-                        // Flow: Hero DotOrb → Greeting phrases → 3 Adaptive Quick Tiles →
+                        // Flow: Hero DotOrb placeholder → Greeting phrases → 3 Adaptive Quick Tiles →
                         // Liquid Glass Input Bar (closer to assistant!) → 5-Card Deck
                         Column(
                             Modifier
@@ -658,24 +720,14 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                                 .padding(start = hPad, end = hPad, top = 46.dp, bottom = 28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            // Hero DotOrb (pure colored dots, no translucent backing circle)
-                            Box(
+                            // Hit target & layout spacer for the shared persistent DotOrb above
+                            Spacer(
                                 Modifier
                                     .size(heroOrbSize)
                                     .pressable(role = Press.Icon, haptic = HapticCue.Press) {
                                         runCatching { focusRequester.requestFocus() }
                                     },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                DotOrb(
-                                    state = ui.orbState,
-                                    color = orbColor,
-                                    size = heroOrbSize,
-                                    hero = true,
-                                    speed = if (ui.offline || ui.asleep) 0.35f else 1f,
-                                    paused = historyOpen,
-                                )
-                            }
+                            )
 
                             Spacer(Modifier.height(14.dp))
 
@@ -789,79 +841,89 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                                 )
                             }
                         }
+                    } else if (stage == 1) {
+                        // ==================== CENTERED WORKING STAGE ====================
+                        // The persistent DotOrb hovers smoothly into the spacer below without ever unmounting!
+                        WorkingStage(
+                            orbColor = orbColor,
+                            orbSpacerSize = workingOrbSize,
+                            orbCenterY = workingOrbCenterY,
+                            stageText = ui.stage.ifBlank { "Думаю…" },
+                            tips = ui.statsPhrases,
+                            seed = ui.tipSeed,
+                            hPad = hPad,
+                        )
                     } else {
-                        val singleWaiting = ui.thread.size == 1 && ui.busy && ui.thread[0].turn == null && ui.thread[0].stream.isNullOrBlank()
-                        if (singleWaiting) {
-                            // ==================== CENTERED WORKING STAGE ====================
-                            val loadingTips = remember(greeting.phrases, ui.deck) {
-                                buildList {
-                                    greeting.phrases.forEach { add("${greeting.prefix} ${it.label}") }
-                                    ui.deck.forEach { card ->
-                                        if (card.ask.isNotBlank()) add(card.ask)
+                        // ==================== ANSWER THREAD ====================
+                        val singleTurn = ui.thread.size == 1
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scroll)
+                                .statusBarsPadding()
+                                .imePadding()
+                                .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
+                        ) {
+                            ui.thread.forEachIndexed { idx, entry ->
+                                key(entry.id) {
+                                    if (idx > 0) {
+                                        TurnRule(orbColorFor(orbStateForIntent(entry.intent)), Modifier.padding(vertical = 22.dp))
                                     }
-                                    ui.home.sky.take(6).forEach { sky ->
-                                        if (sky.q.isNotBlank()) add(sky.q)
-                                    }
-                                    if (isEmpty()) {
-                                        add("Можно спросить про сэмплы, историю альбома или найти трек по строчке из памяти")
-                                        add("Нажми на любой упомянутый альбом или артиста в ответе, чтобы сразу открыть его")
-                                        add("Попробуй попросить подборку под настроение или похожие треки по звучанию")
-                                    }
-                                }.distinct()
-                            }
-                            WorkingStage(
-                                orbState = ui.orbState,
-                                orbColor = orbColor,
-                                stageText = ui.stage.ifBlank { "Думаю…" },
-                                tips = loadingTips,
-                                paused = historyOpen,
-                                hPad = hPad,
-                            )
-                        } else {
-                            // ==================== ANSWER THREAD ====================
-                            val singleTurn = ui.thread.size == 1
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .verticalScroll(scroll)
-                                    .statusBarsPadding()
-                                    .imePadding()
-                                    .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
-                            ) {
-                                ui.thread.forEachIndexed { idx, entry ->
-                                    key(entry.id) {
-                                        if (idx > 0) {
-                                            TurnRule(orbColorFor(orbStateForIntent(entry.intent)), Modifier.padding(vertical = 22.dp))
-                                        }
-                                        val isLast = idx == ui.thread.lastIndex
-                                        AssistantTurnView(
-                                            entry = entry,
-                                            playingTrackId = ui.playingTrackId,
-                                            isPlaying = ui.isPlaying,
-                                            queuedOrder = ui.queuedOrder,
-                                            skipReveal = if (isLast) skipReveal else 0,
-                                            glassSource = null, // inside contentGlass: uses GlassScene layer
-                                            waitingOrbState = if (isLast && ui.busy) ui.orbState else null,
-                                            waitingOrbColor = orbColor,
-                                            waitingStage = ui.stage,
-                                            hidePromptHeading = singleTurn && entry.query.length <= 36,
-                                            onSettled = { settled -> if (isLast) revealing = !settled },
-                                            onPlay = vm::play,
-                                            onToggleQueue = vm::toggleQueue,
-                                            onSavePlaylist = vm::savePlaylist,
-                                            onAsk = { q, opts ->
-                                                haptics.perform(HapticPattern.Absorb, fromUser = true)
-                                                vm.send(q, opts)
-                                            },
-                                            onArtistId = onArtist,
-                                            onArtistSlug = openArtistSlug,
-                                            onAlbumId = onAlbum,
-                                            onPlayTrack = vm::playTrack,
-                                        )
-                                    }
+                                    val isLast = idx == ui.thread.lastIndex
+                                    AssistantTurnView(
+                                        entry = entry,
+                                        playingTrackId = ui.playingTrackId,
+                                        isPlaying = ui.isPlaying,
+                                        queuedOrder = ui.queuedOrder,
+                                        skipReveal = if (isLast) skipReveal else 0,
+                                        glassSource = null, // inside contentGlass: uses GlassScene layer
+                                        waitingOrbState = if (isLast && ui.busy) ui.orbState else null,
+                                        waitingOrbColor = orbColor,
+                                        waitingStage = ui.stage,
+                                        hidePromptHeading = singleTurn && entry.query.length <= 36,
+                                        onSettled = { settled -> if (isLast) revealing = !settled },
+                                        onPlay = vm::play,
+                                        onToggleQueue = vm::toggleQueue,
+                                        onSavePlaylist = vm::savePlaylist,
+                                        onAsk = { q, opts ->
+                                            haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                            vm.send(q, opts)
+                                        },
+                                        onArtistId = onArtist,
+                                        onArtistSlug = openArtistSlug,
+                                        onAlbumId = onAlbum,
+                                        onPlayTrack = vm::playTrack,
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+
+                // Single persistent DotOrb across Home <-> Working (GPU translationY + scale, zero unmount, continuous morph!)
+                if (orbVisible > 0.005f) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .size(workingOrbSize)
+                            .graphicsLayer {
+                                val scrolledHomeY = homeOrbCenterY - scroll.value
+                                val centerY = scrolledHomeY + (workingOrbCenterY - scrolledHomeY) * workProgress
+                                translationY = centerY - workingOrbSizePx * 0.5f
+                                scaleX = orbScale
+                                scaleY = orbScale
+                                alpha = orbVisible
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        DotOrb(
+                            state = ui.orbState,
+                            color = orbColor,
+                            size = workingOrbSize,
+                            hero = true,
+                            speed = if (ui.offline || ui.asleep) 0.35f else 1f,
+                            paused = historyOpen || screenStage == 2,
+                        )
                     }
                 }
             }
@@ -1418,52 +1480,52 @@ private fun formatClock(ms: Long): String {
 
 
 /**
- * Centered loading stage while the assistant works on a turn:
- * large centered DotOrb + live stage label + rotating library-fact tips at the bottom (game loading-screen style).
+ * Centered loading stage overlay (the persistent [DotOrb] glides directly into [orbCenterY] above it):
+ * live stage shimmer anchored right beneath the orb + a dark-theme-native stats comparison card at the bottom.
  */
 @Composable
 private fun WorkingStage(
-    orbState: DotOrbState,
     orbColor: Color,
+    orbSpacerSize: Dp,
+    orbCenterY: Float,
     stageText: String,
     tips: List<String>,
-    paused: Boolean,
+    seed: Int,
     hPad: Dp,
 ) {
     val c = MusixTheme.colors
-    var tipIdx by remember(tips) { mutableIntStateOf(0) }
-    LaunchedEffect(tips) {
+    val dark = MusixTheme.isDark
+    val haptics = LocalMusixHaptics.current
+    val density = LocalDensity.current
+    var tipIdx by remember(seed, tips) { mutableIntStateOf(0) }
+    var spinCount by remember { mutableIntStateOf(0) }
+    val refreshAngle by animateFloatAsState(
+        targetValue = spinCount * 360f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 260f),
+        label = "tipRefreshSpin",
+    )
+
+    LaunchedEffect(seed, tips) {
         if (tips.size <= 1) return@LaunchedEffect
         while (true) {
-            delay(5200L)
+            delay(5600L)
             tipIdx = (tipIdx + 1) % tips.size
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding()
-            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 96.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        // Center: hero DotOrb + live stage line
-        Column(
+    val labelTopDp = with(density) { (orbCenterY + orbSpacerSize.toPx() * 0.5f).toDp() } + 18.dp
+    val cardShape = RoundedCornerShape(18.dp)
+    val wash = orbColor.copy(alpha = if (dark) 0.09f else 0.06f)
+
+    Box(Modifier.fillMaxSize()) {
+        // Live stage shimmer positioned cleanly right under the shared DotOrb
+        Box(
             Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(top = labelTopDp, start = hPad + 12.dp, end = hPad + 12.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            DotOrb(
-                state = orbState,
-                color = orbColor,
-                size = 164.dp,
-                hero = true,
-                paused = paused,
-            )
-            Spacer(Modifier.height(22.dp))
             AnimatedContent(
                 targetState = stageText,
                 transitionSpec = {
@@ -1481,24 +1543,48 @@ private fun WorkingStage(
                     ),
                     base = c.textMuted,
                     light = c.text,
-                    modifier = Modifier.padding(horizontal = 20.dp),
                 )
             }
         }
 
-        // Bottom: quiet rotating library-fact tip card (like a sleek loading-screen tip)
+        // Bottom: dark-native stats comparison card (uses `c.float`, NEVER `c.plate.copy(alpha=...)`!)
         if (tips.isNotEmpty()) {
             val currentTip = tips[tipIdx % tips.size]
+            val styledTip = remember(currentTip, c.text, c.textMuted) {
+                parseBoldHighlights(currentTip, c.text, c.textMuted)
+            }
             Column(
                 Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(c.plate.copy(alpha = 0.72f))
-                    .border(0.5.dp, c.border, RoundedCornerShape(18.dp))
+                    .imePadding()
+                    .padding(start = hPad, end = hPad, bottom = 92.dp)
+                    .clip(cardShape)
+                    .background(c.float)
+                    .drawBehind {
+                        drawCircle(
+                            Brush.radialGradient(
+                                0f to wash,
+                                0.72f to wash.copy(alpha = 0.01f),
+                                1f to Color.Transparent,
+                                center = Offset(size.width * 0.14f, size.height * 0.12f),
+                                radius = size.width * 0.85f,
+                            ),
+                            radius = size.width * 0.85f,
+                            center = Offset(size.width * 0.14f, size.height * 0.12f),
+                        )
+                    }
+                    .border(0.75.dp, c.border, cardShape)
+                    .pressable(enabled = tips.size > 1, role = Press.Chip) {
+                        haptics.perform(HapticPattern.Press, fromUser = true)
+                        tipIdx = (tipIdx + 1) % tips.size
+                        spinCount++
+                    }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Row(
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
@@ -1506,38 +1592,69 @@ private fun WorkingStage(
                         Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(orbColor.copy(alpha = 0.85f)),
+                            .background(orbColor.copy(alpha = 0.9f)),
                     )
                     Text(
-                        "Из твоей библиотеки",
+                        "Твоя статистика",
                         style = MusixTheme.text.caption.copy(
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.03.em,
+                            letterSpacing = 0.02.em,
                             color = c.textSubtle,
                         ),
                     )
+                    Spacer(Modifier.weight(1f))
+                    if (tips.size > 1) {
+                        Icon(
+                            MusixIcons.Refresh,
+                            contentDescription = "Другой факт",
+                            modifier = Modifier
+                                .size(13.dp)
+                                .graphicsLayer { rotationZ = refreshAngle },
+                            tint = c.textSubtle,
+                        )
+                    }
                 }
                 AnimatedContent(
-                    targetState = currentTip,
+                    targetState = styledTip,
                     transitionSpec = {
                         (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 4 })
-                            .togetherWith(fadeOut(tween(220)))
+                            .togetherWith(fadeOut(tween(200)))
                     },
                     label = "loadingTip",
                 ) { tip ->
                     Text(
                         tip,
-                        maxLines = 2,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                         style = MusixTheme.text.body.copy(
                             fontSize = 13.5.sp,
-                            lineHeight = 1.4.em,
-                            color = c.textMuted,
+                            lineHeight = 1.44.em,
                         ),
                     )
                 }
             }
         }
+    }
+}
+
+private fun parseBoldHighlights(raw: String, strong: Color, normal: Color) = buildAnnotatedString {
+    var i = 0
+    var bold = false
+    while (i < raw.length) {
+        val next = raw.indexOf("**", i)
+        if (next < 0) {
+            withStyle(SpanStyle(color = if (bold) strong else normal, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)) {
+                append(raw.substring(i))
+            }
+            break
+        }
+        if (next > i) {
+            withStyle(SpanStyle(color = if (bold) strong else normal, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal)) {
+                append(raw.substring(i, next))
+            }
+        }
+        bold = !bold
+        i = next + 2
     }
 }

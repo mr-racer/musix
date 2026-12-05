@@ -81,6 +81,8 @@ import ru.musixai.app.core.designsystem.gesture.pressable
 import ru.musixai.app.core.designsystem.motion.DotOrb
 import ru.musixai.app.core.designsystem.motion.DotOrbState
 import ru.musixai.app.core.designsystem.motion.popIn
+import ru.musixai.app.core.designsystem.motion.Entry
+import ru.musixai.app.core.designsystem.motion.rememberEntry
 import ru.musixai.app.core.designsystem.motion.rise
 import ru.musixai.app.core.designsystem.surface.GlassTone
 import ru.musixai.app.core.designsystem.surface.LocalToasts
@@ -293,10 +295,13 @@ private fun PlaylistAnswer(
     val covers = remember(tracks) { tracks.mapNotNull { it.cover }.distinctBy { it.id }.take(4) }
     val listPlaying = isPlaying && tracks.any { it.id != null && it.id == playingTrackId }
 
-    Column(Modifier.fillMaxWidth().rise(distance = 10.dp, durationMs = 420)) {
+    val entry = rememberEntry(playlist)
+    Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            MosaicCover(covers, size = 96.dp, radius = 12.dp, develop = true)
-            Column(Modifier.weight(1f)) {
+            Box(Modifier.rise(delayMs = 0, distance = 16.dp, scaleFrom = 0.92f, durationMs = 500, entry = entry)) {
+                MosaicCover(covers, size = 96.dp, radius = 12.dp, develop = true)
+            }
+            Column(Modifier.weight(1f).rise(delayMs = 65, distance = 14.dp, durationMs = 460, entry = entry)) {
                 Text(
                     playlist.title?.takeIf { it.isNotBlank() } ?: "Подборка",
                     maxLines = 2,
@@ -313,7 +318,10 @@ private fun PlaylistAnswer(
 
         // Actions: liquid glass Play + Shuffle + Save
         Row(
-            Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 10.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 16.dp, bottom = 10.dp)
+                .rise(delayMs = 120, distance = 12.dp, scaleFrom = 0.97f, durationMs = 430, entry = entry),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -360,7 +368,7 @@ private fun PlaylistAnswer(
             )
         }
 
-        TrackListBlock(tracks, playingTrackId, isPlaying, queuedOrder, accent, onPlay = { onPlay(it, false) }, onToggleQueue = onToggleQueue)
+        TrackListBlock(tracks, playingTrackId, isPlaying, queuedOrder, accent, entry = entry, baseDelayMs = 165, onPlay = { onPlay(it, false) }, onToggleQueue = onToggleQueue)
     }
 }
 
@@ -389,7 +397,8 @@ private fun SoundSearchAnswer(
     }
     val listPlaying = isPlaying && all.any { it.id != null && it.id == playingTrackId }
 
-    Column(Modifier.fillMaxWidth().rise(distance = 10.dp, durationMs = 420)) {
+    val entry = rememberEntry(search)
+    Column(Modifier.fillMaxWidth()) {
         search.message?.takeIf { it.isNotBlank() }?.let { msg ->
             StreamText(
                 text = msg,
@@ -430,7 +439,7 @@ private fun SoundSearchAnswer(
                     style = MusixTheme.text.number.copy(fontSize = 13.sp, color = c.textSubtle),
                 )
             }
-            TrackListBlock(all, playingTrackId, isPlaying, queuedOrder, accent, onPlay = { onPlay(all, it, false) }, onToggleQueue = onToggleQueue)
+            TrackListBlock(all, playingTrackId, isPlaying, queuedOrder, accent, entry = entry, baseDelayMs = 115, onPlay = { onPlay(all, it, false) }, onToggleQueue = onToggleQueue)
         }
     }
 }
@@ -459,13 +468,16 @@ private fun LyricsSearchAnswer(
     }
     val all = remember(best, rest) { listOfNotNull(best?.track) + rest }
 
-    Column(Modifier.fillMaxWidth().rise(distance = 10.dp, durationMs = 420)) {
+    val entry = rememberEntry(search)
+    Column(Modifier.fillMaxWidth()) {
         if (best != null) {
             val tr = best.track
             val playingBest = isPlaying && tr.id != null && tr.id == playingTrackId
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Cover(tr.cover, tr.title, tr.artist, size = 94.dp, radius = 12.dp, shadow = true, develop = true)
-                Column(Modifier.weight(1f)) {
+                Box(Modifier.rise(delayMs = 0, distance = 16.dp, scaleFrom = 0.92f, durationMs = 500, entry = entry)) {
+                    Cover(tr.cover, tr.title, tr.artist, size = 94.dp, radius = 12.dp, shadow = true, develop = true)
+                }
+                Column(Modifier.weight(1f).rise(delayMs = 65, distance = 14.dp, durationMs = 460, entry = entry)) {
                     Text(
                         tr.title,
                         maxLines = 2,
@@ -809,6 +821,8 @@ private fun TrackListBlock(
     isPlaying: Boolean,
     queuedOrder: Map<String, Int>,
     accent: Color,
+    entry: Entry? = null,
+    baseDelayMs: Int = 0,
     onPlay: (Int) -> Unit,
     onToggleQueue: (AsxTrack) -> Unit,
 ) {
@@ -819,6 +833,16 @@ private fun TrackListBlock(
             val qPos = t.id?.let { queuedOrder[it] } ?: 0
             val dur = t.track?.durationMs?.takeIf { it > 0 }?.let(::fmtDuration).orEmpty()
             val sub = if (!t.reason.isNullOrBlank()) "${t.artist} · ${t.reason}" else t.artist
+            val rowMod = if (entry != null) {
+                Modifier.rise(
+                    delayMs = baseDelayMs + minOf(i, 10) * 38,
+                    distance = 14.dp,
+                    scaleFrom = 0.97f,
+                    durationMs = 440,
+                    entry = entry,
+                )
+            } else Modifier
+            Box(rowMod) {
             TrackRow(
                 title = t.title,
                 number = "${i + 1}",
@@ -838,6 +862,7 @@ private fun TrackListBlock(
                 divider = i < tracks.lastIndex,
                 art = { Cover(t.cover, t.title, t.artist, size = 40.dp, radius = 8.dp, shadow = false) },
             )
+            }
         }
     }
 }
@@ -978,8 +1003,8 @@ private fun EntityChipRail(
             Row(
                 Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(c.plate)
-                    .border(0.5.dp, c.border, RoundedCornerShape(999.dp))
+                    .background(c.float)
+                    .border(0.75.dp, c.border, RoundedCornerShape(999.dp))
                     .pressable(role = Press.Chip) { onEntityClick(entity) }
                     .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,

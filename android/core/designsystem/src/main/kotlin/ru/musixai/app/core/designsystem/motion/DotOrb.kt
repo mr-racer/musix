@@ -628,6 +628,123 @@ private fun dotColor(w: Float, alpha: Float, dark: Boolean, tint: Color): Color 
     return Color(r.coerceIn(0f, 1f), g.coerceIn(0f, 1f), b.coerceIn(0f, 1f), (alpha * tint.alpha).coerceIn(0f, 1f))
 }
 
+
+/** Sort dots into a continuous angular-radial ribbon so morph paths stay short and organic. */
+internal fun sortDotsForMorph(dots: List<OrbDot>, cx: Float, cy: Float): List<OrbDot> {
+    if (dots.size <= 1) return dots
+    return dots.sortedWith(
+        compareBy<OrbDot>(
+            {
+                val ang = atan2((it.y - cy).toDouble(), (it.x - cx).toDouble())
+                // Quantize into 16 angular sectors and wind outward inside each sector
+                floor(((ang + PI) / (2.0 * PI)) * 16.0).toInt().coerceIn(0, 15)
+            },
+            {
+                val dx = it.x - cx
+                val dy = it.y - cy
+                dx * dx + dy * dy
+            },
+            { it.z },
+        ),
+    )
+}
+
+/**
+ * Continuous particle morph between two [OrbFrame]s (`t` in `0f..1f`).
+ * Extra dots bud smoothly out of / converge smoothly into their nearest paired partner dot
+ * with zero sudden pop-in, and constellation edges cross-fade gently.
+ */
+internal fun morphOrbFrames(
+    fromSorted: List<OrbDot>,
+    fromLines: List<OrbLine>,
+    toFrame: OrbFrame,
+    t: Float,
+    cx: Float,
+    cy: Float,
+): OrbFrame {
+    val p = t.coerceIn(0f, 1f)
+    if (p <= 0.0005f) return OrbFrame(fromSorted.sortedBy { it.z }, fromLines)
+    if (p >= 0.9995f) return toFrame
+
+    val toSorted = sortDotsForMorph(toFrame.dots, cx, cy)
+    val nFrom = fromSorted.size
+    val nTo = toSorted.size
+    if (nFrom == 0) return toFrame
+    if (nTo == 0) return OrbFrame(emptyList(), emptyList())
+
+    val count = max(nFrom, nTo)
+    // Gentle perpendicular arc peaking at mid-morph so particles feel fluid rather than stiffly linear
+    val swirl = sin(p * PI).toFloat() * 0.065f
+    val dots = ArrayList<OrbDot>(count)
+
+    for (i in 0 until count) {
+        val aIdx = if (nFrom == count) i else ((i.toFloat() / max(1, count - 1)) * (nFrom - 1)).roundToInt().coerceIn(0, nFrom - 1)
+        val bIdx = if (nTo == count) i else ((i.toFloat() / max(1, count - 1)) * (nTo - 1)).roundToInt().coerceIn(0, nTo - 1)
+        val a = fromSorted[aIdx]
+        val b = toSorted[bIdx]
+
+        // Distinguish primary 1:1 paired dots from budding / retiring overflow dots
+        val budding = nFrom < nTo && i > 0 && aIdx == (((i - 1).toFloat() / max(1, count - 1)) * (nFrom - 1)).roundToInt().coerceIn(0, nFrom - 1)
+        val retiring = nTo < nFrom && i > 0 && bIdx == (((i - 1).toFloat() / max(1, count - 1)) * (nTo - 1)).roundToInt().coerceIn(0, nTo - 1)
+
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val dir = if ((i and 1) == 0) 1f else -1f
+        val x = a.x + dx * p - dy * swirl * dir
+        val y = a.y + dy * p + dx * swirl * dir
+        val z = a.z + (b.z - a.z) * p
+        val white = a.white + (b.white - a.white) * p
+
+        val r: Float
+        val alpha: Float
+        when {
+            budding -> {
+                val k = ((p - 0.12f) / 0.88f).coerceIn(0f, 1f)
+                r = b.r * (0.15f + 0.85f * k)
+                alpha = b.a * k * k
+            }
+            retiring -> {
+                val k = (1f - p / 0.88f).coerceIn(0f, 1f)
+                r = a.r * (0.15f + 0.85f * k)
+                alpha = a.a * k * k
+            }
+            else -> {
+                r = a.r + (b.r - a.r) * p
+                alpha = a.a + (b.a - a.a) * p
+            }
+        }
+        if (r > 0.05f && alpha > 0.008f) {
+            dots.add(OrbDot(x, y, z, r, white, alpha))
+        }
+    }
+    dots.sortBy { it.z }
+
+    val lines = if (fromLines.isEmpty() && toFrame.lines.isEmpty()) {
+        emptyList()
+    } else {
+        val outAlpha = (1f - p).pow(1.4f)
+        val inAlpha = p.pow(1.4f)
+        ArrayList<OrbLine>(fromLines.size + toFrame.lines.size).apply {
+            if (outAlpha > 0.01f) {
+                for (l in fromLines) add(l.copy(a = l.a * outAlpha))
+            }
+            if (inAlpha > 0.01f) {
+                for (l in toFrame.lines) add(l.copy(a = l.a * inAlpha))
+            }
+        }
+    }
+    return OrbFrame(dots, lines)
+}
+
+private val OrbMorphEase = CubicBezierEasing(0.28f, 0.0f, 0.18f, 1.0f)
+
+private class OrbRenderMemo {
+    var lastFrame: OrbFrame? = null
+    var lastSizePx: Float = 0f
+    var fromSorted: List<OrbDot>? = null
+    var fromLines: List<OrbLine> = emptyList()
+}
+
 private fun DrawScope.drawOrbFrame(frame: OrbFrame, dark: Boolean, tint: Color) {
     if (frame.lines.isNotEmpty()) {
         for (l in frame.lines) {
@@ -671,65 +788,47 @@ fun DotOrb(
         }
     }
 
-    var current by remember { mutableStateOf(state to color) }
-    var leaving by remember { mutableStateOf<Pair<DotOrbState, Color>?>(null) }
-    val transition = remember { Animatable(1f) }
+    // Track ONLY geometry state for particle morphing — color flows straight into the draw phase
+    // so an animated color (`animateColorAsState`) never interrupts or resets an active morph!
+    val memo = remember { OrbRenderMemo() }
+    var targetState by remember { mutableStateOf(state) }
+    val morph = remember { Animatable(1f) }
 
-    LaunchedEffect(state, color) {
-        val next = state to color
-        if (next == current) return@LaunchedEffect
-        if (reduced) {
-            current = next
-            leaving = null
-            transition.snapTo(1f)
+    LaunchedEffect(state) {
+        if (state == targetState) return@LaunchedEffect
+        val prev = memo.lastFrame
+        val prevPx = memo.lastSizePx
+        targetState = state
+        if (reduced || prev == null || prevPx <= 0f) {
+            memo.fromSorted = null
+            memo.fromLines = emptyList()
+            morph.snapTo(1f)
         } else {
-            leaving = current
-            current = next
-            transition.snapTo(0f)
-            transition.animateTo(1f, tween(420, easing = Swift))
-            leaving = null
+            val half = prevPx * 0.5f
+            memo.fromSorted = sortDotsForMorph(prev.dots, half, half)
+            memo.fromLines = prev.lines
+            morph.snapTo(0f)
+            morph.animateTo(1f, tween(580, easing = OrbMorphEase))
+            memo.fromSorted = null
+            memo.fromLines = emptyList()
         }
     }
 
-    val curResolved = remember(current.first, size, hero) { DotOrbEngine.resolve(current.first, size.value, hero) }
-    val prevResolved = remember(leaving?.first, size, hero) { leaving?.let { DotOrbEngine.resolve(it.first, size.value, hero) } }
-    val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val curResolved = remember(targetState, size, hero) { DotOrbEngine.resolve(targetState, size.value, hero) }
 
-    Box(modifier.size(size)) {
-        if (prevResolved != null && leaving != null) {
-            val prevColor = leaving!!.second
-            Canvas(
-                Modifier.fillMaxSize().graphicsLayer {
-                    val p = transition.value
-                    alpha = (1f - p).coerceIn(0f, 1f)
-                    val s = 1f - 0.10f * p
-                    scaleX = s; scaleY = s
-                    if (canBlur) {
-                        val r = p * 4.dp.toPx()
-                        renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
-                    }
-                },
-            ) {
-                val f = DotOrbEngine.frame(prevResolved, min(this.size.width, this.size.height), clock.toDouble())
-                drawOrbFrame(f, dark, prevColor)
-            }
+    Canvas(modifier.size(size)) {
+        val side = min(this.size.width, this.size.height)
+        val liveTarget = DotOrbEngine.frame(curResolved, side, clock.toDouble())
+        val p = morph.value
+        val fromDots = memo.fromSorted
+        val rendered = if (fromDots != null && p < 0.999f && abs(side - memo.lastSizePx) < 2f) {
+            val half = side * 0.5f
+            morphOrbFrames(fromDots, memo.fromLines, liveTarget, p, half, half)
+        } else {
+            liveTarget
         }
-        Canvas(
-            Modifier.fillMaxSize().graphicsLayer {
-                val p = transition.value
-                alpha = p.coerceIn(0f, 1f)
-                val s = 1.06f - 0.06f * p
-                scaleX = s; scaleY = s
-                if (canBlur && p < 0.99f) {
-                    val r = (1f - p) * 4.dp.toPx()
-                    renderEffect = if (r > 0.5f) BlurEffect(r, r, TileMode.Clamp) else null
-                } else {
-                    renderEffect = null
-                }
-            },
-        ) {
-            val f = DotOrbEngine.frame(curResolved, min(this.size.width, this.size.height), clock.toDouble())
-            drawOrbFrame(f, dark, current.second)
-        }
+        memo.lastFrame = rendered
+        memo.lastSizePx = side
+        drawOrbFrame(rendered, dark, color)
     }
 }
