@@ -356,9 +356,11 @@ question itself. Empty list if nothing suggests itself.
 LANGUAGE: every sentence in {lang}, even though the material is in English. Names \
 of people, bands, songs and albums stay exactly as written.
 
+"mentions": up to 10 artists, albums or songs explicitly named in "answer" as [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (exact spelling as written in "answer"; include "artist" for albums and songs). Empty list if none.
+
 Return ONLY:
 {{"answer": "...", "used": [1, 4], "sufficient": true, "missing": "", \
-"follow_ups": ["...", "..."]}}"""
+"follow_ups": ["...", "..."], "mentions": [{{"kind": "album", "name": "...", "artist": "..."}}]}}"""
 
 
 EXPLAIN_SYSTEM = """The listener tapped one statement and asked what it means. \
@@ -388,9 +390,11 @@ It becomes the next search, so write the thing to look for, not an apology.
 LANGUAGE: every sentence in {lang}, even though the material is in English. Names \
 of people, bands, songs and albums stay exactly as written.
 
+"mentions": up to 10 artists, albums or songs explicitly named in "answer" as [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (exact spelling as written in "answer"; include "artist" for albums and songs). Empty list if none.
+
 Return ONLY:
 {{"answer": "...", "used": [1, 4], "explained": true, "sufficient": true, \
-"missing": "", "follow_ups": ["..."]}}"""
+"missing": "", "follow_ups": ["..."], "mentions": []}}"""
 
 
 SAMPLES_SYSTEM = """The listener tapped a card about what {subject} is built \
@@ -429,9 +433,11 @@ sufficient:false, and what is missing is the story.
 LANGUAGE: every sentence in {lang}, even though the material is in English. Names \
 of people, bands, songs and albums stay exactly as written.
 
+"mentions": up to 10 artists, albums or songs explicitly named in "answer" as [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (exact spelling as written in "answer"; include "artist" for albums and songs). Empty list if none.
+
 Return ONLY:
 {{"answer": "...", "used": [1, 3], "sufficient": true, "missing": "", \
-"follow_ups": ["..."]}}"""
+"follow_ups": ["..."], "mentions": []}}"""
 
 
 VOICE_RU = """Как должен звучать текст:
@@ -474,8 +480,10 @@ ANSWER_SYSTEM_RU = """Ты отвечаешь на музыкальный воп
 
 ЯЗЫК: каждое предложение пиши по-русски, даже если материал на английском. Имена людей, названия групп, песен и альбомов оставляй точно как в оригинале.
 
+"mentions": до 10 артистов, альбомов или песен, явно названных в "answer", в формате [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (точное написание как в "answer"; поле "artist" указывай для альбомов и песен). Пустой список, если ничего не названо.
+
 Верни ТОЛЬКО JSON:
-{{"answer": "...", "used": [1, 4], "sufficient": true, "missing": "", "follow_ups": ["...", "..."]}}"""
+{{"answer": "...", "used": [1, 4], "sufficient": true, "missing": "", "follow_ups": ["...", "..."], "mentions": [{{"kind": "album", "name": "...", "artist": "..."}}]}}"""
 
 
 EXPLAIN_SYSTEM_RU = """Слушатель нажал на одно утверждение и спросил, что оно означает. Объясни именно ЭТО утверждение, используя ТОЛЬКО пронумерованный материал ниже.
@@ -493,8 +501,10 @@ EXPLAIN_SYSTEM_RU = """Слушатель нажал на одно утверж�
 
 ЯЗЫК: каждое предложение по-русски, даже если материал на английском. Имена людей, названия групп, песен и альбомов оставляй точно как в оригинале.
 
+"mentions": до 10 артистов, альбомов или песен, явно названных в "answer", в формате [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (точное написание как в "answer"; поле "artist" указывай для альбомов и песен). Пустой список, если ничего не названо.
+
 Верни ТОЛЬКО JSON:
-{{"answer": "...", "used": [1, 2], "sufficient": true, "missing": ""}}"""
+{{"answer": "...", "used": [1, 2], "sufficient": true, "missing": "", "mentions": []}}"""
 
 
 SAMPLES_SYSTEM_RU = """Слушатель открыл карточку о том, из чего собран трек {subject}, и хочет услышать историю. Ниже всё, что знает библиотека: откуда этот трек брал сэмплы, кто сэмплировал его и (где есть) фраза, из которой взята каждая связь.
@@ -517,8 +527,10 @@ SAMPLES_SYSTEM_RU = """Слушатель открыл карточку о то�
 
 ЯЗЫК: каждое предложение по-русски, даже если материал на английском. Имена людей, названия групп, песен и альбомов оставляй точно как в оригинале.
 
+"mentions": до 10 артистов, альбомов или песен, явно названных в "answer", в формате [{{"kind": "artist"|"album"|"song", "name": "...", "artist": "..."}}] (точное написание как в "answer"; поле "artist" указывай для альбомов и песен). Пустой список, если ничего не названо.
+
 Верни ТОЛЬКО JSON:
-{{"answer": "...", "used": [1, 3], "sufficient": true, "missing": "", "follow_ups": ["..."]}}"""
+{{"answer": "...", "used": [1, 3], "sufficient": true, "missing": "", "follow_ups": ["..."], "mentions": []}}"""
 
 
 LYRICS_ANSWER_SYSTEM = """The listener is trying to find a song from its words. \

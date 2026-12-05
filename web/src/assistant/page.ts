@@ -412,7 +412,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
   }
 
   type Scn = { kind: Kind; q: string; secs: number; title?: string; blurb?: string | null; source?: string | null; tracks?: string[]; nextAlbum?: R | null; hits?: R[]; message?: string;
-    confidence?: string; text?: string; subject?: R | null; sources?: string[]; next?: Item[]; links?: R[] };
+    confidence?: string; text?: string; subject?: R | null; sources?: string[]; next?: Item[]; links?: R[]; entities?: R[] };
   function scenario(q: string, r: R | null, secs: number, err?: string | null): Scn {
     const ids = (list: R[] | undefined) => (list ?? []).map((t) => String(t.track_id)).filter((id) => T.has(id));
     if (r?.intent === "playlist" || r?.intent === "audio_search") {
@@ -431,7 +431,7 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
     }
     if (r?.answer?.answer) {
       const next: Item[] = (r.next ?? []).length ? r.next : (r.answer.follow_ups ?? []).map((f: string) => ({ q: f, intent: "general" }));
-      return { kind: "general", q, secs, text: r.answer.answer, subject: r.answer.subject, sources: r.sources ?? [], next, links: r.links ?? [] };
+      return { kind: "general", q, secs, text: r.answer.answer, subject: r.answer.subject, sources: r.sources ?? [], next, links: r.links ?? [], entities: r.entities ?? [] };
     }
     return { kind: "fail", q, secs, text: r?.human || (err && !/Traceback|Error:/.test(err) ? err : "") || "Не получилось ответить. Попробуй спросить иначе" };
   }
@@ -696,17 +696,24 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
   }
   let nextItems: Item[] = [];
   function linkNames(html: string, links: R[]) {
+    const tokens: string[] = [];
     let out = html;
-    for (const l of [...links].sort((a, b) => String(b.name).length - String(a.name).length)) {
-      const n = esc(l.name), i = out.indexOf(n);
-      if (i < 0 || out.slice(0, i).includes(`>${n}<`) || /<a [^>]*$/.test(out.slice(0, i))) continue;
+    for (const l of [...links].sort((a, b) => String(b.mention || b.name).length - String(a.mention || a.name).length)) {
+      const raw = String(l.mention || l.name || "").trim();
+      if (!raw) continue;
+      const n = esc(raw);
+      const re = new RegExp(`(?<![\\p{L}\\p{N}])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu");
+      const m = re.exec(out);
+      if (!m) continue;
       let tag = "";
-      if (l.kind === "album" && l.album_id) tag = `<a href="#" data-album="${esc(l.album_id)}">${n}</a>`;
-      else if (l.kind === "song" && l.track_id && T.has(String(l.track_id))) tag = `<a href="#" data-track="${esc(l.track_id)}">${n}</a>`;
-      else tag = `<a href="#" data-artist="${n}">${n}</a>`;
-      out = out.slice(0, i) + tag + out.slice(i + n.length);
+      if (l.kind === "album" && (l.album_id || l.id)) tag = `<a href="#" data-album="${esc(l.album_id || l.id)}">${m[0]}</a>`;
+      else if (l.kind === "song" && (l.track_id || l.id) && T.has(String(l.track_id || l.id))) tag = `<a href="#" data-track="${esc(l.track_id || l.id)}">${m[0]}</a>`;
+      else tag = `<a href="#" data-artist="${esc(l.name || raw)}">${m[0]}</a>`;
+      const idx = tokens.length;
+      tokens.push(tag);
+      out = out.slice(0, m.index) + `\u0000${idx}\u0000` + out.slice(m.index + m[0].length);
     }
-    return out;
+    return out.replace(/\u0000(\d+)\u0000/g, (_, i) => tokens[+i] ?? "");
   }
   function renderAnswer(body: HTMLElement, scn: Scn) {
     const s = scn.subject, text = scn.text || "", paras = text.split(/\n\n+/);
@@ -719,11 +726,24 @@ export function mountAssistant(host: HTMLElement, deps: AssistantDeps): () => vo
         : album && s.album_id ? `<button class="btn solid rise" style="--d:480" type="button" data-album="${esc(s.album_id)}">Открыть альбом</button>`
         : !song && !album && s.title ? `<button class="btn ${G} rise" style="--d:480" type="button" data-artist="${esc(s.title)}">Открыть</button>` : ""}</aside>` : "";
     const tail = 400 + Math.min(text.length, 900) * 6;
-    body.innerHTML = `<div class="ans-grid"><div class="ans-main"><div class="ans-text"></div>${(scn.sources ?? []).length ? `<div class="ans-src rise" style="--d:${tail}">${scn.sources!.map((x) => `<b>${esc(x)}</b>`).join("")}</div>` : ""}
+    const ents: R[] = (scn.entities ?? []).filter((e: R) => e && (e.id || e.artist_id || e.album_id || e.track_id));
+    const entHtml = ents.length
+      ? `<div class="ans-entities rise" style="--d:${350 + Math.min(text.length, 900) * 6}">${ents.map((e: R) => {
+          const kind = String(e.kind || "artist");
+          const img = e.image_id ? cover(e.image_id, 64) : "";
+          const badge = kind === "song" ? icon("Play", 12) : icon("ChevronRight", 13);
+          const kindLabel = kind === "album" ? "Альбом" : kind === "song" ? "Трек" : "Артист";
+          const attr = kind === "album" ? `data-album="${esc(e.album_id || e.id)}"`
+            : kind === "song" ? `data-track="${esc(e.track_id || e.id)}"`
+            : `data-artist="${esc(e.name)}"`;
+          return `<button class="ans-ent" type="button" ${attr}>${img ? `<img class="${kind === "artist" ? "round" : ""}" src="${img}" alt="">` : ""}<span><b>${esc(e.name)}</b><small>${esc(e.subtitle || kindLabel)}</small></span><i>${badge}</i></button>`;
+        }).join("")}</div>`
+      : "";
+    body.innerHTML = `<div class="ans-grid"><div class="ans-main"><div class="ans-text"></div>${entHtml}${(scn.sources ?? []).length ? `<div class="ans-src rise" style="--d:${tail}">${scn.sources!.map((x) => `<b>${esc(x)}</b>`).join("")}</div>` : ""}
       <div class="follow">${nextItems.slice(0, 4).map((f, i) => `<button class="rise" style="--d:${tail + 200 + i * 90};--c:${KIND[kindOf(f.intent)].c}" type="button" data-next="${i}"><i></i>${esc(f.q)}</button>`).join("")}</div></div>${aside}</div>`;
     let n = 0;
     // words surface one after another at reading pace; past ~900 characters the rest comes at once
-    $(".ans-text", body).innerHTML = paras.map((p) => `<p>${linkNames(esc(p), scn.links ?? []).split(/(\s+|<a [^>]*>.*?<\/a>)/).map((w) => (w.trim() ? `<span class="w" style="animation-delay:${Math.min(n++, 150) * 26 + 300}ms">${w}</span>` : w)).join("")}</p>`).join("");
+    $(".ans-text", body).innerHTML = paras.map((p) => `<p>${linkNames(esc(p), ents.length ? ents : (scn.links ?? [])).split(/(\s+|<a [^>]*>.*?<\/a>)/).map((w) => (w.trim() ? `<span class="w" style="animation-delay:${Math.min(n++, 150) * 26 + 300}ms">${w}</span>` : w)).join("")}</p>`).join("");
   }
 
   /* clarify: the kinds it could be, as glass options where the field stood */

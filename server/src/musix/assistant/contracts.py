@@ -281,6 +281,7 @@ class GeneralResult:
     # same turn again with the web switched on rather than guessing the mode
     # back out of the payload.
     focus_kind: Optional[str] = None
+    mentions: list = field(default_factory=list)
 
 
 @dataclass(slots=True)
