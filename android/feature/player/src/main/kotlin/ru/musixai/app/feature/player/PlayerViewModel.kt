@@ -28,12 +28,18 @@ import ru.musixai.app.core.player.PlayerController
 import ru.musixai.app.core.player.PlayerState
 import javax.inject.Inject
 
+/** A track the answer offers: its card stands where the text puts `[[n]]`. */
+data class PickCard(val id: String, val title: String, val artist: String, val image: Image?)
+
 data class ChatEntry(
     val mine: Boolean,
     val text: String,
-    val tracks: List<Track> = emptyList(),
-    val images: Map<String, Image> = emptyMap(),
+    val cards: List<PickCard> = emptyList(),
 )
+
+/** The answer's text as the model should see it again: without the card marks. */
+internal fun unmarked(text: String): String =
+    text.replace(Regex("""[ \t]*\[\[\d{1,2}]][ \t]*"""), "").replace(Regex("""\n{3,}"""), "\n\n").trim()
 
 data class PlayerUi(
     val player: PlayerState = PlayerState(),
@@ -49,6 +55,7 @@ data class PlayerUi(
     val chat: List<ChatEntry> = emptyList(),
     val chatStage: String? = null,
     val chatStream: String? = null,               // the reply so far, while the model writes it
+    val chatPicks: List<PickCard> = emptyList(),  // «что послушать после»: its tracks, known before its words
     val chatFor: String? = null,                  // the chat belongs to this track (v1 useTrackChat(trackId))
     val devicesOpen: Boolean = false,              // «Слушать на…»
     val devices: List<Handoff.Device>? = null,     // null: loading
@@ -64,6 +71,7 @@ class PlayerViewModel @Inject constructor(
     private val assistant: AssistantRepository,
     private val handoff: Handoff,
     private val sounds: ru.musixai.app.core.data.SoundRepository,
+    private val library: ru.musixai.app.core.data.LibraryRepository,
 ) : ViewModel() {
     val allPlaylists = playlists.playlists
 
@@ -112,7 +120,8 @@ class PlayerViewModel @Inject constructor(
             // the conversation is about one song: another song shows none of it, nor its «Думаю…»
             chat = if (l.chatFor == p.trackId) l.chat else emptyList(),
             chatStage = l.chatStage.takeIf { l.chatFor == p.trackId },
-            chatStream = l.chatStream.takeIf { l.chatFor == p.trackId })
+            chatStream = l.chatStream.takeIf { l.chatFor == p.trackId },
+            chatPicks = if (l.chatFor == p.trackId) l.chatPicks else emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 
     /** The stage's sharp cover (the 1024 px variant the prefetcher warms); the media item's art is 256 px. */
@@ -161,7 +170,7 @@ class PlayerViewModel @Inject constructor(
         val job = askJob ?: return
         if (local.value.chatStage == null) return
         job.cancel()
-        local.update { u -> u.copy(chatStage = null, chatStream = null, chat = u.chat + ChatEntry(false, STOPPED)) }
+        local.update { u -> u.copy(chatStage = null, chatStream = null, chatPicks = emptyList(), chat = u.chat + ChatEntry(false, STOPPED)) }
     }
 
     /** «Вернуть»: a removed song goes back where it stood (after the current one, then moved). */
@@ -172,34 +181,47 @@ class PlayerViewModel @Inject constructor(
         if (at != now) player.move(now, at.coerceAtMost(player.state.value.queue.lastIndex))
     }
 
+    /** The picks of a «what next» answer, dressed from the library mirror (covers offline, at once). */
+    private suspend fun dress(picks: List<AssistantRepository.Pick>): List<PickCard> {
+        val found = runCatching { library.tracks(picks.map { it.trackId }) }.getOrDefault(emptyList()).associateBy { it.id }
+        val images = runCatching { library.images(found.values.mapNotNull { it.coverImageId }) }.getOrDefault(emptyMap())
+        return picks.map { p ->
+            val t = found[p.trackId]
+            PickCard(p.trackId, t?.title ?: p.title, t?.artist ?: p.artist, t?.coverImageId?.let(images::get))
+        }
+    }
+
     fun ask(message: String, line: String? = null) {
         val id = player.state.value.trackId ?: return
         if (local.value.chatStage != null) {
             if (local.value.chatFor == id) return
             // the song changed while the answer about the last one was on its way: that one is dropped
             askJob?.cancel()
-            local.update { it.copy(chatStage = null, chatStream = null) }
+            local.update { it.copy(chatStage = null, chatStream = null, chatPicks = emptyList()) }
         }
         if (local.value.chatFor != id) local.update { it.copy(chat = emptyList(), chatFor = id) }
-        val history = local.value.chat.takeLast(6).map { e -> (if (e.mine) "user" else "assistant") to e.text }
-        local.update { it.copy(chatOpen = true, chat = it.chat + ChatEntry(true, message), chatStage = "Думаю…") }
+        val history = local.value.chat.takeLast(6).map { e -> (if (e.mine) "user" else "assistant") to unmarked(e.text) }
+        local.update { it.copy(chatOpen = true, chat = it.chat + ChatEntry(true, message), chatStage = "Думаю…", chatPicks = emptyList()) }
         askJob = viewModelScope.launch {
             val r = runCatching {
                 assistant.trackChat(id, message, line, history, onStage = { s -> local.update { it.copy(chatStage = s) } },
-                    onText = { t -> local.update { it.copy(chatStream = t.ifEmpty { null }) } })
+                    onText = { t -> local.update { it.copy(chatStream = t.ifEmpty { null }) } },
+                    onPicks = { ps -> launch { val cards = dress(ps); local.update { if (it.chatStage != null && it.chatFor == id) it.copy(chatPicks = cards) else it } } })
             }
             if (r.exceptionOrNull() is kotlinx.coroutines.CancellationException) return@launch
             val ans = r.getOrNull()
+            // the cards of the stream stay as they are (their covers already drawn); the result only fills gaps
+            val streamed = local.value.chatPicks.associateBy { it.id }
+            val cards = ans?.tracks.orEmpty().map { t ->
+                val s = streamed[t.id]
+                PickCard(t.id, t.title, t.artist, s?.image ?: t.coverImageId?.let { ans?.images?.get(it) })
+            }
             local.update { u ->
                 u.copy(
                     chatStage = null,
                     chatStream = null,
-                    chat = u.chat + ChatEntry(
-                        mine = false,
-                        text = ans?.text ?: "Не получилось ответить",
-                        tracks = ans?.tracks.orEmpty(),
-                        images = ans?.images.orEmpty(),
-                    ),
+                    chatPicks = emptyList(),
+                    chat = u.chat + ChatEntry(mine = false, text = ans?.text ?: "Не получилось ответить", cards = cards),
                 )
             }
         }

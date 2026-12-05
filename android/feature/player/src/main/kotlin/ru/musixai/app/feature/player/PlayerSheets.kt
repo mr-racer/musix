@@ -15,6 +15,17 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.key
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import ru.musixai.app.core.designsystem.content.ArriveInPlace
+import ru.musixai.app.core.designsystem.content.StreamText
+import ru.musixai.app.core.designsystem.content.placedSlots
+import ru.musixai.app.core.designsystem.motion.popIn
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -369,18 +380,25 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
     var folded by remember { mutableStateOf(false) }
     var placeholder by remember { mutableStateOf("Спросить о песне…") }
     val busy = ui.chatStage != null
+    // the answer has come but is still coming into focus: the field stays rolled up until it settles
+    var revealing by remember { mutableStateOf(false) }
+    var skip by remember { mutableIntStateOf(0) }
+    val working = busy || revealing
     val scroll = rememberScrollState()
+    // the thread follows the answer as it grows, until the listener scrolls away; back at the end, it follows again
+    var follow by remember { mutableStateOf(true) }
+    val dragging by scroll.interactionSource.collectIsDraggedAsState()
     fun send(q: String) {
-        if (busy || q.isBlank()) return
+        if (working || q.isBlank()) return
         qs = qs - q
-        folded = true; rb = RichboxState.Waiting
+        folded = true; rb = RichboxState.Waiting; follow = true
         vm.ask(q, quote?.joinToString("\n"))
     }
     // what the model is doing, in one line; the box answers when it is done or stopped
     LaunchedEffect(ui.chatStage) { ui.chatStage?.let { status = it } }
     var wasBusy by remember { mutableStateOf(false) }
-    LaunchedEffect(busy) {
-        if (busy) { wasBusy = true; return@LaunchedEffect }
+    LaunchedEffect(working) {
+        if (working) { wasBusy = true; return@LaunchedEffect }
         if (!wasBusy) return@LaunchedEffect
         wasBusy = false
         // the song changed under the answer: its conversation is gone, the field just opens again
@@ -395,7 +413,12 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
     }
     LaunchedEffect(ui.chat.isEmpty()) { if (ui.chat.isEmpty() && !busy) placeholder = "Спросить о песне…" }
     LaunchedEffect(askFor) { askFor.ask?.let { delay(320); send(it) } }
-    LaunchedEffect(ui.chat.size, ui.chatStream?.length) { scroll.animateScrollTo(scroll.maxValue) }
+    LaunchedEffect(dragging) { if (dragging) follow = false }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.isScrollInProgress }.collect { moving -> if (!moving && !follow) follow = scroll.value >= scroll.maxValue - 24 }
+    }
+    // the answer grows a line at a time in the layout phase: the scroll keeps its end in view, frame by frame
+    LaunchedEffect(scroll) { snapshotFlow { scroll.maxValue }.collect { m -> if (follow && scroll.value != m) scroll.scrollTo(m) } }
 
     Column(Modifier.weight(1f, fill = false).verticalScroll(scroll).padding(start = 22.dp, end = 22.dp, top = 6.dp, bottom = 12.dp)) {
         if (quote != null) Row(Modifier.padding(top = 14.dp, bottom = 2.dp).heightIn(min = 20.dp)) {
@@ -408,56 +431,38 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
         // the thread: each turn a chapter — the listener's line on the right, the answer in reading text
         var queuedIds by remember(ui.player.trackId) { mutableStateOf(emptySet<String>()) }
         val turns = ui.chat.chunkedTurns()
+        val reading = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.6.em, color = c.text)
         turns.forEachIndexed { i, (q, a) ->
-            if (i > 0) TurnRule(accent, Modifier.padding(top = 16.dp, bottom = 13.dp)) else Spacer(Modifier.height(14.dp))
-            AskedLine(q, accent)
-            val answer = a?.text ?: (if (i == turns.lastIndex) ui.chatStream else null)
-            if (answer != null && answer != STOPPED) Text(answer, Modifier.padding(top = 12.dp), style = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = c.text))
-            val recTracks = a?.tracks.orEmpty()
-            if (recTracks.isNotEmpty()) {
-                Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    recTracks.forEach { tr ->
-                        val queued = tr.id in queuedIds
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .pressable(role = Press.Row) { vm.playRecommended(tr.id) }
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            ru.musixai.app.core.designsystem.content.Cover(
-                                a?.images?.get(tr.coverImageId),
-                                tr.title,
-                                tr.artist,
-                                size = 42.dp,
-                                radius = 8.dp,
-                                shadow = false,
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(tr.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = c.text))
-                                Text(tr.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, color = c.textMuted))
-                            }
-                            Box(
-                                Modifier.size(36.dp).clip(RoundedCornerShape(18.dp))
-                                    .pressable(role = Press.Chip) {
-                                        vm.queueNext(tr.id)
-                                        queuedIds = queuedIds + tr.id
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    if (queued) MusixIcons.Check else MusixIcons.QueueNext,
-                                    contentDescription = "Следующим в очередь",
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (queued) accent else c.textMuted,
-                                )
-                            }
-                        }
+            key(i) {
+                if (i > 0) TurnRule(accent, Modifier.padding(top = 18.dp, bottom = 13.dp)) else Spacer(Modifier.height(14.dp))
+                AskedLine(q, accent)
+                val last = i == turns.lastIndex
+                // asked while the sheet is open: its answer develops; one from the history stands whole
+                val live = remember { a == null }
+                val answer = a?.text ?: (if (last) ui.chatStream else null)
+                val cards = a?.cards ?: (if (last) ui.chatPicks else emptyList())
+                if (answer != null && answer != STOPPED) {
+                    var settled by remember { mutableStateOf(!live) }
+                    val card: @Composable (PickCard, Boolean) -> Unit = { pc, fresh ->
+                        PickCardView(pc, fresh, accent,
+                            playing = if (ui.player.trackId == pc.id) ui.player.isPlaying else null,
+                            queued = pc.id in queuedIds,
+                            onPlay = { vm.playRecommended(pc.id) },
+                            onQueue = { vm.queueNext(pc.id); queuedIds = queuedIds + pc.id })
+                    }
+                    StreamText(answer, reading, Modifier.padding(top = 12.dp), live = live, streaming = a == null, accent = accent,
+                        slots = cards.size, skip = skip,
+                        onSettled = { s -> settled = s; if (last) revealing = !s }) { n, fresh -> card(cards[n - 1], fresh) }
+                    // the cards the text did not place itself: after it, once it has come into focus
+                    val placed = remember(answer) { placedSlots(answer) }
+                    val rest = cards.filterIndexed { k, _ -> (k + 1) !in placed }
+                    if (a != null && settled && rest.isNotEmpty()) Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rest.forEachIndexed { k, pc -> ArriveInPlace(!live, delayMs = 60L * k) { card(pc, live) } }
                     }
                 }
             }
         }
-        AnimatedVisibility(qs.isNotEmpty() && !busy && !folded, enter = fadeIn(tween(220)), exit = shrinkVertically(tween(300)) + fadeOut(tween(300))) {
+        AnimatedVisibility(qs.isNotEmpty() && !working && !folded, enter = fadeIn(tween(220)), exit = shrinkVertically(tween(300)) + fadeOut(tween(300))) {
             Column(Modifier.padding(top = 8.dp)) {
                 qs.forEach { q ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).pressable(role = Press.Row) { send(q) }.padding(vertical = 6.dp),
@@ -469,9 +474,50 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
             }
         }
     }
-    FoldingComposer(text, { text = it }, placeholder, folded = folded, busy = busy, state = rb, status = status,
-        onSend = { val q = text; text = ""; send(q) }, onStop = { vm.stopAsk() },
+    FoldingComposer(text, { text = it }, placeholder, folded = folded, busy = working, state = rb, status = status,
+        onSend = { val q = text; text = ""; send(q) },
+        // stop: an answer still being written is dropped; one already here shows the rest at once
+        onStop = { if (busy) vm.stopAsk() else skip++ },
         modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp))
+}
+
+/**
+ * A track the answer offers, in its place in the text: a plate on the sheet's matte glass, the cover
+ * developing as it arrives. A tap plays it; the round button puts it next in the queue (the check lands
+ * with a pop); the playing one shows the bars instead.
+ */
+@Composable
+private fun PickCardView(card: PickCard, fresh: Boolean, accent: Color, playing: Boolean?, queued: Boolean, onPlay: () -> Unit, onQueue: () -> Unit) {
+    val c = MusixTheme.colors
+    val dark = MusixTheme.isDark
+    val shape = RoundedCornerShape(16.dp)
+    val fill = if (dark) Color.White.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.6f)
+    val edge = if (dark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.06f)
+    val ink = if (dark) lerp(Color.White, accent, 0.62f) else accent
+    Row(
+        Modifier.fillMaxWidth().pressable(role = Press.Row) { onPlay() }
+            .clip(shape).background(fill).border(0.5.dp, edge, shape)
+            // the lit top edge of a plate on dark glass (as the listener's line has)
+            .drawBehind { if (dark) drawLine(Color.White.copy(alpha = 0.10f), Offset(16.dp.toPx(), 0.5f), Offset(size.width - 16.dp.toPx(), 0.5f), 1f) }
+            .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ru.musixai.app.core.designsystem.content.Cover(card.image, card.title, card.artist, size = 48.dp, radius = 10.dp, shadow = true, develop = fresh)
+        Column(Modifier.weight(1f)) {
+            Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, color = if (playing != null) ink else c.text))
+            Text(card.artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 13.sp, color = c.textMuted))
+        }
+        if (playing != null) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { Eq(playing, accent) }
+        else Box(
+            Modifier.size(44.dp).clip(CircleShape).pressable(role = Press.Chip, haptic = if (queued) null else HapticCue.Confirm) { if (!queued) onQueue() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (queued) MusixIcons.Check else MusixIcons.QueueNext, contentDescription = if (queued) "Будет следующим" else "Следующим в очередь",
+                modifier = Modifier.size(18.dp).popIn(queued), tint = if (queued) ink else c.textMuted)
+        }
+    }
 }
 
 internal const val STOPPED = "\u0000stopped"

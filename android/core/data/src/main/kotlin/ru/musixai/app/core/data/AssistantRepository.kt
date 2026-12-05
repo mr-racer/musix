@@ -42,25 +42,39 @@ class AssistantRepository @Inject constructor(private val api: MusixApi, private
         return await(turn, onStage, onText)
     }
 
-    /** `track-chat`: questions about the playing track; `lyric_explain` explains a line. */
+    /** `track-chat`: questions about the playing track; `lyric_explain` explains a line.
+     *  [onPicks]: «Что послушать после?» names its tracks (ids, in order) before the words, so
+     *  their cards can stand in the text while it is still written. */
     suspend fun trackChat(trackId: String, message: String, line: String?, history: List<Pair<String, String>>, onStage: (String) -> Unit,
-                          onText: (String) -> Unit = {}): AssistantAnswer {
+                          onText: (String) -> Unit = {}, onPicks: (List<Pick>) -> Unit = {}): AssistantAnswer {
         val body = buildJsonObject {
             put("trackId", trackId); put("message", message); put("lang", "ru"); put("mode", if (line != null) "lyric_explain" else "song")
             line?.let { put("selectedLine", it) }
             put("history", JsonArray(history.map { (r, c) -> buildJsonObject { put("role", r); put("content", c) } }))
         }
         val turn = ApiJson.parseToJsonElement(api.postJson("/api/v2/track-chat/turns", body.toString())).jsonObject["turnId"]!!.jsonPrimitive.content
-        return await(turn, onStage, onText)
+        return await(turn, onStage, onText, onPicks)
     }
 
+    data class Pick(val trackId: String, val title: String, val artist: String)
+
     /** Progress frames: `answer_delta` carries the answer so far (streamed while the model
-     *  writes; "" withdraws a draft), any other stage is a caption. */
-    private suspend fun await(turn: String, onStage: (String) -> Unit, onText: (String) -> Unit): AssistantAnswer =
-        parse(awaitTurn(turn) { f ->
-            if ((f["stage"] as? JsonPrimitive)?.content == "answer_delta") onText((f["text"] as? JsonPrimitive)?.content.orEmpty())
-            else (f["human"] as? JsonPrimitive)?.content?.let(onStage)
+     *  writes; "" withdraws a draft; past 2800 characters only its tail — [StreamTail] joins it),
+     *  `picks` the tracks of a «what next» answer, any other stage is a caption. */
+    private suspend fun await(turn: String, onStage: (String) -> Unit, onText: (String) -> Unit, onPicks: (List<Pick>) -> Unit = {}): AssistantAnswer {
+        val tail = StreamTail()
+        return parse(awaitTurn(turn) { f ->
+            when ((f["stage"] as? JsonPrimitive)?.content) {
+                "answer_delta" -> onText(tail.join((f["text"] as? JsonPrimitive)?.content.orEmpty()))
+                "picks" -> onPicks((f["tracks"] as? JsonArray).orEmpty().mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    fun s(k: String) = (o[k] as? JsonPrimitive)?.content.orEmpty()
+                    s("track_id").takeIf { it.isNotEmpty() }?.let { Pick(it, s("title"), s("artist")) }
+                })
+                else -> (f["human"] as? JsonPrimitive)?.content?.let(onStage)
+            }
         })
+    }
 
     /** The turn's JSON once it is done (or failed), each progress frame passed on as it lands. */
     suspend fun awaitTurn(turn: String, onFrame: (JsonObject) -> Unit): JsonObject {

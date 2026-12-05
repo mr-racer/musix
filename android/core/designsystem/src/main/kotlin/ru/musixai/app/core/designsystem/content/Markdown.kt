@@ -75,27 +75,34 @@ fun Markdown(
             }
             is Block.Code -> Text(b.text, Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0x148080A0)).padding(horizontal = 10.dp, vertical = 8.dp),
                 style = style.copy(fontFamily = MusixFontFamilies.Mono, fontSize = style.fontSize * 0.9f, lineHeight = 1.4.em))
+            is Block.Slot -> Unit  // only [StreamText] lays cards (parsed with `slots = true`)
         }
     }
 }
 
-private sealed interface Block {
+internal sealed interface Block {
     data class Para(val text: String) : Block
     data class Heading(val level: Int, val text: String) : Block
     data class Items(val ordered: Boolean, val start: Int, val items: List<String>) : Block
     data class Quote(val text: String) : Block
     data class Code(val text: String) : Block
+    /** `[[n]]`: the place of the answer's n-th card (1-based), at the end of the paragraph about it. */
+    data class Slot(val n: Int) : Block
 }
 
 private val BULLET = Regex("""^\s*[-*+•]\s+(.*)$""")
 private val NUMBER = Regex("""^\s*(\d{1,3})[.)]\s+(.*)$""")
 private val HEADING = Regex("""^\s*(#{1,6})\s+(.*)$""")
+private val SLOT_INLINE = Regex("""[ \t]*\[\[(\d{1,2})]][ \t]*""")
+private val SLOT_LINE = Regex("""^\[\[(\d{1,2})]]$""")
 
-private fun parseBlocks(src: String): List<Block> {
+internal fun parseBlocks(src: String, slots: Boolean = false): List<Block> {
     val out = mutableListOf<Block>()
     val para = mutableListOf<String>()
     fun flush() { if (para.isNotEmpty()) { out += Block.Para(para.joinToString("\n")); para.clear() } }
-    val lines = src.replace("\r", "").trim().lines()
+    // a mark may close a paragraph's last line: it always stands alone between paragraphs
+    val text = src.replace("\r", "").let { if (slots) it.replace(SLOT_INLINE, "\n\n[[$1]]\n\n") else it }
+    val lines = text.trim().lines()
     var i = 0
     while (i < lines.size) {
         val l = lines[i]
@@ -108,6 +115,7 @@ private fun parseBlocks(src: String): List<Block> {
                 out += Block.Code(body.joinToString("\n"))  // an unclosed fence while streaming still shows
             }
             l.isBlank() -> flush()
+            slots && SLOT_LINE.matches(l.trim()) -> { flush(); out += Block.Slot(SLOT_LINE.find(l.trim())!!.groupValues[1].toInt()) }
             HEADING.matches(l) -> { flush(); HEADING.find(l)!!.let { out += Block.Heading(it.groupValues[1].length, it.groupValues[2].trim().trimEnd('#').trim()) } }
             l.trimStart().startsWith(">") -> {
                 flush()
@@ -141,22 +149,24 @@ private fun parseBlocks(src: String): List<Block> {
     return out
 }
 
-// bold (dropped to plain), italic, code, links — the first alternative that matches wins
+// bold, italic, code, links — the first alternative that matches wins
 private val INLINE = Regex("""\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\[([^\]]+)]\((https?://[^)\s]+)\)|(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<![\w_])_(?!\s)(.+?)(?<!\s)_(?!\w)""")
 
-private fun inlineMarkdown(s: String, link: TextLinkStyles, code: SpanStyle, inline: ((AnnotatedString.Builder, String) -> Boolean)?): AnnotatedString = buildAnnotatedString {
+/** [bold]: `**…**` is drawn semibold (the player's chat, owner 2026-12-05); without it, plain (2026-10-02). */
+internal fun inlineMarkdown(s: String, link: TextLinkStyles, code: SpanStyle, inline: ((AnnotatedString.Builder, String) -> Boolean)?, bold: Boolean = false): AnnotatedString = buildAnnotatedString {
     fun plain(t: String) {
         // what is left of a marker that has not closed yet (the text is still streaming)
         val clean = t.replace("**", "").replace("__", "")
         if (inline == null || !inline(this, clean)) append(clean)
     }
+    fun strong(t: String) = if (bold) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { plain(t) } else plain(t)
     var i = 0
     for (m in INLINE.findAll(s)) {
         plain(s.substring(i, m.range.first))
         val g = m.groupValues
         when {
-            g[1].isNotEmpty() -> plain(g[1])
-            g[2].isNotEmpty() -> plain(g[2])
+            g[1].isNotEmpty() -> strong(g[1])
+            g[2].isNotEmpty() -> strong(g[2])
             g[3].isNotEmpty() -> withStyle(code) { append(g[3]) }
             g[4].isNotEmpty() -> withLink(LinkAnnotation.Url(g[5], link)) { append(g[4]) }
             g[6].isNotEmpty() -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { plain(g[6]) }
