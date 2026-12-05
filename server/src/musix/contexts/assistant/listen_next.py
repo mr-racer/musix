@@ -243,14 +243,39 @@ async def _pick_candidates(
     return picked[:WANT]
 
 
+_MARKER_RX = re.compile(r"\[\[(\d{1,2})]]")
+
+
+def pick_marker(n: int) -> str:
+    """The place of pick [n] (1-based) in the text: the client puts the track's card there,
+    at the end of the paragraph about it, and the paragraphs part around the cards."""
+    return f"[[{n}]]"
+
+
+def place_markers(text: str, n: int) -> str:
+    """Keep only the first marker of each of picks 1..n; markers the model dropped are left out —
+    the client lays those cards after the text."""
+    seen: set[int] = set()
+
+    def keep(m: re.Match[str]) -> str:
+        k = int(m.group(1))
+        if k < 1 or k > n or k in seen:
+            return ""
+        seen.add(k)
+        return m.group(0)
+
+    out = _MARKER_RX.sub(keep, text)
+    return re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
 def _fallback_text(picked: list[tuple[dict[str, Any], str]], lang: str) -> str:
-    lines = []
-    for r, why in picked:
+    paras = []
+    for i, (r, why) in enumerate(picked):
         t = r.get("title_display") or r["title"]
-        lines.append(f"«{t}» ({r['artist_display']}) — {why}.")
+        paras.append(f"**{t}** — {r['artist_display']}: {why}.\n{pick_marker(i + 1)}")
     if lang.startswith("en"):
-        return "Here is what fits well next from your library:\n" + "\n".join(lines)
-    return "Вот что хорошо встанет следом из твоей библиотеки:\n" + "\n".join(lines)
+        return "Here is what fits well next from your library:\n\n" + "\n\n".join(paras)
+    return "Вот что хорошо встанет следом из твоей библиотеки:\n\n" + "\n\n".join(paras)
 
 
 async def answer_listen_next(
@@ -280,17 +305,36 @@ async def answer_listen_next(
         for i, (r, why) in enumerate(picked)
     )
     is_ru = (lang or "ru").lower().startswith("ru")
+    n = len(picked)
+    marks = ", ".join(pick_marker(i + 1) for i in range(n))
     system = (
         "Ты музыкальный помощник. Слушатель спросил, что послушать после текущей песни. "
         "Треки из его библиотеки УЖЕ подобраны ниже. "
-        "Твоя задача — написать короткий живой ответ (3–4 предложения, без заголовков и списков), "
-        "объяснив, почему именно эти треки хорошо продолжат настроение. "
+        "Напиши короткий живой ответ, объяснив, почему именно эти треки хорошо продолжат настроение.\n"
+        "ФОРМАТ:\n"
+        "- Можно начать одной короткой фразой-подводкой (не обязательно).\n"
+        "- Затем по одному короткому абзацу (1–2 предложения) на каждый трек, строго в порядке списка. "
+        "В абзаце назови трек и выдели его название **жирным**; объясни, чем он продолжит текущую "
+        "песню (звучание, настроение, общий продюсер или альбом — опирайся на причину из списка).\n"
+        f"- Каждый абзац заканчивай отдельной строкой с меткой его трека: {marks}. "
+        "Метка — ровно одна на трек и только в конце его абзаца; на её место приложение поставит "
+        "карточку трека, поэтому не перечисляй треки ещё раз в конце.\n"
+        "- Без заголовков, списков и итогового резюме.\n"
         "СТРОГО: упоминай ТОЛЬКО треки из списка ниже, не придумывай и не добавляй никаких других песен. "
         "Отвечай по-русски."
         if is_ru
         else "You are a music assistant. The listener asked what to play next. "
         "The tracks from their library are ALREADY chosen below. "
-        "Write 3–4 short, natural sentences explaining why these tracks follow well. "
+        "Explain briefly and naturally why these tracks follow well.\n"
+        "FORMAT:\n"
+        "- You may open with one short lead-in sentence (optional).\n"
+        "- Then one short paragraph (1–2 sentences) per track, in the list's order. Name the track "
+        "with its title in **bold** and say why it follows the current song (sound, mood, shared "
+        "producer or album — lean on the listed reason).\n"
+        f"- End each paragraph with a line holding its track's marker: {marks}. Exactly one marker "
+        "per track, only at the end of its paragraph: the app puts the track's card there, so do not "
+        "list the tracks again at the end.\n"
+        "- No headings, lists or closing summary.\n"
         "STRICT: mention ONLY the tracks listed below; never invent or name any other song."
     )
     prompt = (
@@ -298,6 +342,22 @@ async def answer_listen_next(
         f"Подобранные треки из библиотеки:\n{listing}"
     )
 
+    # the picks before the words: the client lays each card where the text reaches its marker,
+    # while the answer is still streaming (it finds covers in its own library mirror)
+    sink.on_status(
+        {
+            "stage": "picks",
+            "human": "Объясняю выбор",
+            "tracks": [
+                {
+                    "track_id": str(r["id"]),
+                    "title": r.get("title_display") or r["title"],
+                    "artist": r["artist_display"],
+                }
+                for r, _ in picked
+            ],
+        }
+    )
     sink.on_status({"stage": "writing", "human": "Объясняю выбор"})
     try:
         text = (
@@ -305,7 +365,7 @@ async def answer_listen_next(
                 [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                 kind="track_chat_listen_next",
                 temperature=0.35,
-                max_tokens=320,
+                max_tokens=560,
                 cache=False,
                 on_delta=lambda chunk: sink.on_status({"stage": "answer_delta", "text": chunk}),
             )
@@ -314,6 +374,7 @@ async def answer_listen_next(
         log.warning("[listen_next] LLM explain failed, using fallback", exc_info=True)
         text = ""
 
+    text = place_markers(text, n) if text else ""
     if not text:
         text = _fallback_text(picked, lang or "ru")
 

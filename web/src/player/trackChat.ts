@@ -64,6 +64,10 @@ export async function ask(trackId: string, message: string, opts: { line?: strin
     : { stage: null, stream: null }));
 }
 
+/** «Что послушать после?» marks where each pick's card goes (`[[n]]`, the Android sheet lays
+ *  the cards there); this window shows no cards, so the marks go. */
+const unmark = (t: string) => t.replace(/[ \t]*\[\[\d{1,2}]][ \t]*/g, "").replace(/\[\[?\d{0,2}]?$/, "").replace(/\n{3,}/g, "\n\n");
+
 /** The turn's answer once it is done. The socket is the fast path; a poll every 3 s covers
  *  a dropped socket. */
 function answer(turnId: string): Promise<string | null> {
@@ -78,7 +82,7 @@ function answer(turnId: string): Promise<string | null> {
       clearTimeout(limit);
       try {
         const r = (await read()).result as Record<string, unknown> | null;
-        resolve(typeof r?.message === "string" ? r.message : typeof r?.answer === "string" ? r.answer : null);
+        resolve(typeof r?.message === "string" ? unmark(r.message) : typeof r?.answer === "string" ? r.answer : null);
       } catch {
         resolve(null);
       }
@@ -86,7 +90,7 @@ function answer(turnId: string): Promise<string | null> {
     const off = subscribe((e) => {
       if ((e.type !== "assistant.stage" && e.type !== "assistant.done") || e.turnId !== turnId) return;
       if (e.type === "assistant.done") void finish();
-      else if (e.frame.stage === "answer_delta") useTrackChat.setState({ stream: e.frame.text || null });
+      else if (e.frame.stage === "answer_delta") useTrackChat.setState({ stream: e.frame.text ? unmark(e.frame.text) : null });
       else if (e.frame.human) useTrackChat.setState({ stage: e.frame.human });
     });
     const poll = setInterval(() => {

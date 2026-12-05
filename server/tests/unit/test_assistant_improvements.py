@@ -79,3 +79,28 @@ def test_is_listen_next_patterns():
     assert listen_next.is_listen_next("What to listen next?")
     assert not listen_next.is_listen_next("О чём эта песня?")
     assert not listen_next.is_listen_next("Какие семплы использованы?")
+
+
+def test_listen_next_markers_keep_one_per_pick():
+    text = (
+        "Подводка.\n\n**A** звучит так же. [[1]]\n\n"
+        "**B** — с того же альбома.\n[[2]]\n[[2]]\n\n[[7]] **C**."
+    )
+    out = listen_next.place_markers(text, 3)
+    assert out.count("[[1]]") == 1
+    assert out.count("[[2]]") == 1
+    assert "[[7]]" not in out
+    assert "\n\n\n" not in out
+
+
+def test_listen_next_fallback_marks_every_pick():
+    picked = [
+        ({"title": "One", "artist_display": "X"}, "похожее звучание"),
+        (
+            {"title": "Two", "title_display": "Two (Live)", "artist_display": "Y"},
+            "от того же артиста",
+        ),
+    ]
+    txt = listen_next._fallback_text(picked, "ru")
+    assert "**One** — X: похожее звучание.\n[[1]]" in txt
+    assert "**Two (Live)** — Y: от того же артиста.\n[[2]]" in txt
