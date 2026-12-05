@@ -364,3 +364,13 @@
 :root[data-theme="light"] .mx-asst .card:hover { box-shadow: inset 0 0 0 1px var(--hair2), 0 18px 40px -18px rgba(46,36,86,.24); }
 :root[data-theme="light"] .mx-asst .btn.lg:hover,
 :root[data-theme="light"] .mx-asst .opt:hover { background: rgba(255,255,255,.94); }
+
+.mx-asst .ans-entities { margin: 14px 0 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.mx-asst .ans-ent { display: inline-flex; align-items: center; gap: 9px; padding: 6px 12px 6px 6px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--hair2); background: rgba(var(--mx-ink-rgb), .03); color: var(--text); text-align: left; cursor: pointer; transition: background .2s, transform .35s var(--spring); }
+.mx-asst .ans-ent:hover { background: rgba(var(--mx-ink-rgb), .08); transform: translateY(-1px); }
+.mx-asst .ans-ent img { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; flex: none; }
+.mx-asst .ans-ent img.round { border-radius: 50%; }
+.mx-asst .ans-ent span { display: flex; flex-direction: column; min-width: 0; }
+.mx-asst .ans-ent b { font: 550 13.5px/1.15 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+.mx-asst .ans-ent small { font: 400 11.5px/1.15 var(--sans); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+.mx-asst .ans-ent i { display: inline-flex; color: var(--muted); flex: none; }

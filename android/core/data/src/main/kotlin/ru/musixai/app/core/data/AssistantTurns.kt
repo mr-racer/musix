@@ -34,9 +34,20 @@ data class AsxHit(val track: AsxTrack, val matchedOn: String?, val matchedLine: 
 data class AsxSearch(val message: String?, val best: AsxHit?, val hits: List<AsxHit>)
 data class AsxEvidence(val n: Int, val kind: String?, val source: String?, val url: String?, val text: String, val used: Boolean)
 data class AsxSubject(val kind: String, val title: String?, val subtitle: String?, val trackId: String?, val artistSlug: String?, val image: Image?)
+data class AsxEntity(
+    val kind: String,
+    val id: String,
+    val name: String,
+    val mention: String,
+    val subtitle: String? = null,
+    val slug: String? = null,
+    val image: Image? = null,
+    val track: Track? = null,
+)
 data class AsxAnswer(
     val text: String, val evidence: List<AsxEvidence>, val subject: AsxSubject?, val focusFact: String?, val focusKind: String?,
     val explained: Boolean?, val grounded: Boolean?, val followUps: List<String>, val related: List<AsxTrack>,
+    val entities: List<AsxEntity> = emptyList(),
 )
 data class AsxChoice(val intent: String, val label: String)
 data class AsxWho(val title: String, val subtitle: String?, val trackId: String?, val artistSlug: String?, val cover: Image?)
@@ -310,6 +321,30 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
                 AsxSubject(s.str("kind") ?: "track", s.str("title"), s.str("subtitle"), tid, s.str("artist_slug"),
                     s.str("image_id")?.let { images[it] } ?: tid?.let { tracks[it] }?.coverImageId?.let { images[it] })
             }
+            val parsedEntities = (r["entities"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
+                val kind = e.str("kind") ?: return@mapNotNull null
+                val id = e.str("id") ?: e.str("artist_id") ?: e.str("album_id") ?: e.str("track_id") ?: return@mapNotNull null
+                val name = e.str("name") ?: return@mapNotNull null
+                val trackObj = if (kind == "song") tracks[id] else null
+                val img = e.str("image_id")?.let { images[it] } ?: trackObj?.coverImageId?.let { images[it] }
+                AsxEntity(
+                    kind = kind,
+                    id = id,
+                    name = name,
+                    mention = e.str("mention") ?: name,
+                    subtitle = e.str("subtitle"),
+                    slug = e.str("slug"),
+                    image = img,
+                    track = trackObj,
+                )
+            }.ifEmpty {
+                (r["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { l ->
+                    val name = l.str("name") ?: return@mapNotNull null
+                    val slug = l.str("slug")
+                    val id = l.str("artist_id") ?: slug ?: return@mapNotNull null
+                    AsxEntity(kind = "artist", id = id, name = name, mention = name, slug = slug)
+                }
+            }
             AsxAnswer(
                 a.str("answer").orEmpty(),
                 (a["evidence"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
@@ -318,6 +353,7 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
                 sub, a.str("focus_fact"), a.str("focus_kind"), a.str("explained")?.toBooleanStrictOrNull(), a.str("grounded")?.toBooleanStrictOrNull(),
                 (a["follow_ups"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content },
                 (a["related_tracks"] as? JsonArray).orEmpty().mapNotNull(::row),
+                parsedEntities,
             )
         }
         val clarify = (r?.get("clarify") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { c ->

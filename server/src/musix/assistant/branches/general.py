@@ -96,6 +96,7 @@ class GeneralBranch(WebBranch):
         queries, ce_query = plan.web_queries, plan.ce_query
         answer, used, evidence = "", [], []
         follow_ups: list = []
+        mentions: list = []
         iterations = 0
         notes: list = []
         parachuted = False
@@ -105,7 +106,7 @@ class GeneralBranch(WebBranch):
             evidence = _pack(local.items, self.best_chunks(ce_query))
             if evidence:
                 with self.timings.span("llm.answer"):
-                    answer, used, sufficient, missing, follow_ups = await self._ask(
+                    answer, used, sufficient, missing, follow_ups, mentions = await self._ask(
                         message,
                         evidence,
                         focus_fact=focus_fact,
@@ -129,6 +130,7 @@ class GeneralBranch(WebBranch):
                         follow_ups,
                         notes,
                         focus_kind,
+                        mentions,
                     )
                 # The model's own words for what is absent are a better search
                 # query than anything code could compose from the question.
@@ -145,7 +147,7 @@ class GeneralBranch(WebBranch):
             evidence = evidence or _pack(local.items, [])
             if evidence and not answer:
                 with self.timings.span("llm.answer"):
-                    answer, used, _, _, follow_ups = await self._ask(
+                    answer, used, _, _, follow_ups, mentions = await self._ask(
                         message,
                         evidence,
                         focus_fact=focus_fact,
@@ -154,7 +156,7 @@ class GeneralBranch(WebBranch):
                         single_shot=True,
                     )
             return self._result(
-                answer, evidence, used, 0, subject, focus_fact, follow_ups, notes, focus_kind
+                answer, evidence, used, 0, subject, focus_fact, follow_ups, notes, focus_kind, mentions
             )
 
         # ── the web ────────────────────────────────────────────────────────
@@ -183,7 +185,7 @@ class GeneralBranch(WebBranch):
 
             if evidence:
                 with self.timings.span("llm.answer"):
-                    answer, used, sufficient, missing, follow_ups = await self._ask(
+                    answer, used, sufficient, missing, follow_ups, mentions = await self._ask(
                         message,
                         evidence,
                         focus_fact=focus_fact,
@@ -228,7 +230,7 @@ class GeneralBranch(WebBranch):
             ce_query = next_ce or (missing or model_missing or ce_query)
 
         return self._result(
-            answer, evidence, used, iterations, subject, focus_fact, follow_ups, notes, focus_kind
+            answer, evidence, used, iterations, subject, focus_fact, follow_ups, notes, focus_kind, mentions
         )
 
     # ── decisions ─────────────────────────────────────────────────────────
@@ -292,6 +294,7 @@ class GeneralBranch(WebBranch):
         follow_ups: list,
         notes: list,
         focus_kind: Optional[str] = None,
+        mentions: Optional[list] = None,
     ) -> GeneralResult:
         grounded = bool(answer and used)
         if not grounded and evidence and not focus_fact:
@@ -314,6 +317,7 @@ class GeneralBranch(WebBranch):
             notes=notes,
             related_tracks=getattr(self, "_related", []),
             focus_kind=focus_kind,
+            mentions=list(mentions or []),
         )
 
     # ── the web's last resort ─────────────────────────────────────────────
@@ -386,11 +390,12 @@ class GeneralBranch(WebBranch):
         )
         if raw is None:
             sink.stream("", force=True)
-            return "", [], False, "", []
+            return "", [], False, "", [], []
 
         answer = as_str(raw.get("answer"), 4000)
         used = _valid_citations(raw.get("used"), len(evidence))
         follow_ups = as_str_list(raw.get("follow_ups"), limit=3, item_limit=120)
+        mentions = _valid_mentions(raw.get("mentions"))
         if single_shot:
             # The web is off for this turn, so there is no "search more" to
             # decide about and whatever came back is the verdict. This is the
@@ -420,10 +425,10 @@ class GeneralBranch(WebBranch):
         if answer and not used:
             logger.info("[general] answer discarded: no valid citations")
             sink.stream("", force=True)  # the draft the listener saw is gone too
-            return "", [], sufficient, missing, follow_ups
+            return "", [], sufficient, missing, follow_ups, []
         if not sufficient:
             sink.stream("", force=True)  # another search follows: the draft makes way for it
-        return answer, used, sufficient, missing, follow_ups
+        return answer, used, sufficient, missing, follow_ups, mentions
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -576,3 +581,23 @@ def _clip(text: str, limit: int = 220) -> str:
 
 def _lang_name(lang: str) -> str:
     return "Russian" if (lang or "").lower().startswith("ru") else "English"
+
+
+def _valid_mentions(raw) -> list:
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "").strip().lower()
+        if kind not in ("artist", "album", "song"):
+            continue
+        name = as_str(item.get("name"), 140)
+        if not name:
+            continue
+        artist = as_str(item.get("artist"), 120) or None
+        out.append({"kind": kind, "name": name, "artist": artist})
+        if len(out) >= 10:
+            break
+    return out

@@ -344,8 +344,8 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
 
 /** The «Ассистент» tab: v1's `AssistantSection` (the orb page); exact search opens from home. */
 @Composable
-private fun AssistantTab(onArtist: (String) -> Unit, @Suppress("UNUSED_PARAMETER") onAlbum: (String) -> Unit) {
-    AssistantRoute(onArtist = onArtist)
+private fun AssistantTab(onArtist: (String) -> Unit, onAlbum: (String) -> Unit) {
+    AssistantRoute(onArtist = onArtist, onAlbum = onAlbum)
 }
 
 @Composable

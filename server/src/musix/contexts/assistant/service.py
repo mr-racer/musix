@@ -70,7 +70,12 @@ async def get(
         error=row.error,
         tracks={str(t.id): t for t in ts},
         images=await load_images(
-            s, base_url, secret, [t.cover_image_id for t in ts] + [subject.get("image_id")]
+            s,
+            base_url,
+            secret,
+            [t.cover_image_id for t in ts]
+            + [subject.get("image_id")]
+            + [e.get("image_id") for e in ((row.result or {}).get("entities") or []) if isinstance(e, dict)],
         ),
         created_at=row.created_at,
         finished_at=row.finished_at,
@@ -289,20 +294,14 @@ async def _enrich(
                         a.slug == subj["artist_slug"]
                     )
                 )
-            text = f" {fold(ans['answer'])} "
-            mine = (
-                await s.execute(
-                    sa.text(
-                        "SELECT DISTINCT ar.name, ar.slug FROM artists ar JOIN tracks t ON t.primary_artist_id = ar.id"
-                        " WHERE t.account_id = :a AND t.deleted_at IS NULL"
-                    ),
-                    {"a": account_id},
-                )
-            ).all()
+            entities = await _resolve_entities(
+                s, account_id, ans["answer"], ans.get("mentions") or []
+            )
+            out["entities"] = entities
             out["links"] = [
-                {"name": n, "slug": sl}
-                for n, sl in mine
-                if len(fold(n)) >= 3 and f" {fold(n)} " in text
+                {"name": e["name"], "slug": e["slug"], "artist_id": e["artist_id"]}
+                for e in entities
+                if e.get("kind") == "artist"
             ][:8]
             labels: list[str] = []
             for e in ans.get("evidence") or []:
@@ -530,3 +529,197 @@ async def home(
         sky=got["sky"],
         images=await load_images(s, base, secret, got["image_ids"]),
     )
+
+
+async def _resolve_entities(
+    s: AsyncSession, account_id: uuid.UUID, answer_text: str, raw_mentions: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Resolve LLM-declared entity mentions (artists, albums, songs) against the
+    listener's library. Falls back to whole-word artist matching when mentions are
+    absent (e.g. older turns or models that omitted the field)."""
+    from musix.contexts.search.normalize import fold
+
+    folded_answer = f" {fold(answer_text)} "
+    lower_answer = answer_text.lower()
+
+    artist_rows = (
+        await s.execute(
+            sa.text(
+                "SELECT DISTINCT ar.id, ar.name, ar.slug,"
+                " COALESCE(ar.photo_id, ar.image_id, ar.cutout_id) AS image_id"
+                " FROM artists ar JOIN tracks t ON t.primary_artist_id = ar.id"
+                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+            ),
+            {"a": account_id},
+        )
+    ).mappings().all()
+
+    by_artist: dict[str, dict[str, Any]] = {}
+    for r in artist_rows:
+        k = fold(r["name"])
+        if k and k not in by_artist:
+            by_artist[k] = dict(r)
+
+    album_rows = (
+        await s.execute(
+            sa.text(
+                "SELECT al.id, al.title, al.year, al.cover_image_id,"
+                " COALESCE(ar.name, MIN(t.artist_display)) AS artist_name"
+                " FROM albums al"
+                " JOIN tracks t ON t.album_id = al.id"
+                " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
+                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                " GROUP BY al.id, al.title, al.year, al.cover_image_id, ar.name"
+            ),
+            {"a": account_id},
+        )
+    ).mappings().all()
+
+    by_album: dict[str, list[dict[str, Any]]] = {}
+    for r in album_rows:
+        k = fold(r["title"])
+        if k:
+            by_album.setdefault(k, []).append(dict(r))
+
+    track_rows = (
+        await s.execute(
+            sa.text(
+                "SELECT t.id, t.title, COALESCE(t.title_display, t.title) AS title_display,"
+                " t.artist_display, t.cover_image_id, al.title AS album_title"
+                " FROM tracks t"
+                " LEFT JOIN albums al ON al.id = t.album_id"
+                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+            ),
+            {"a": account_id},
+        )
+    ).mappings().all()
+
+    by_track: dict[str, list[dict[str, Any]]] = {}
+    for r in track_rows:
+        d = dict(r)
+        for cand in (r["title"], r["title_display"]):
+            k = fold(cand or "")
+            if k:
+                by_track.setdefault(k, []).append(d)
+
+    def _pick_by_artist(cands: list[dict[str, Any]], artist_hint: str | None, key: str) -> dict[str, Any] | None:
+        if not cands:
+            return None
+        if artist_hint:
+            fh = fold(artist_hint)
+            if fh:
+                for c in cands:
+                    fa = fold(c.get(key) or "")
+                    if fa and (fh == fa or fh in fa or fa in fh):
+                        return c
+        # Prefer a candidate whose artist is also mentioned in the answer
+        for c in cands:
+            fa = fold(c.get(key) or "")
+            if fa and len(fa) >= 3 and f" {fa} " in folded_answer:
+                return c
+        return cands[0] if len(cands) == 1 else None
+
+    resolved: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def _add(item: dict[str, Any], uid: str) -> None:
+        key = (item["kind"], uid)
+        if key in seen:
+            return
+        seen.add(key)
+        resolved.append(item)
+
+    for m in raw_mentions or []:
+        if not isinstance(m, dict):
+            continue
+        kind = str(m.get("kind") or "").strip().lower()
+        raw_name = str(m.get("name") or "").strip()
+        artist_hint = str(m.get("artist") or "").strip() or None
+        if not raw_name:
+            continue
+        fn = fold(raw_name)
+        if not fn:
+            continue
+
+        if kind == "artist":
+            hit = by_artist.get(fn)
+            if hit:
+                aid = str(hit["id"])
+                _add(
+                    {
+                        "kind": "artist",
+                        "id": aid,
+                        "artist_id": aid,
+                        "slug": hit["slug"],
+                        "name": hit["name"],
+                        "mention": raw_name,
+                        "image_id": hit["image_id"],
+                    },
+                    aid,
+                )
+        elif kind == "album":
+            hit = _pick_by_artist(by_album.get(fn) or [], artist_hint, "artist_name")
+            if hit:
+                alid = str(hit["id"])
+                sub = hit["artist_name"] or ""
+                if hit.get("year"):
+                    sub = f"{sub} · {hit['year']}" if sub else str(hit["year"])
+                _add(
+                    {
+                        "kind": "album",
+                        "id": alid,
+                        "album_id": alid,
+                        "name": hit["title"],
+                        "subtitle": sub or None,
+                        "mention": raw_name,
+                        "image_id": hit["cover_image_id"],
+                    },
+                    alid,
+                )
+        elif kind == "song":
+            hit = _pick_by_artist(by_track.get(fn) or [], artist_hint, "artist_display")
+            if hit:
+                tid = str(hit["id"])
+                _add(
+                    {
+                        "kind": "song",
+                        "id": tid,
+                        "track_id": tid,
+                        "name": hit["title_display"] or hit["title"],
+                        "subtitle": hit["artist_display"] or None,
+                        "mention": raw_name,
+                        "image_id": hit["cover_image_id"],
+                    },
+                    tid,
+                )
+
+    # Safe fallback: whole-word artist match when LLM emitted no mentions
+    if not resolved:
+        for fn, hit in by_artist.items():
+            if len(fn) >= 3 and f" {fn} " in folded_answer:
+                aid = str(hit["id"])
+                _add(
+                    {
+                        "kind": "artist",
+                        "id": aid,
+                        "artist_id": aid,
+                        "slug": hit["slug"],
+                        "name": hit["name"],
+                        "mention": hit["name"],
+                        "image_id": hit["image_id"],
+                    },
+                    aid,
+                )
+                if len(resolved) >= 8:
+                    break
+
+    def _pos(e: dict[str, Any]) -> int:
+        for needle in (e.get("mention") or "", e.get("name") or ""):
+            if needle:
+                i = lower_answer.find(needle.lower())
+                if i >= 0:
+                    return i
+        return 10**9
+
+    resolved.sort(key=_pos)
+    return resolved[:10]

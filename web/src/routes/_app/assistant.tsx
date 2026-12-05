@@ -21,6 +21,7 @@ function AssistantView() {
     if (first.current) void nav({ to: "/assistant", search: {}, replace: true });
     return mountAssistant(host.current!, {
       openArtist: (id) => void nav({ to: "/artist/$id", params: { id } }),
+      openAlbum: (id) => void nav({ to: "/album/$id", params: { id } }),
       initial: first.current,
     });
   }, [nav]);

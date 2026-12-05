@@ -8,6 +8,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.backdrops.LayerBackdrop
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.style.TextDecoration
+import ru.musixai.app.core.data.AsxEntity
+import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.data.AsxAnswer
 import ru.musixai.app.core.data.AsxChoice
 import ru.musixai.app.core.data.AsxOptions
@@ -105,8 +113,11 @@ internal fun AssistantTurnView(
     onToggleQueue: (AsxTrack) -> Unit,
     onSavePlaylist: (Long) -> Unit,
     onAsk: (String, AsxOptions) -> Unit,
+    hidePromptHeading: Boolean = false,
     onArtistId: (String) -> Unit,
     onArtistSlug: (String) -> Unit,
+    onAlbumId: (String) -> Unit,
+    onPlayTrack: (Track) -> Unit,
 ) {
     val c = MusixTheme.colors
     val intentAccent = orbColorFor(orbStateForIntent(entry.intent))
@@ -114,12 +125,14 @@ internal fun AssistantTurnView(
     val streaming = turn == null && !entry.failed
 
     Column(Modifier.fillMaxWidth()) {
-        // The listener's question as the chapter heading
-        Text(
-            entry.query,
-            style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.28.em, letterSpacing = (-0.015).em, color = c.text),
-        )
-        Spacer(Modifier.height(14.dp))
+        if (!hidePromptHeading) {
+            // The listener's question as the chapter heading
+            Text(
+                entry.query,
+                style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.28.em, letterSpacing = (-0.015).em, color = c.text),
+            )
+            Spacer(Modifier.height(14.dp))
+        }
 
         // Live streaming text while the model writes before the final turn lands
         if (streaming && !entry.stream.isNullOrBlank()) {
@@ -247,7 +260,10 @@ internal fun AssistantTurnView(
                 onPlayRelated = { idx -> onPlay(a.related, idx, false) },
                 onToggleQueue = onToggleQueue,
                 onAsk = onAsk,
+                onArtistId = onArtistId,
                 onArtistSlug = onArtistSlug,
+                onAlbumId = onAlbumId,
+                onPlayTrack = onPlayTrack,
             )
         }
     }
@@ -556,7 +572,10 @@ private fun GeneralAnswer(
     onPlayRelated: (Int) -> Unit,
     onToggleQueue: (AsxTrack) -> Unit,
     onAsk: (String, AsxOptions) -> Unit,
+    onArtistId: (String) -> Unit,
     onArtistSlug: (String) -> Unit,
+    onAlbumId: (String) -> Unit,
+    onPlayTrack: (Track) -> Unit,
 ) {
     val c = MusixTheme.colors
     val uriHandler = LocalUriHandler.current
@@ -605,17 +624,59 @@ private fun GeneralAnswer(
             }
         }
 
-        // Smooth blur-reveal streaming text with full markdown support (bold, italic, quotes, lists)
+        // Smooth blur-reveal streaming text, seamlessly upgrading to clickable entity links once settled
+        val haptics = LocalMusixHaptics.current
+        val openEntity: (AsxEntity) -> Unit = remember(onArtistId, onArtistSlug, onAlbumId, onPlayTrack) {
+            { entity ->
+                haptics.perform(HapticPattern.Press, fromUser = true)
+                when (entity.kind) {
+                    "artist" -> {
+                        val slug = entity.slug
+                        if (entity.id.contains("-")) onArtistId(entity.id)
+                        else if (!slug.isNullOrBlank()) onArtistSlug(slug)
+                        else onArtistId(entity.id)
+                    }
+                    "album" -> onAlbumId(entity.id)
+                    "song" -> entity.track?.let(onPlayTrack)
+                }
+            }
+        }
         val cleanText = remember(answer.text) { answer.text.replace(Regex("""\s*\[\d+(?:\s*,\s*\d+)*]"""), "") }
-        StreamText(
-            text = cleanText,
-            style = MusixTheme.text.reading.copy(fontSize = 15.5.sp, lineHeight = 1.62.em, color = c.text),
-            live = live,
-            streaming = false,
-            accent = accent,
-            skip = skipReveal,
-            onSettled = onSettled,
-        )
+        var textSettled by remember(answer) { mutableStateOf(!live) }
+        val textStyle = MusixTheme.text.reading.copy(fontSize = 15.5.sp, lineHeight = 1.62.em, color = c.text)
+
+        if (textSettled && answer.entities.isNotEmpty()) {
+            EntityLinkedProse(
+                text = cleanText,
+                entities = answer.entities,
+                style = textStyle,
+                accent = accent,
+                onEntityClick = openEntity,
+            )
+        } else {
+            StreamText(
+                text = cleanText,
+                style = textStyle,
+                live = live,
+                streaming = false,
+                accent = accent,
+                skip = skipReveal,
+                onSettled = { s ->
+                    if (s) textSettled = true
+                    onSettled(s)
+                },
+            )
+        }
+
+        // Native interactive entity chips (artists, albums, songs in listener's library)
+        if (answer.entities.isNotEmpty()) {
+            EntityChipRail(
+                entities = answer.entities,
+                accent = accent,
+                onEntityClick = openEntity,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+        }
 
         // Optional compact sources toggle + web search fallback
         val usedSources = remember(answer.evidence) { answer.evidence.filter { !it.url.isNullOrBlank() || it.text.isNotBlank() } }
@@ -847,4 +908,111 @@ private fun findMatchingLine(lyrics: String, query: String): String? {
         .filter { it.length in 10..120 && !it.startsWith("[") }
         .maxByOrNull { l -> val low = l.lowercase(); tokens.count { it in low } }
         ?.takeIf { l -> val low = l.lowercase(); tokens.any { it in low } }
+}
+
+
+@Composable
+private fun EntityLinkedProse(
+    text: String,
+    entities: List<AsxEntity>,
+    style: androidx.compose.ui.text.TextStyle,
+    accent: Color,
+    onEntityClick: (AsxEntity) -> Unit,
+) {
+    val annotated = remember(text, entities, accent) {
+        buildAnnotatedString {
+            append(text)
+            val occupied = BooleanArray(text.length)
+            val sorted = entities
+                .map { it to (it.mention.ifBlank { it.name }) }
+                .filter { it.second.length >= 2 }
+                .sortedByDescending { it.second.length }
+
+            for ((entity, needle) in sorted) {
+                val pattern = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(needle)}(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+                val match = pattern.find(text) ?: continue
+                val range = match.range
+                if (range.any { occupied[it] }) continue
+                for (i in range) occupied[i] = true
+                addLink(
+                    LinkAnnotation.Clickable(
+                        tag = "${entity.kind}:${entity.id}",
+                        styles = TextLinkStyles(
+                            style = SpanStyle(
+                                color = accent,
+                                fontWeight = FontWeight.Medium,
+                                textDecoration = TextDecoration.Underline,
+                            ),
+                        ),
+                        linkInteractionListener = { onEntityClick(entity) },
+                    ),
+                    start = range.first,
+                    end = range.last + 1,
+                )
+            }
+        }
+    }
+    Text(annotated, style = style)
+}
+
+@Composable
+private fun EntityChipRail(
+    entities: List<AsxEntity>,
+    accent: Color,
+    onEntityClick: (AsxEntity) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = MusixTheme.colors
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(entities, key = { "${it.kind}:${it.id}" }) { entity ->
+            val isArtist = entity.kind == "artist"
+            val isSong = entity.kind == "song"
+            val kindLabel = when (entity.kind) {
+                "album" -> "Альбом"
+                "song" -> "Трек"
+                else -> "Артист"
+            }
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(c.plate)
+                    .border(0.5.dp, c.border, RoundedCornerShape(999.dp))
+                    .pressable(role = Press.Chip) { onEntityClick(entity) }
+                    .padding(start = 5.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+            ) {
+                Cover(
+                    image = entity.image,
+                    title = entity.name,
+                    artist = entity.subtitle.orEmpty(),
+                    size = 30.dp,
+                    radius = if (isArtist) 15.dp else 7.dp,
+                )
+                Column(Modifier.widthIn(max = 170.dp)) {
+                    Text(
+                        entity.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.label.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = c.text),
+                    )
+                    Text(
+                        entity.subtitle?.takeIf { it.isNotBlank() } ?: kindLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.caption.copy(fontSize = 11.sp, color = c.textSubtle),
+                    )
+                }
+                Icon(
+                    if (isSong) MusixIcons.Play else MusixIcons.ChevronRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(if (isSong) 13.dp else 14.dp),
+                    tint = if (isSong) accent else c.textSubtle,
+                )
+            }
+        }
+    }
 }

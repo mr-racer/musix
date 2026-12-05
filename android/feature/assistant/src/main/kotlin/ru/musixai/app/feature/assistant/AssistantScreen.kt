@@ -3,6 +3,9 @@ package ru.musixai.app.feature.assistant
 import android.graphics.Color as AndroidColor
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.ui.unit.Dp
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -14,6 +17,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -483,6 +487,8 @@ class AssistantViewModel @Inject constructor(
         }
     }
 
+    fun playTrack(track: ru.musixai.app.core.model.Track) = player.playTracks(listOf(track.id), 0, "queue")
+
     fun play(rows: List<AsxTrack>, index: Int, shuffle: Boolean = false) {
         val ids = rows.mapNotNull { it.id }
         if (ids.isEmpty()) return
@@ -540,7 +546,7 @@ private fun parseHexColor(hex: String): Color? = runCatching { Color(AndroidColo
  * ====================================================================================== */
 
 @Composable
-fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltViewModel()) {
+fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, vm: AssistantViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val c = MusixTheme.colors
     val dark = MusixTheme.isDark
@@ -784,42 +790,75 @@ fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltView
                             }
                         }
                     } else {
-                        // ==================== ANSWER THREAD ====================
-                        Column(
-                            Modifier
-                                .fillMaxSize()
-                                .verticalScroll(scroll)
-                                .statusBarsPadding()
-                                .imePadding()
-                                .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
-                        ) {
-                            ui.thread.forEachIndexed { idx, entry ->
-                                key(entry.id) {
-                                    if (idx > 0) {
-                                        TurnRule(orbColorFor(orbStateForIntent(entry.intent)), Modifier.padding(vertical = 22.dp))
+                        val singleWaiting = ui.thread.size == 1 && ui.busy && ui.thread[0].turn == null && ui.thread[0].stream.isNullOrBlank()
+                        if (singleWaiting) {
+                            // ==================== CENTERED WORKING STAGE ====================
+                            val loadingTips = remember(greeting.phrases, ui.deck) {
+                                buildList {
+                                    greeting.phrases.forEach { add("${greeting.prefix} ${it.label}") }
+                                    ui.deck.forEach { card ->
+                                        if (card.ask.isNotBlank()) add(card.ask)
                                     }
-                                    val isLast = idx == ui.thread.lastIndex
-                                    AssistantTurnView(
-                                        entry = entry,
-                                        playingTrackId = ui.playingTrackId,
-                                        isPlaying = ui.isPlaying,
-                                        queuedOrder = ui.queuedOrder,
-                                        skipReveal = if (isLast) skipReveal else 0,
-                                        glassSource = null, // inside contentGlass: uses GlassScene layer
-                                        waitingOrbState = if (isLast && ui.busy) ui.orbState else null,
-                                        waitingOrbColor = orbColor,
-                                        waitingStage = ui.stage,
-                                        onSettled = { settled -> if (isLast) revealing = !settled },
-                                        onPlay = vm::play,
-                                        onToggleQueue = vm::toggleQueue,
-                                        onSavePlaylist = vm::savePlaylist,
-                                        onAsk = { q, opts ->
-                                            haptics.perform(HapticPattern.Absorb, fromUser = true)
-                                            vm.send(q, opts)
-                                        },
-                                        onArtistId = onArtist,
-                                        onArtistSlug = openArtistSlug,
-                                    )
+                                    ui.home.sky.take(6).forEach { sky ->
+                                        if (sky.q.isNotBlank()) add(sky.q)
+                                    }
+                                    if (isEmpty()) {
+                                        add("Можно спросить про сэмплы, историю альбома или найти трек по строчке из памяти")
+                                        add("Нажми на любой упомянутый альбом или артиста в ответе, чтобы сразу открыть его")
+                                        add("Попробуй попросить подборку под настроение или похожие треки по звучанию")
+                                    }
+                                }.distinct()
+                            }
+                            WorkingStage(
+                                orbState = ui.orbState,
+                                orbColor = orbColor,
+                                stageText = ui.stage.ifBlank { "Думаю…" },
+                                tips = loadingTips,
+                                paused = historyOpen,
+                                hPad = hPad,
+                            )
+                        } else {
+                            // ==================== ANSWER THREAD ====================
+                            val singleTurn = ui.thread.size == 1
+                            Column(
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(scroll)
+                                    .statusBarsPadding()
+                                    .imePadding()
+                                    .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
+                            ) {
+                                ui.thread.forEachIndexed { idx, entry ->
+                                    key(entry.id) {
+                                        if (idx > 0) {
+                                            TurnRule(orbColorFor(orbStateForIntent(entry.intent)), Modifier.padding(vertical = 22.dp))
+                                        }
+                                        val isLast = idx == ui.thread.lastIndex
+                                        AssistantTurnView(
+                                            entry = entry,
+                                            playingTrackId = ui.playingTrackId,
+                                            isPlaying = ui.isPlaying,
+                                            queuedOrder = ui.queuedOrder,
+                                            skipReveal = if (isLast) skipReveal else 0,
+                                            glassSource = null, // inside contentGlass: uses GlassScene layer
+                                            waitingOrbState = if (isLast && ui.busy) ui.orbState else null,
+                                            waitingOrbColor = orbColor,
+                                            waitingStage = ui.stage,
+                                            hidePromptHeading = singleTurn && entry.query.length <= 36,
+                                            onSettled = { settled -> if (isLast) revealing = !settled },
+                                            onPlay = vm::play,
+                                            onToggleQueue = vm::toggleQueue,
+                                            onSavePlaylist = vm::savePlaylist,
+                                            onAsk = { q, opts ->
+                                                haptics.perform(HapticPattern.Absorb, fromUser = true)
+                                                vm.send(q, opts)
+                                            },
+                                            onArtistId = onArtist,
+                                            onArtistSlug = openArtistSlug,
+                                            onAlbumId = onAlbum,
+                                            onPlayTrack = vm::playTrack,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -829,13 +868,14 @@ fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltView
 
             // 2 · Floating Top Chrome (outside contentGlass so Kyant Liquid Glass genuinely refracts!)
             if (ui.hasThread) {
-                // Soft top veil only in answer thread so scrolled text melts behind the floating chrome
+                // Opaque-to-transparent top veil sized past statusBarsPadding + header height so scrolled text never bleeds through
                 Box(
                     Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .height(104.dp)
-                        .background(Brush.verticalGradient(0f to c.bg, 0.62f to c.bg.copy(alpha = 0.88f), 1f to Color.Transparent)),
+                        .background(Brush.verticalGradient(0f to c.bg, 0.72f to c.bg.copy(alpha = 0.96f), 1f to Color.Transparent))
+                        .statusBarsPadding()
+                        .height(74.dp),
                 )
             }
 
@@ -848,37 +888,31 @@ fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltView
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (ui.hasThread) {
-                    // Docked mini DotOrb (tap to start a new question) + intent / live stage line
-                    Row(
+                    val last = ui.lastTurn
+                    Column(
                         Modifier
                             .weight(1f)
-                            .pressable(role = Press.Chip, haptic = HapticCue.Press) { vm.reset() }
-                            .padding(end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(end = 12.dp),
                     ) {
-                        DotOrb(
-                            state = ui.orbState,
-                            color = orbColor,
-                            size = 40.dp,
-                            paused = historyOpen,
+                        Text(
+                            last?.query.orEmpty(),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MusixTheme.text.heading.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.015).em,
+                                color = c.text,
+                            ),
                         )
-                        val last = ui.lastTurn
-                        if (ui.busy) {
-                            TextShimmer(
-                                text = ui.stage.ifBlank { "Думаю…" },
-                                style = MusixTheme.text.body.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                                base = c.textMuted,
-                                light = c.text,
-                            )
-                        } else if (last != null) {
+                        if (!ui.busy && last != null) {
                             val sec = last.elapsedMs / 1000f
                             val secStr = if (sec > 0.05f) " · " + (if (sec < 10f) "%.1f".format(sec) else "%.0f".format(sec)).replace('.', ',') + " с" else ""
                             Text(
                                 "${intentLabel(last.intent, last.fastKind)}$secStr",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MusixTheme.text.caption.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.textMuted),
+                                style = MusixTheme.text.caption.copy(fontSize = 11.5.sp, color = c.textSubtle),
                             )
                         }
                     }
@@ -946,7 +980,7 @@ fun AssistantRoute(onArtist: (String) -> Unit, vm: AssistantViewModel = hiltView
                             placeholder = ui.modeSel?.placeholder ?: "Спросить ещё…",
                             enabled = !ui.offline && !ui.asleep,
                             working = working,
-                            stageText = ui.stage.ifBlank { "Думаю…" },
+                            stageText = if (ui.busy) "Выполняю запрос…" else "Думаю…",
                             beamActive = inputFocused || working,
                             beamPalette = beamPalette,
                             pinnedSubject = ui.pinnedSubject,
@@ -1380,4 +1414,130 @@ private fun HistorySheetContent(
 private fun formatClock(ms: Long): String {
     val cal = Calendar.getInstance().apply { timeInMillis = ms }
     return "%02d:%02d".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+}
+
+
+/**
+ * Centered loading stage while the assistant works on a turn:
+ * large centered DotOrb + live stage label + rotating library-fact tips at the bottom (game loading-screen style).
+ */
+@Composable
+private fun WorkingStage(
+    orbState: DotOrbState,
+    orbColor: Color,
+    stageText: String,
+    tips: List<String>,
+    paused: Boolean,
+    hPad: Dp,
+) {
+    val c = MusixTheme.colors
+    var tipIdx by remember(tips) { mutableIntStateOf(0) }
+    LaunchedEffect(tips) {
+        if (tips.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(5200L)
+            tipIdx = (tipIdx + 1) % tips.size
+        }
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .imePadding()
+            .padding(start = hPad, end = hPad, top = 74.dp, bottom = 96.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Center: hero DotOrb + live stage line
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            DotOrb(
+                state = orbState,
+                color = orbColor,
+                size = 164.dp,
+                hero = true,
+                paused = paused,
+            )
+            Spacer(Modifier.height(22.dp))
+            AnimatedContent(
+                targetState = stageText,
+                transitionSpec = {
+                    (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 3 })
+                        .togetherWith(fadeOut(tween(180)))
+                },
+                label = "workingStage",
+            ) { line ->
+                TextShimmer(
+                    text = line,
+                    style = MusixTheme.text.body.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                    ),
+                    base = c.textMuted,
+                    light = c.text,
+                    modifier = Modifier.padding(horizontal = 20.dp),
+                )
+            }
+        }
+
+        // Bottom: quiet rotating library-fact tip card (like a sleek loading-screen tip)
+        if (tips.isNotEmpty()) {
+            val currentTip = tips[tipIdx % tips.size]
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(c.plate.copy(alpha = 0.72f))
+                    .border(0.5.dp, c.border, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(orbColor.copy(alpha = 0.85f)),
+                    )
+                    Text(
+                        "Из твоей библиотеки",
+                        style = MusixTheme.text.caption.copy(
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.03.em,
+                            color = c.textSubtle,
+                        ),
+                    )
+                }
+                AnimatedContent(
+                    targetState = currentTip,
+                    transitionSpec = {
+                        (fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 4 })
+                            .togetherWith(fadeOut(tween(220)))
+                    },
+                    label = "loadingTip",
+                ) { tip ->
+                    Text(
+                        tip,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MusixTheme.text.body.copy(
+                            fontSize = 13.5.sp,
+                            lineHeight = 1.4.em,
+                            color = c.textMuted,
+                        ),
+                    )
+                }
+            }
+        }
+    }
 }

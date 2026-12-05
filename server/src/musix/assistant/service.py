@@ -366,6 +366,7 @@ def _answer_payload(
             "notes": result.notes,
             "related_tracks": [_related_track(r) for r in (result.related_tracks or [])],
             "focus_kind": result.focus_kind,
+            "mentions": getattr(result, "mentions", []),
         },
     }
 

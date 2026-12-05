@@ -244,6 +244,14 @@ class AssistantSubjectRef(BaseModel):
     image_id: Optional[str] = None
 
 
+class AssistantMention(BaseModel):
+    """An artist, album, or song explicitly mentioned in an answer."""
+
+    kind: Literal["artist", "album", "song"]
+    name: str
+    artist: Optional[str] = None
+
+
 class AssistantAnswerPayload(BaseModel):
     """Result payload for intent="general" — a grounded prose answer."""
 
@@ -271,6 +279,7 @@ class AssistantAnswerPayload(BaseModel):
     # infer the mode from the shape of the payload, and infer it wrong the first
     # time a mode grows a second use.
     focus_kind: Optional[str] = None
+    mentions: List[AssistantMention] = Field(default_factory=list)
 
 
 class AssistantFactItem(BaseModel):
