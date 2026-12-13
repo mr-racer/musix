@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AuthError, authReady, login, register } from "../api/auth";
 import { solveChallenge } from "../api/pow";
 import { instanceQuery } from "../api/queries";
@@ -52,17 +52,19 @@ function Login() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const powRunRef = useRef(0);
+
   // Pre-solve browser PoW quietly while listener fills out registration
   useEffect(() => {
-    if (tab !== "register" || regMode !== "open" || invite || pow || powState === "solving") return;
-    let alive = true;
+    if (tab !== "register" || regMode !== "open" || invite || pow) return;
+    const run = ++powRunRef.current;
     setPowState("solving");
     void solveChallenge().then(
-      (res) => { if (alive) { setPow(res); setPowState("ready"); } },
-      () => { if (alive) setPowState("error"); },
+      (res) => { if (powRunRef.current === run) { setPow(res); setPowState("ready"); } },
+      () => { if (powRunRef.current === run) setPowState("error"); },
     );
-    return () => { alive = false; };
-  }, [tab, regMode, invite, pow, powState]);
+    return () => { powRunRef.current++; };
+  }, [tab, regMode, invite, pow]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
