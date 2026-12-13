@@ -124,12 +124,15 @@
 .ct { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ct b { font-size: 15px; font-weight: 600; white-space: nowrap; }
 .ct span { font-size: 12.5px; color: var(--subtle); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lnk { font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent);
+.lnk { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 500; color: var(--muted); white-space: nowrap; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--muted) 40%, transparent);
   text-underline-offset: 4px; transition: color .2s var(--std), text-decoration-color .2s var(--std), transform .3s var(--spring); }
 .lnk:hover { color: var(--text); text-decoration-color: var(--text); }
 .lnk:active { transform: scale(.95); }
 .lnk[data-arm] { color: var(--red); text-decoration-color: color-mix(in srgb, var(--red) 50%, transparent); }
-.lnk:disabled { opacity: .6; cursor: progress; }
+.lnk:disabled { opacity: .72; cursor: default; }
+.inlineSpin { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid color-mix(in srgb, var(--text) 22%, transparent); border-top-color: currentColor; animation: lnkSpin .72s linear infinite; flex: none; }
+@keyframes lnkSpin { to { transform: rotate(360deg); } }
+.demoRow { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
 .signout { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 16px 0 13px; border-radius: 999px; font-size: 14.5px; font-weight: 500;
   color: var(--red); background: color-mix(in srgb, var(--red) 11%, transparent); transition: transform .3s var(--spring), background .2s var(--std); }
 .signout:hover { background: color-mix(in srgb, var(--red) 18%, transparent); }

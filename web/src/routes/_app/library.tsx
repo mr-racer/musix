@@ -111,6 +111,7 @@ function Library() {
       await sync();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["home"] }),
+        qc.invalidateQueries({ queryKey: ["me"] }),
         qc.invalidateQueries({ queryKey: ["library-summary"] }),
         qc.invalidateQueries({ queryKey: ["stats"] }),
       ]);
@@ -224,12 +225,19 @@ function Library() {
                 <span className={emptyCss.desktopOnly}>{" "}Новые аудиофайлы с компьютера всегда можно загрузить через «+» в правом верхнем углу или просто перетащив их в это окно.</span>
               </p>
               <div className={emptyCss.actions}>
-                <button type="button" className={emptyCss.primary} disabled={busyDemo} onClick={() => void enableDemo()}>
-                  <span>{busyDemo ? "Подключаем треки..." : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
+                <button type="button" className={emptyCss.primary} disabled={busyDemo} data-busy={busyDemo || undefined} onClick={() => void enableDemo()}>
+                  <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
                   <span className={emptyCss.ring} aria-hidden>
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                      <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    {busyDemo ? (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className={emptyCss.btnSpin}>
+                        <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.85" />
+                        <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
                   </span>
                 </button>
                 <button type="button" className={emptyCss.secondary} onClick={openYandex}>

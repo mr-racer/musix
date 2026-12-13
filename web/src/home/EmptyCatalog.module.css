@@ -77,6 +77,8 @@
 }
 
 .primary {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   gap: 12px;
@@ -96,8 +98,30 @@
 }
 
 .primary:disabled {
-  opacity: 0.6;
-  cursor: progress;
+  opacity: 0.78;
+  cursor: default;
+}
+
+.primary[data-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 25%, rgba(11, 11, 16, 0.1) 50%, transparent 75%);
+  animation: btnShimmer 1.3s linear infinite;
+}
+
+@keyframes btnShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+.btnSpin {
+  animation: btnSpin 0.72s linear infinite;
+}
+
+@keyframes btnSpin {
+  to { transform: rotate(360deg); }
 }
 
 .primary:active:not(:disabled) {

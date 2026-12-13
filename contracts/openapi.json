@@ -1985,6 +1985,29 @@
         "title": "DemoCatalogOut",
         "type": "object"
       },
+      "DemoCatalogRemoveOut": {
+        "properties": {
+          "qdrantQueued": {
+            "default": false,
+            "title": "Qdrantqueued",
+            "type": "boolean"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed",
+          "total"
+        ],
+        "title": "DemoCatalogRemoveOut",
+        "type": "object"
+      },
       "DeviceIn": {
         "properties": {
           "appVersion": {
@@ -3794,6 +3817,11 @@
               }
             ],
             "title": "Createdat"
+          },
+          "demoTracks": {
+            "default": 0,
+            "title": "Demotracks",
+            "type": "integer"
           },
           "email": {
             "title": "Email",
@@ -12834,6 +12862,100 @@
       }
     },
     "/api/v2/library/demo": {
+      "delete": {
+        "operationId": "remove_demo_catalog_api_v2_library_demo_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCatalogRemoveOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Demo Catalog",
+        "tags": [
+          "library"
+        ]
+      },
       "post": {
         "operationId": "enable_demo_catalog_api_v2_library_demo_post",
         "responses": {

@@ -69,3 +69,9 @@ class DemoCatalogOut(Model):
     added: int
     total: int
     qdrant_queued: bool
+
+
+class DemoCatalogRemoveOut(Model):
+    removed: int
+    total: int
+    qdrant_queued: bool = False

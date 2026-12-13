@@ -288,6 +288,7 @@ async def revoke_invite(s: AsyncSession, owner: uuid.UUID, code: str) -> None:
 
 
 async def me(s: AsyncSession, account_id: uuid.UUID, max_tracks: int = 1000) -> S.MeOut:
+    from musix.contexts.library.demo import account_demo_track_count
     from musix.contexts.library.quota import check_quota
     from musix.contexts.listening.models import account_track_stats as ats
 
@@ -305,12 +306,14 @@ async def me(s: AsyncSession, account_id: uuid.UUID, max_tracks: int = 1000) -> 
         )
     ).one()
     q = await check_quota(s, account_id, max_tracks)
+    demo_count = await account_demo_track_count(s, account_id)
     return S.MeOut(
         email=row.email,
         role=row.role,
         created_at=row.created_at,
         listening_since=row.since,
         track_quota=S.TrackQuotaOut(used=q.used, limit=q.limit, exempt=q.exempt),
+        demo_tracks=demo_count,
     )
 
 

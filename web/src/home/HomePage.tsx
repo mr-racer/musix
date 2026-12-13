@@ -65,6 +65,7 @@ export function HomePage() {
       await sync();
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["home"] }),
+        qc.invalidateQueries({ queryKey: ["me"] }),
         qc.invalidateQueries({ queryKey: ["library-summary"] }),
         qc.invalidateQueries({ queryKey: ["stats"] }),
       ]);
@@ -91,12 +92,19 @@ export function HomePage() {
                 Подключи демо-библиотеку на 5 500+ треков в lossless без расхода лимита, чтобы сразу слушать и тестировать волну — или перенеси свою музыку из Яндекс Музыки.
               </p>
               <div className={emptyCss.actions}>
-                <button type="button" className={emptyCss.primary} disabled={busyDemo} onClick={() => void enableDemo()}>
-                  <span>{busyDemo ? "Подключаем треки..." : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
+                <button type="button" className={emptyCss.primary} disabled={busyDemo} data-busy={busyDemo || undefined} onClick={() => void enableDemo()}>
+                  <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
                   <span className={emptyCss.ring} aria-hidden>
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                      <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                    {busyDemo ? (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className={emptyCss.btnSpin}>
+                        <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.85" />
+                        <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+                      </svg>
+                    ) : (
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                        <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                    )}
                   </span>
                 </button>
                 <Link to="/welcome" className={emptyCss.secondary}>
@@ -110,8 +118,8 @@ export function HomePage() {
                   Первые пару часов она ещё присматривается, а дальше начинает точно попадать в твой вкус.
                 </div>
                 <div className={emptyCss.fact}>
-                  <strong>Твоя музыка — без потери качества</strong>
-                  Демо не тратит лимит в 1 000 своих треков. Новые песни можно догрузить в любое время в библиотеке через +.
+                  <strong>Демо не тратит лимит 1 000 треков</strong>
+                  Его всегда можно убрать в один клик в Настройках → Аккаунт. Свои песни догружаются в библиотеке через +.
                 </div>
               </div>
             </div>

@@ -87,6 +87,7 @@ class MeOut(Model):
     created_at: dt.datetime | None
     listening_since: dt.datetime | None  # the first listen (v1's history counts)
     track_quota: TrackQuotaOut | None = None
+    demo_tracks: int = 0
 
 
 class PasswordIn(Model):

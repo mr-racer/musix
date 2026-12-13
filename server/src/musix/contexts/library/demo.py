@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from musix.contexts.identity.models import account_settings, accounts
 from musix.contexts.imports.models import yandex_imports
-from musix.contexts.library.models import albums, track_artists, tracks
+from musix.contexts.library.models import albums, track_artists, tracks, uploads
 from musix.errors import NotFound
 from musix.infra.changelog import notify
 from musix.infra.tables import change_log
@@ -46,6 +46,72 @@ _TRACK_COLS = [
 async def demo_account_id(s: AsyncSession) -> uuid.UUID | None:
     aid = await s.scalar(sa.select(accounts.c.id).where(accounts.c.email == DEMO_ACCOUNT_EMAIL))
     return uuid.UUID(str(aid)) if aid else None
+
+
+async def _is_demo_enabled(s: AsyncSession, account_id: uuid.UUID) -> bool:
+    val = await s.scalar(
+        sa.select(account_settings.c.value).where(account_settings.c.account_id == account_id)
+    )
+    return isinstance(val, dict) and bool(val.get("demoCatalogEnabled"))
+
+
+async def _set_demo_enabled(s: AsyncSession, account_id: uuid.UUID, enabled: bool) -> None:
+    existing = await s.scalar(
+        sa.select(account_settings.c.value).where(account_settings.c.account_id == account_id)
+    )
+    nxt = dict(existing) if isinstance(existing, dict) else {}
+    nxt["demoCatalogEnabled"] = enabled
+    await s.execute(
+        pg_insert(account_settings)
+        .values(account_id=account_id, value=nxt)
+        .on_conflict_do_update(
+            index_elements=["account_id"],
+            set_={"value": nxt, "updated_at": sa.func.now()},
+        )
+    )
+
+
+def _removable_demo_filter(account_id: uuid.UUID, demo_id: uuid.UUID) -> sa.ColumnElement[bool]:
+    """Predicate matching cloned demo tracks for `account_id`, excluding anything
+    uploaded manually or imported/matched via Yandex."""
+    dt_t = tracks.alias("dt_ref")
+    ym = yandex_imports.c
+    up = uploads.c
+    return sa.and_(
+        tracks.c.account_id == account_id,
+        tracks.c.deleted_at.is_(None),
+        sa.exists().where(
+            dt_t.c.account_id == demo_id,
+            dt_t.c.media_file_id == tracks.c.media_file_id,
+            dt_t.c.deleted_at.is_(None),
+        ),
+        ~sa.exists().where(
+            ym.account_id == account_id,
+            ym.media_file_id == tracks.c.media_file_id,
+            ym.status.in_(("downloaded", "matched")),
+        ),
+        ~sa.exists().where(
+            up.account_id == account_id,
+            up.track_id == tracks.c.id,
+        ),
+    )
+
+
+async def account_demo_track_count(s: AsyncSession, account_id: uuid.UUID) -> int:
+    """Count live demo tracks active on `account_id` if demo mode was opted into."""
+    if not await _is_demo_enabled(s, account_id):
+        return 0
+    demo_id = await demo_account_id(s)
+    if demo_id is None or account_id == demo_id:
+        return 0
+    return int(
+        await s.scalar(
+            sa.select(sa.func.count())
+            .select_from(tracks)
+            .where(_removable_demo_filter(account_id, demo_id))
+        )
+        or 0
+    )
 
 
 async def demo_track_count(s: AsyncSession) -> int:
@@ -283,6 +349,7 @@ async def clone_demo_to_account(s: AsyncSession, account_id: uuid.UUID) -> tuple
         )
         await notify(s, account_id, "sync", seq=max(seqs) if seqs else 0)
 
+    await _set_demo_enabled(s, account_id, True)
     total = int(
         await s.scalar(
             sa.select(sa.func.count())
@@ -294,10 +361,55 @@ async def clone_demo_to_account(s: AsyncSession, account_id: uuid.UUID) -> tuple
     return added, total
 
 
+async def remove_demo_from_account(s: AsyncSession, account_id: uuid.UUID) -> tuple[int, int]:
+    """Soft-delete cloned demo tracks for `account_id`, preserving own/Yandex tracks,
+    and emit sync `delete` entries so Web/Android mirrors remove them immediately."""
+    demo_id = await demo_account_id(s)
+    removed = 0
+    if demo_id is not None and account_id != demo_id and await _is_demo_enabled(s, account_id):
+        rm_ids: list[uuid.UUID] = list(
+            await s.scalars(
+                sa.select(tracks.c.id).where(_removable_demo_filter(account_id, demo_id))
+            )
+        )
+        if rm_ids:
+            await s.execute(
+                sa.update(tracks)
+                .where(tracks.c.id.in_(rm_ids), tracks.c.account_id == account_id)
+                .values(deleted_at=sa.func.now())
+            )
+            del_sel = sa.select(
+                sa.literal(account_id),
+                sa.literal("track"),
+                sa.cast(tracks.c.id, sa.Text),
+                sa.literal("delete"),
+            ).where(tracks.c.id.in_(rm_ids))
+            seqs = list(
+                await s.scalars(
+                    sa.insert(change_log)
+                    .from_select(["account_id", "entity", "entity_id", "op"], del_sel)
+                    .returning(change_log.c.seq)
+                )
+            )
+            await notify(s, account_id, "sync", seq=max(seqs) if seqs else 0)
+            removed = len(rm_ids)
+        await _set_demo_enabled(s, account_id, False)
+
+    total = int(
+        await s.scalar(
+            sa.select(sa.func.count())
+            .select_from(tracks)
+            .where(tracks.c.account_id == account_id, tracks.c.deleted_at.is_(None))
+        )
+        or 0
+    )
+    return removed, total
+
+
 async def sync_demo_owners_qdrant(
     sm: async_sessionmaker[AsyncSession], q: Any, account_id: uuid.UUID
 ) -> int:
-    """Update Qdrant `tracks.owners` payload in grouped batches for cloned demo tracks."""
+    """Refresh Qdrant `tracks.owners` payload in grouped batches for all demo tracks."""
     from musix.infra.vectors import TRACKS
 
     async with sm() as s:
@@ -320,10 +432,7 @@ async def sync_demo_owners_qdrant(
         by_mf[str(r.media_file_id)].append(str(r.account_id))
 
     by_owners: dict[tuple[str, ...], list[str]] = defaultdict(list)
-    acc_s = str(account_id)
     for mf_id, own in by_mf.items():
-        if acc_s not in own:
-            continue
         by_owners[tuple(sorted(own))].append(mf_id)
 
     updated = 0

@@ -145,13 +145,17 @@
 .split>*{min-width:0}
 
 .fc{position:relative;aspect-ratio:1;perspective:1600px;cursor:pointer}
-.spin{position:absolute;inset:0;transition:transform .28s var(--spring)}
-.fcFront,.fcBack{position:absolute;inset:0;border-radius:12px;overflow:hidden;box-shadow:0 26px 60px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+.tilt{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .35s var(--spring)}
+.spin{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .74s cubic-bezier(.22,1,.36,1);will-change:transform}
+.spinFlipped{transform:rotateY(180deg)}
+.fcFront,.fcBack{position:absolute;inset:0;border-radius:12px;overflow:hidden;backface-visibility:hidden;-webkit-backface-visibility:hidden;box-shadow:0 26px 60px rgba(0,0,0,.55),0 3px 12px rgba(0,0,0,.32),inset 0 1px 0 rgba(255,255,255,.14)}
+.fcFront{transform:rotateY(0deg) translateZ(1px)}
 .fcFront img{width:100%;height:100%;object-fit:cover}
-.spin[data-side="b"] .fcFront,.spin:not([data-side="b"]) .fcBack{visibility:hidden}
-.fcBack{display:flex;flex-direction:column;justify-content:space-between;padding:clamp(16px,1.5vw,26px);background-size:cover;background-position:center}
+.fcBack{transform:rotateY(180deg) translateZ(1px);display:flex;flex-direction:column;justify-content:space-between;padding:clamp(16px,1.5vw,26px);background-size:cover;background-position:center}
 .fcBack::before{content:"";position:absolute;inset:0;background:rgba(10,10,14,.58)}
-.fcBack>*{position:relative;z-index:1}
+.fcBack>*{position:relative;z-index:1;opacity:0;transform:translateY(6px);transition:opacity .26s var(--ease-out) .28s,transform .38s var(--ease-out) .28s}
+.spinFlipped .fcBack>*{opacity:1;transform:none}
+.spin:not(.spinFlipped) .fcBack>*{transition-delay:0s;transition-duration:.14s}
 .fcBack .q{font-size:13px;color:rgba(255,255,255,.84)}
 .fact{font-family:var(--read);font-size:clamp(14.5px,1.05vw,18px);line-height:1.4;color:#fff;text-shadow:0 1px 14px rgba(8,8,11,.45)}
 .who{font-size:13px;color:rgba(255,255,255,.74)}
@@ -159,7 +163,7 @@
 .glare{position:absolute;inset:0;border-radius:12px;background:radial-gradient(circle at var(--gx,50%) var(--gy,30%),rgba(255,255,255,.13),transparent 55%);opacity:0;transition:opacity .25s var(--ease-out);pointer-events:none}
 @media (hover:hover) and (pointer:fine){
   .fc:hover .glare{opacity:1}
-  .grid4 .fc:hover .spin{transform:translateY(-6px)}
+  .grid4 .fc:hover .tilt{transform:translateY(-6px)}
 }
 
 /* HERO */

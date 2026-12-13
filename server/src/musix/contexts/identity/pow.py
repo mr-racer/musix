@@ -12,7 +12,7 @@ import secrets
 import time
 from threading import Lock
 
-DIFFICULTY = 18  # ~262k SHA-256 checks (~120-350 ms in a modern browser)
+DIFFICULTY = 15  # ~32k SHA-256 checks (~30-150 ms in a Web Worker)
 TTL_S = 300
 
 _lock = Lock()

@@ -248,12 +248,19 @@ function Login() {
 
             {error && <div className={controls.error} role="alert">{error}</div>}
 
-            <button type="submit" disabled={busy} className={css.submit}>
-              <span>{busy ? "Подожди…" : tab === "login" ? "Войти" : "Создать аккаунт"}</span>
+            <button type="submit" disabled={busy} data-busy={busy || undefined} className={css.submit}>
+              <span>{busy ? (tab === "register" ? "Создаём аккаунт…" : "Входим…") : tab === "login" ? "Войти" : "Создать аккаунт"}</span>
               <span className={css.submitRing} aria-hidden="true">
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                  <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
+                {busy ? (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className={css.btnSpin}>
+                    <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.8" />
+                    <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                ) : (
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                    <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
               </span>
             </button>
 

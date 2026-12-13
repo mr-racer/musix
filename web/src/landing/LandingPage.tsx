@@ -53,52 +53,22 @@ function FlipCardView({
   className?: string;
   style?: React.CSSProperties;
 }) {
-  const spinRef = useRef<HTMLDivElement>(null);
+  const tiltRef = useRef<HTMLDivElement>(null);
   const fcRef = useRef<HTMLDivElement>(null);
-  const prevFlipped = useRef(flipped);
-  const sideRef = useRef<"f" | "b">(flipped ? "b" : "f");
-  const busyRef = useRef(false);
-
-  useEffect(() => {
-    const sp = spinRef.current;
-    if (!sp || prevFlipped.current === flipped) return;
-    prevFlipped.current = flipped;
-    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) {
-      sideRef.current = flipped ? "b" : "f";
-      sp.dataset.side = sideRef.current;
-      return;
-    }
-    busyRef.current = true;
-    const dir = flipped ? 1 : -1;
-    const a = sp.animate([{ transform: "rotateY(0deg)" }, { transform: `rotateY(${90 * dir}deg)` }], {
-      duration: 220,
-      easing: "cubic-bezier(.4,0,1,1)",
-    });
-    a.onfinish = () => {
-      sideRef.current = flipped ? "b" : "f";
-      sp.dataset.side = sideRef.current;
-      const b = sp.animate([{ transform: `rotateY(${-90 * dir}deg)` }, { transform: "rotateY(0deg)" }], {
-        duration: 520,
-        easing: "cubic-bezier(.34,1.3,.5,1)",
-      });
-      b.onfinish = () => { busyRef.current = false; };
-    };
-  }, [flipped]);
 
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches || !matchMedia("(hover: hover) and (pointer: fine)").matches) return;
     const el = fcRef.current;
-    const sp = spinRef.current;
-    if (!el || !sp || busyRef.current) return;
+    const tl = tiltRef.current;
+    if (!el || !tl) return;
     const r = el.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width;
     const y = (e.clientY - r.top) / r.height;
     el.style.setProperty("--gx", `${x * 100}%`);
     el.style.setProperty("--gy", `${y * 100}%`);
-    sp.style.transform = `rotateX(${(0.5 - y) * 10}deg) rotateY(${(x - 0.5) * 10}deg) translateY(-4px)`;
+    tl.style.transform = `rotateX(${(0.5 - y) * 10}deg) rotateY(${(x - 0.5) * 10}deg) translateY(-4px)`;
   };
-  const onLeave = () => { if (spinRef.current) spinRef.current.style.transform = ""; };
+  const onLeave = () => { if (tiltRef.current) tiltRef.current.style.transform = ""; };
 
   return (
     <div
@@ -106,6 +76,7 @@ function FlipCardView({
       role="button"
       tabIndex={0}
       aria-label={`${card.t} — ${card.a}: перевернуть`}
+      aria-pressed={flipped}
       className={className ? `${css.fc} ${className}` : css.fc}
       style={style}
       onClick={onClick}
@@ -113,15 +84,19 @@ function FlipCardView({
       onPointerMove={onMove}
       onPointerLeave={onLeave}
     >
-      <div ref={spinRef} className={css.spin} data-side={flipped ? "b" : "f"}>
-        <div className={css.fcFront}><img src={coverUrl(card.k)} alt={`${card.t} — ${card.a}`} /></div>
-        <div className={css.fcBack} style={{ backgroundImage: `url(${bgUrl(card.k)})` }}>
-          <span className={css.q}><QuestionIcon />А вы знали?</span>
-          <p className={css.fact}>{card.f}</p>
-          <span className={css.who}><b>{card.t}</b> · {card.a}</span>
+      <div ref={tiltRef} className={css.tilt}>
+        <div className={flipped ? `${css.spin} ${css.spinFlipped}` : css.spin}>
+          <div className={css.fcFront}>
+            <img src={coverUrl(card.k)} alt={`${card.t} — ${card.a}`} />
+            <span className={css.glare} />
+          </div>
+          <div className={css.fcBack} style={{ backgroundImage: `url(${bgUrl(card.k)})` }}>
+            <span className={css.q}><QuestionIcon />А вы знали?</span>
+            <p className={css.fact}>{card.f}</p>
+            <span className={css.who}><b>{card.t}</b> · {card.a}</span>
+          </div>
         </div>
       </div>
-      <span className={css.glare} />
     </div>
   );
 }

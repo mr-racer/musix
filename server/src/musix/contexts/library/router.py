@@ -70,6 +70,25 @@ async def enable_demo_catalog(p: Auth, s: Session, request: Request) -> S.DemoCa
     return S.DemoCatalogOut(added=added, total=total, qdrant_queued=queued)
 
 
+@router.delete("/library/demo", response_model=S.DemoCatalogRemoveOut)
+async def remove_demo_catalog(p: Auth, s: Session, request: Request) -> S.DemoCatalogRemoveOut:
+    removed, total = await demo_catalog.remove_demo_from_account(s, p.account_id)
+    await s.commit()
+    queued = False
+    if removed > 0:
+        with contextlib.suppress(AlreadyEnqueued):
+            await (
+                _queue(request)
+                .configure_task(
+                    "library:sync_demo_owners",
+                    queueing_lock=f"demo:{p.account_id}",
+                )
+                .defer_async(account_id=str(p.account_id))
+            )
+            queued = True
+    return S.DemoCatalogRemoveOut(removed=removed, total=total, qdrant_queued=queued)
+
+
 @router.post("/uploads", response_model=S.UploadOut, status_code=201)
 async def start_upload(body: S.UploadIn, p: Auth, s: Session, request: Request) -> S.UploadOut:
     st = request.app.state.settings

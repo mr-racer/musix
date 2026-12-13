@@ -3,6 +3,8 @@ import { useNavigate } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import { logout, refresh, useAuth } from "../api/auth";
 import { api, ApiError, ok, type Schemas } from "../api/client";
+import { sync } from "../api/sync";
+import { num } from "../lib/format";
 import { Icon } from "../ui/icons";
 import glass from "../ui/glass.module.css";
 import { toast } from "../ui/toast";
@@ -22,9 +24,34 @@ export function Account({ me }: { me: Schemas["MeOut"] | undefined }) {
   const qc = useQueryClient();
   const link = useQuery({ queryKey: ["ym-link"], queryFn: () => ok(api.GET("/api/v2/imports/yandex")) }).data;
   const [armed, setArmed] = useState(false);
+  const [demoArmed, setDemoArmed] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
   const [pw, setPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const since = me?.listeningSince ?? me?.createdAt;
+  const demoTracks = me?.demoTracks ?? 0;
+
+  async function removeDemo() {
+    if (demoBusy) return;
+    if (!demoArmed) { setDemoArmed(true); setTimeout(() => setDemoArmed(false), 3200); return; }
+    setDemoBusy(true);
+    try {
+      await ok(api.DELETE("/api/v2/library/demo"));
+      await sync().catch(() => undefined);
+      setDemoArmed(false);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["me"] }),
+        qc.invalidateQueries({ queryKey: ["home"] }),
+        qc.invalidateQueries({ queryKey: ["library-summary"] }),
+        qc.invalidateQueries({ queryKey: ["stats"] }),
+      ]);
+      toast("Демо-треки убраны — твоя музыка осталась на месте");
+    } catch {
+      toast("Не получилось убрать демо-треки — попробуй ещё раз");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
 
   async function unlink() {
     if (!armed) { setArmed(true); setTimeout(() => setArmed(false), 3200); return; }
@@ -82,9 +109,25 @@ export function Account({ me }: { me: Schemas["MeOut"] | undefined }) {
         <div className={css.cell}>
           <span className={css.ci}><Icon name="Download" size={18} /></span>
           <span className={css.ct}><b>Мои данные</b><span>история и плейлисты · CSV и M3U</span></span>
-          <button type="button" className={css.lnk} disabled={busy} onClick={() => void exportData()}>{busy ? "Собираю…" : "Скачать"}</button>
+          <button type="button" className={css.lnk} disabled={busy} onClick={() => void exportData()}>
+            {busy && <span className={css.inlineSpin} aria-hidden />}
+            {busy ? "Собираю…" : "Скачать"}
+          </button>
         </div>
       </div>
+      {demoTracks > 0 && (
+        <div className={css.demoRow}>
+          <span className={css.ci}><Icon name="Player" size={18} /></span>
+          <span className={css.ct}>
+            <b>Демо-библиотека</b>
+            <span>{num(demoTracks)} треков в lossless · не тратит лимит 1 000 загрузок · свои треки останутся</span>
+          </span>
+          <button type="button" className={css.lnk} data-arm={demoArmed ? "" : undefined} disabled={demoBusy} onClick={() => void removeDemo()}>
+            {demoBusy && <span className={css.inlineSpin} aria-hidden />}
+            {demoBusy ? "Убираем…" : demoArmed ? "Точно убрать?" : "Убрать демо-треки"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

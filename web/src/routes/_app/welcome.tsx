@@ -7,8 +7,10 @@ import { coverUrl, HERO_CARDS } from "../../landing/data";
 import { SilkCanvas } from "../../landing/SilkCanvas";
 import { linkQuery, sourcesQuery } from "../../library/AddMusic";
 import { addFiles, trackSync, useInbox } from "../../library/inbox";
+import { useMirror } from "../../library/mirror";
 import { keyOf, type Source } from "../../library/YandexPicker";
 import { BrandMark } from "../../ui/Brand";
+import { Cover } from "../../ui/Cover";
 import { toast } from "../../ui/toast";
 import { YandexBadge } from "../../ui/YandexBadge";
 import css from "./welcome.module.css";
@@ -22,20 +24,61 @@ export const Route = createFileRoute("/_app/welcome")({
   component: Welcome,
 });
 
-function Arrow() {
+function Arrow({ busy = false }: { busy?: boolean }) {
   return (
     <span className={css.ring} aria-hidden="true">
-      <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-        <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
+      {busy ? (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" className={css.btnSpin}>
+          <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="1.85" />
+          <path d="M8 2.5A5.5 5.5 0 0 1 13.5 8" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
     </span>
   );
+}
+
+function formatEta(seconds: number): string {
+  if (seconds < 60) return `~${Math.max(10, Math.round(seconds / 5) * 5)} сек`;
+  const mins = Math.round(seconds / 60);
+  if (mins < 60) return `~${mins} мин`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `~${hrs} ч ${rem} мин` : `~${hrs} ч`;
+}
+
+function copyPlainText(text: string): Promise<boolean> {
+  if (navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
+  }
+  return Promise.resolve(fallbackCopy(text));
+}
+
+function fallbackCopy(text: string): boolean {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const okCopy = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return okCopy;
+  } catch {
+    return false;
+  }
 }
 
 function Welcome() {
   const { intent } = Route.useSearch();
   const nav = useNavigate();
   const qc = useQueryClient();
+  const mirror = useMirror();
 
   const link = useQuery(linkQuery).data;
   const linked = !!link?.linked;
@@ -43,6 +86,7 @@ function Welcome() {
   const sources = useMemo(() => (sourcesQ.data ?? []) as Source[], [sourcesQ.data]);
 
   const [session, setSession] = useState<{ id: string; code: string; url: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [step, setStep] = useState<"choose" | "importing">("choose");
   const [busyYandex, setBusyYandex] = useState(false);
@@ -51,6 +95,11 @@ function Welcome() {
   const [err, setErr] = useState("");
   const [dropOver, setDropOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const initialTrackIdsRef = useRef<Set<string>>(new Set());
+  const demoTrackIdsRef = useRef<Set<string>>(new Set());
+  const importStartedAtRef = useRef<number>(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const inbox = useInbox();
   const uploadRows = inbox.rows.filter((r) => !r.gone);
@@ -73,24 +122,43 @@ function Welcome() {
       if (!s || s.status === "pending") return;
       clearInterval(t);
       setSession(null);
+      setCopiedCode(false);
       void qc.invalidateQueries({ queryKey: ["ym-link"] });
       void qc.invalidateQueries({ queryKey: ["ym-sources"] });
     }, 3000);
     return () => clearInterval(t);
   }, [session, qc]);
 
-  // Rotate verified facts during import
+  // Rotate verified facts and tick ETA clock during import
   useEffect(() => {
     if (step !== "importing") return;
-    const t = setInterval(() => setFactIdx((i) => (i + 1) % HERO_CARDS.length), 5500);
-    return () => clearInterval(t);
+    const tFact = setInterval(() => setFactIdx((i) => (i + 1) % HERO_CARDS.length), 5500);
+    const tClock = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      clearInterval(tFact);
+      clearInterval(tClock);
+    };
   }, [step]);
+
+  async function copyCode() {
+    if (!session) return;
+    const clean = session.code.replace(/\s+/g, "");
+    const okCopy = await copyPlainText(clean);
+    if (okCopy) {
+      setCopiedCode(true);
+      toast("Код скопирован — вставь его на странице Яндекса");
+      setTimeout(() => setCopiedCode(false), 2200);
+    } else {
+      toast("Не удалось скопировать — выдели символы вручную");
+    }
+  }
 
   async function startYandexAuth() {
     setErr("");
     setBusyYandex(true);
     try {
       const a = await ok(api.POST("/api/v2/imports/yandex/auth"));
+      setCopiedCode(false);
       setSession({ id: a.sessionId, code: a.userCode, url: a.verificationUrl });
     } catch {
       setErr("Яндекс сейчас не отвечает — попробуй через минуту");
@@ -105,6 +173,10 @@ function Welcome() {
     setErr("");
     setBusyYandex(true);
     try {
+      initialTrackIdsRef.current = new Set((mirror?.tracks ?? []).map((t) => t.id));
+      importStartedAtRef.current = Date.now();
+      setNowMs(importStartedAtRef.current);
+
       const payload = chosen.map((s) => s.source);
       const total = chosen.reduce((acc, s) => acc + s.trackCount, 0);
       const res = await ok(api.POST("/api/v2/imports/yandex/import", { body: { sources: payload } }));
@@ -120,12 +192,18 @@ function Welcome() {
   async function enableDemo(goHomeAfter: boolean) {
     setErr("");
     setBusyDemo(true);
+    const beforeIds = new Set((mirror?.tracks ?? []).map((t) => t.id));
     try {
       await ok(api.POST("/api/v2/library/demo"));
       await sync().catch(() => undefined);
+      await qc.invalidateQueries({ queryKey: ["me"] });
       await qc.invalidateQueries({ queryKey: ["home"] });
       await qc.invalidateQueries({ queryKey: ["library-summary"] });
       await qc.invalidateQueries({ queryKey: ["stats"] });
+      // Track IDs added by Demo Catalog so they are never misattributed on Step 2
+      for (const t of mirror?.tracks ?? []) {
+        if (!beforeIds.has(t.id)) demoTrackIdsRef.current.add(t.id);
+      }
       setDemoReady(true);
       toast("Подключена демо-библиотека на 5 500+ треков");
       if (goHomeAfter) await nav({ to: "/", replace: true });
@@ -137,7 +215,39 @@ function Welcome() {
   }
 
   const syncProgress = inbox.sync;
-  const pct = syncProgress && syncProgress.total > 0 ? Math.min(1, syncProgress.done / syncProgress.total) : 0.12;
+  const doneCount = syncProgress?.done ?? 0;
+  const totalCount = syncProgress?.total ?? 0;
+  const finished = !!syncProgress?.finished;
+  const pctNum = totalCount > 0 ? Math.min(100, Math.round((doneCount / totalCount) * 100)) : 0;
+  const ringPct = totalCount > 0 ? (finished ? 1 : Math.max(0.06, Math.min(1, doneCount / totalCount))) : 0.08;
+  const elapsedSec = importStartedAtRef.current > 0 ? Math.max(1, (nowMs - importStartedAtRef.current) / 1000) : 0;
+  const etaLabel = useMemo(() => {
+    if (finished) return "готово — все треки добавлены в библиотеку";
+    if (!syncProgress || totalCount === 0) return "подключаемся к Яндекс Музыке…";
+    if (doneCount === 0) return "ожидаем первые треки · обычно 5–15 сек на песню";
+    const avgSec = Math.min(45, Math.max(2, elapsedSec / doneCount));
+    const remSec = Math.max(0, (totalCount - doneCount) * avgSec);
+    return remSec > 5 ? `перенесено ${pctNum}% · осталось ${formatEta(remSec)}` : "завершаем обработку последних треков…";
+  }, [finished, syncProgress, totalCount, doneCount, elapsedSec, pctNum]);
+
+  const arrivedCovers = useMemo(() => {
+    if (!mirror || step !== "importing") return { covers: [] as string[], latest: null as { title: string; artist: string } | null };
+    const fresh = mirror.tracks
+      .filter((t) => !initialTrackIdsRef.current.has(t.id) && !demoTrackIdsRef.current.has(t.id) && t.addedAt >= importStartedAtRef.current - 5000)
+      .sort((a, b) => b.addedAt - a.addedAt);
+    const seen = new Set<string>();
+    const covers: string[] = [];
+    for (const t of fresh) {
+      if (t.coverImageId && !seen.has(t.coverImageId)) {
+        seen.add(t.coverImageId);
+        covers.push(t.coverImageId);
+        if (covers.length >= 6) break;
+      }
+    }
+    const top = fresh[0];
+    return { covers, latest: top ? { title: top.title, artist: top.artist } : null };
+  }, [mirror, step]);
+
   const fact = HERO_CARDS[factIdx]!;
 
   return (
@@ -188,10 +298,11 @@ function Welcome() {
                         type="button"
                         className={css.cta}
                         disabled={busyYandex}
+                        data-busy={busyYandex || undefined}
                         onClick={() => void startYandexAuth()}
                       >
-                        <span>{session ? "Создать новый код" : busyYandex ? "Запрашиваем код…" : "Подключить Яндекс"}</span>
-                        <Arrow />
+                        <span>{busyYandex ? "Запрашиваем код…" : session ? "Создать новый код" : "Подключить Яндекс"}</span>
+                        <Arrow busy={busyYandex} />
                       </button>
                       <span className={css.limitTag}>лимит на личные загрузки · до 1 000 треков</span>
                     </div>
@@ -204,10 +315,23 @@ function Welcome() {
                           </a>{" "}
                           и введи этот код:
                         </p>
-                        <div className={css.digits}>
+                        <div className={css.digits} title="Нажми, чтобы скопировать без пробелов" onClick={() => void copyCode()}>
                           {session.code.split("").map((c, i) => (
                             <span key={i} style={{ ["--i" as string]: i }}>{c}</span>
                           ))}
+                        </div>
+                        <div className={css.codeActions}>
+                          <button
+                            type="button"
+                            className={css.copyBtn}
+                            data-copied={copiedCode || undefined}
+                            onClick={() => void copyCode()}
+                          >
+                            {copiedCode ? "✓ Скопировано" : "Скопировать код"}
+                          </button>
+                          <a href={session.url} target="_blank" rel="noreferrer" className={css.openExt}>
+                            Открыть Яндекс ↗
+                          </a>
                         </div>
                         <small style={{ color: "var(--subtle)", fontSize: 12.5 }}>
                           Окно обновится само сразу после подтверждения
@@ -252,10 +376,11 @@ function Welcome() {
                       type="button"
                       className={css.cta}
                       disabled={busyYandex || selected.size === 0}
+                      data-busy={busyYandex || undefined}
                       onClick={() => void startYandexImport()}
                     >
                       <span>{busyYandex ? "Запускаем переезд…" : "Перенести выбранное"}</span>
-                      <Arrow />
+                      <Arrow busy={busyYandex} />
                     </button>
                   </>
                 )}
@@ -273,16 +398,17 @@ function Welcome() {
                   </div>
                   <h3 className={css.sideTitle}>Начать с демо-библиотеки</h3>
                   <p className={css.copy}>
-                    5&nbsp;500+ западных треков в&nbsp;lossless (от&nbsp;Queen и&nbsp;Daft Punk до&nbsp;Billie Eilish). Играет мгновенно и&nbsp;не&nbsp;расходует лимит в&nbsp;1&nbsp;000 загрузок.
+                    5&nbsp;500+ треков в&nbsp;lossless (от&nbsp;Queen и&nbsp;Daft Punk до&nbsp;Billie Eilish). Играет сразу и&nbsp;не&nbsp;тратит лимит в&nbsp;1&nbsp;000 своих треков — когда доедет твоя музыка, демо можно убрать в&nbsp;один клик в&nbsp;Настройках → Аккаунт.
                   </p>
                   <button
                     type="button"
                     className={`${css.cta} ${intent === "demo" ? "" : css.ctaSec}`}
                     disabled={busyDemo}
+                    data-busy={busyDemo || undefined}
                     onClick={() => void enableDemo(true)}
                   >
                     <span>{demoReady ? "Открыть и слушать" : busyDemo ? "Подключаем 5 500+ треков…" : "Выбрать подборку в lossless"}</span>
-                    <Arrow />
+                    <Arrow busy={busyDemo} />
                   </button>
                 </div>
               </div>
@@ -334,31 +460,35 @@ function Welcome() {
         <main className={css.wrap}>
           <div className={css.showGrid}>
             <div>
-              <div className={css.eyebrow}>Шаг 2 из 2 · Импорт запущен</div>
+              <div className={css.eyebrow}>
+                {finished ? "Шаг 2 из 2 · Импорт завершён" : "Шаг 2 из 2 · Импорт запущен"}
+              </div>
               <div className={css.ringRow}>
                 <div className={css.ringBox}>
                   <svg viewBox="0 0 60 60">
                     <circle className={css.bgc} cx="30" cy="30" r="26" />
                     <circle
-                      className={css.fg}
+                      className={`${css.fg} ${!finished && doneCount === 0 ? css.fgIndet : ""}`}
                       cx="30"
                       cy="30"
                       r="26"
-                      style={{ strokeDashoffset: 163.4 * (1 - pct) }}
+                      style={{ strokeDashoffset: 163.4 * (1 - ringPct) }}
                     />
                   </svg>
                 </div>
                 <div>
                   <div className={css.countNum}>
-                    {syncProgress ? `${syncProgress.done} из ${syncProgress.total}` : "Готовим треки…"}
+                    {syncProgress ? `${doneCount} из ${totalCount}` : "Готовим треки…"}
                   </div>
-                  <div className={css.countSub}>импорт и анализ звука продолжаются в фоне</div>
+                  <div className={css.countSub}>{etaLabel}</div>
                 </div>
               </div>
 
-              <h1 className={css.h1}>Музыка уже едет в твой MusiX</h1>
+              <h1 className={css.h1}>
+                {finished ? "Твои треки уже в MusiX" : "Музыка уже едет в твой MusiX"}
+              </h1>
               <p className={css.copy} style={{ marginBottom: 16 }}>
-                Перенос и обработка занимают время — не жди в тишине. Пока собираются твои плейлисты, можно включить демо-библиотеку на 5 500+ песен в lossless. «Волна» учится на реальных прослушиваниях: самые точные рекомендации раскроются после первых нескольких часов.
+                Перенос и обработка занимают время — не жди в тишине. Пока собираются твои плейлисты, можно включить демо-библиотеку на 5 500+ треков в lossless (её можно убрать в любой момент в Настройках → Аккаунт). «Волна» учится на реальных прослушиваниях: самые точные рекомендации раскроются после первых нескольких часов.
               </p>
 
               <div className={css.factCard}>
@@ -367,38 +497,81 @@ function Welcome() {
                 <span className={css.factWho}><b>{fact.t}</b> · {fact.a}</span>
               </div>
 
+              {err && <div className={css.err} style={{ marginBottom: 14 }}>{err}</div>}
+
               <div className={css.rowAct}>
-                {!demoReady && (
+                {!demoReady && !finished && (
                   <button
                     type="button"
                     className={css.cta}
                     disabled={busyDemo}
+                    data-busy={busyDemo || undefined}
                     onClick={() => void enableDemo(true)}
                   >
-                    <span>{busyDemo ? "Подключаем…" : "Включить демо 5 500+ в lossless и слушать"}</span>
-                    <Arrow />
+                    <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Включить демо 5 500+ в lossless и слушать"}</span>
+                    <Arrow busy={busyDemo} />
                   </button>
                 )}
-                <Link to="/" className={`${css.cta} ${demoReady ? "" : css.ctaSec}`}>
+                <Link to="/" className={`${css.cta} ${demoReady || finished ? "" : css.ctaSec}`}>
                   <span>Открыть приложение</span>
                   <Arrow />
                 </Link>
               </div>
             </div>
 
-            <div className={css.flyStack} aria-hidden="true">
-              {HERO_CARDS.slice(0, 4).map((c, idx) => (
-                <div
-                  key={c.k}
-                  className={css.sc}
-                  style={{
-                    zIndex: 10 - idx,
-                    transform: `translate(${(idx - 1.5) * 26}px, ${Math.abs(idx - 1.5) * 14}px) rotate(${(idx - 1.5) * 7}deg) scale(${1 - idx * 0.05})`,
-                  }}
-                >
-                  <img src={coverUrl(c.k)} alt="" />
+            <div className={css.arrivedPanel}>
+              {arrivedCovers.covers.length > 0 ? (
+                <>
+                  <div className={css.realGrid}>
+                    {arrivedCovers.covers.map((cid) => (
+                      <div key={cid} className={css.realTile}>
+                        <Cover id={cid} size={180} radius={14} />
+                      </div>
+                    ))}
+                  </div>
+                  {arrivedCovers.latest && (
+                    <div className={css.latestNote}>
+                      <span>Уже в фонотеке: <b>{arrivedCovers.latest.title}</b> · {arrivedCovers.latest.artist}</span>
+                      <span className={css.statusPct}>{doneCount}/{totalCount}</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className={css.bezel}>
+                  <div className={css.statusCard}>
+                    <div className={css.statusHead}>
+                      <span className={css.statusBadge}>
+                        <span className={finished ? css.doneDot : css.liveDot} aria-hidden="true" />
+                        {finished ? "Импорт завершён" : doneCount > 0 ? "Скачиваем и индексируем треки" : "Собирается очередь треков"}
+                      </span>
+                      <span className={css.statusPct}>{doneCount > 0 || finished ? `${pctNum}%` : "в фоне"}</span>
+                    </div>
+
+                    <div className={css.barTrack}>
+                      {doneCount === 0 && !finished ? (
+                        <div className={css.barIndet} />
+                      ) : (
+                        <div className={css.barFill} style={{ width: `${finished ? 100 : Math.max(4, pctNum)}%` }} />
+                      )}
+                    </div>
+
+                    <div className={css.stepList}>
+                      <div className={`${css.stepRow} ${css.stepDone}`}>
+                        <span className={css.stepMark}>✓</span>
+                        <span>Яндекс Музыка подключена, список треков получен</span>
+                      </div>
+                      <div className={`${css.stepRow} ${finished ? css.stepDone : css.stepRun}`}>
+                        <span className={css.stepMark}>{finished ? "✓" : ""}</span>
+                        <span>{doneCount > 0 ? `Скачано ${doneCount} из ${totalCount} песен и обложек` : "Загружаются аудиофайлы и реальные обложки твоих альбомов"}</span>
+                      </div>
+                      <div className={`${css.stepRow} ${finished ? css.stepDone : doneCount > 0 ? css.stepRun : ""}`}>
+                        <span className={css.stepMark}>{finished ? "✓" : ""}</span>
+                        <span>Анализ звука для «Волны» и сбор историй о треках</span>
+                      </div>
+                    </div>
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </main>
