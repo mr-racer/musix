@@ -66,7 +66,7 @@ async def register_existing(
 
 async def finalize_upload(upload_id: str) -> str | None:
     t = await ingest.finalize_upload(
-        sessionmaker(), Path(settings().media_dir), uuid.UUID(upload_id), on_registered=media
+        sessionmaker(), settings().managed_audio_dir, uuid.UUID(upload_id), on_registered=media
     )
     return str(t) if t else None
 

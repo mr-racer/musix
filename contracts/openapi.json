@@ -3752,6 +3752,16 @@
           "role": {
             "title": "Role",
             "type": "string"
+          },
+          "trackQuota": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackQuotaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6650,6 +6660,29 @@
           "plays"
         ],
         "title": "TrackPlays",
+        "type": "object"
+      },
+      "TrackQuotaOut": {
+        "properties": {
+          "exempt": {
+            "title": "Exempt",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "used",
+          "limit",
+          "exempt"
+        ],
+        "title": "TrackQuotaOut",
         "type": "object"
       },
       "TrackSound": {

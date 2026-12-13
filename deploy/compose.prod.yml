@@ -15,6 +15,9 @@ x-server: &server
     MUSIX_DATABASE_URL: postgresql://musix:${MUSIX_PG_PASSWORD:-musix}@postgres:5432/${MUSIX_DB:-musix}
     MUSIX_QDRANT_URL: http://qdrant:6333
     MUSIX_MEDIA_DIR: /mnt/data/musix-v2-prod/media
+    MUSIX_UPLOAD_DIR: /srv/share/musix_data
+    MUSIX_MAX_TRACKS_PER_ACCOUNT: "${MUSIX_MAX_TRACKS_PER_ACCOUNT:-1000}"
+    MUSIX_MIN_FREE_GB: "${MUSIX_MIN_FREE_GB:-30}"
     MUSIX_LIBRARY_ROOTS: '["/mnt/data/music"]'
     MUSIX_ML_URL: http://ml:8002
     MUSIX_ML_CLAP_URL: http://ml-clap:8002  # CLAP on the CPU: songs get ready with the GPU `ml` off
@@ -27,6 +30,7 @@ x-server: &server
     SEARXNG_URL: http://searxng:8080
   volumes:
     - /mnt/data/musix-v2-prod/media:/mnt/data/musix-v2-prod/media
+    - /srv/share/musix_data:/srv/share/musix_data
     - /mnt/data/music:/mnt/data/music:ro
     - /mnt/data/musix-v2-prod/secrets:/var/lib/musix/secrets
 
@@ -73,13 +77,17 @@ services:
     image: musix-v2-ml:prod
     restart: unless-stopped
     # CPU until the switch (v1 holds the GPU); compose.prod.gpu.yml moves it to the GPU
-    environment: {ML_DEVICE: cpu, ML_THREADS: "6"}
+    environment:
+      ML_DEVICE: cpu
+      ML_THREADS: "6"
+      ML_MEDIA_ROOTS: "/mnt/data/music:/mnt/data/musix-v2-prod/media:/srv/share/musix_data"
     mem_limit: 10g
     volumes:
       - v1-hf-cache:/models/hf:ro
       - /mnt/data/lyrics-search/weights:/models/weights:ro
       - /mnt/data/music:/mnt/data/music:ro
       - /mnt/data/musix-v2-prod/media:/mnt/data/musix-v2-prod/media:ro
+      - /srv/share/musix_data:/srv/share/musix_data:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
       interval: 5s
@@ -96,7 +104,7 @@ services:
     environment:
       SOUND_DEVICE: cpu
       SOUND_CPU_WORKERS: "4"  # ~2.7 GB each on a six-minute track (8 took 21.6 GB)
-      ML_MEDIA_ROOTS: "/mnt/data/music:/mnt/data/musix-v2-prod/media"
+      ML_MEDIA_ROOTS: "/mnt/data/music:/mnt/data/musix-v2-prod/media:/srv/share/musix_data"
     mem_limit: 16g
     volumes:
       - /mnt/data/musix-v2-prod/sound-models:/models:ro
@@ -104,6 +112,7 @@ services:
       - /mnt/data/musix-v2-prod/sound-export:/export
       - /mnt/data/music:/mnt/data/music:ro
       - /mnt/data/musix-v2-prod/media:/mnt/data/musix-v2-prod/media:ro
+      - /srv/share/musix_data:/srv/share/musix_data:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8004/health', timeout=3)"]
       interval: 5s
@@ -115,13 +124,17 @@ services:
     image: musix-v2-ml:prod
     restart: unless-stopped
     # the default roots are dev's: prod uploads live under musix-v2-prod/media
-    environment: {ML_DEVICE: cpu, ML_THREADS: "6", ML_MEDIA_ROOTS: "/mnt/data/music:/mnt/data/musix-v2-prod/media"}
+    environment:
+      ML_DEVICE: cpu
+      ML_THREADS: "6"
+      ML_MEDIA_ROOTS: "/mnt/data/music:/mnt/data/musix-v2-prod/media:/srv/share/musix_data"
     mem_limit: 6g
     volumes:
       - v1-hf-cache:/models/hf:ro
       - /mnt/data/lyrics-search/weights:/models/weights:ro
       - /mnt/data/music:/mnt/data/music:ro
       - /mnt/data/musix-v2-prod/media:/mnt/data/musix-v2-prod/media:ro
+      - /srv/share/musix_data:/srv/share/musix_data:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8002/health', timeout=3)"]
       interval: 5s
@@ -197,6 +210,7 @@ services:
       - ./nginx/njs:/etc/nginx/njs:ro
       - /mnt/data/musix-v2-prod/secrets:/etc/nginx/secrets:ro
       - /mnt/data/musix-v2-prod/media:/mnt/data/musix-v2-prod/media:ro
+      - /srv/share/musix_data:/srv/share/musix_data:ro
       # lossless.flac in the media dir is a symlink to the original in the library
       - /mnt/data/music:/mnt/data/music:ro
     ports: ["127.0.0.1:${MUSIX_EDGE_PORT:-18090}:80"]

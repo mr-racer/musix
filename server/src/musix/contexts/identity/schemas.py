@@ -67,11 +67,18 @@ class InviteOut(Model):
     consumed: bool
 
 
+class TrackQuotaOut(Model):
+    used: int
+    limit: int
+    exempt: bool
+
+
 class MeOut(Model):
     email: str
     role: str
     created_at: dt.datetime | None
     listening_since: dt.datetime | None  # the first listen (v1's history counts)
+    track_quota: TrackQuotaOut | None = None
 
 
 class PasswordIn(Model):

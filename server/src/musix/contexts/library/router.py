@@ -52,7 +52,15 @@ async def scan(body: S.ScanIn, p: Owner, s: Session, request: Request) -> S.JobO
 
 @router.post("/uploads", response_model=S.UploadOut, status_code=201)
 async def start_upload(body: S.UploadIn, p: Auth, s: Session, request: Request) -> S.UploadOut:
-    out, existing = await service.start_upload(s, p.account_id, body)
+    st = request.app.state.settings
+    out, existing = await service.start_upload(
+        s,
+        p.account_id,
+        body,
+        upload_dir=st.managed_audio_dir,
+        max_tracks=st.max_tracks_per_account,
+        min_free_gb=st.min_free_gb,
+    )
     if existing:
         await (
             _queue(request)
@@ -100,7 +108,7 @@ async def upload_chunk(
 ) -> S.UploadOut:
     out = await service.append_chunk(
         s,
-        Path(request.app.state.settings.media_dir),
+        request.app.state.settings.managed_audio_dir,
         p.account_id,
         upload_id,
         upload_offset,

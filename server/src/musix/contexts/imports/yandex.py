@@ -38,7 +38,7 @@ from musix.contexts.imports.models import (
     yandex_playlist_tracks,
     yandex_playlists,
 )
-from musix.contexts.library import ingest
+from musix.contexts.library import ingest, quota
 from musix.contexts.library.models import media_files, songs, tracks
 from musix.contexts.library.slug import song_key
 from musix.contexts.playlists import fractional
@@ -589,6 +589,10 @@ async def run_import(
     selected: list[Any],
     on_registered: Any = None,
     only: list[str] | None = None,
+    *,
+    upload_dir: Path | None = None,
+    max_tracks: int = 1000,
+    min_free_gb: int = 30,
 ) -> dict[str, Any]:
     """Brings the sources' tracks into the library and into one MusiX playlist per source.
 
@@ -598,7 +602,19 @@ async def run_import(
     again in the same run (`PASSES`), so a press brings everything Yandex gives. The job
     always ends with `done` or `error`, so the progress bar never hangs."""
     try:
-        return await _run(sm, fernet, media_dir, account_id, job, selected, on_registered, only)
+        return await _run(
+            sm,
+            fernet,
+            media_dir,
+            account_id,
+            job,
+            selected,
+            on_registered,
+            only,
+            upload_dir=upload_dir,
+            max_tracks=max_tracks,
+            min_free_gb=min_free_gb,
+        )
     except Exception as e:
         log.exception("[yandex] import %s failed", job)
         async with sm() as s:
@@ -616,6 +632,10 @@ async def _run(
     selected: list[Any],
     on_registered: Any,
     only: list[str] | None,
+    *,
+    upload_dir: Path | None = None,
+    max_tracks: int = 1000,
+    min_free_gb: int = 30,
 ) -> dict[str, Any]:
     from musix.yandex import downloader, playlists
 
@@ -645,13 +665,16 @@ async def _run(
             in ("new", "failed")  # a top-up: no resurrection, no futile retries
         )
     ]
+    audio_dir = upload_dir or media_dir
     throttle = _BucketThrottle(sm, asyncio.get_running_loop())
-    tmp = media_dir / "yandex-tmp" / str(account_id) / job.replace(":", "-")
+    tmp = audio_dir / "yandex-tmp" / str(account_id) / job.replace(":", "-")
     report: dict[str, Any] = {
         "total": len(todo),
         "downloaded": 0,
         "already": sum(1 for x in st.values() if x["state"] == "imported"),
         "skipped": [],
+        "skipped_limit": 0,
+        "limit_reached": False,
         "playlists": [],
     }
 
@@ -729,7 +752,7 @@ async def _run(
                     return True
                 skip(t, artist, res.get("reason"))
                 return False
-            mf, tid = await store(sm, media_dir, account_id, Path(res["path"]), on_registered)
+            mf, tid = await store(sm, audio_dir, account_id, Path(res["path"]), on_registered)
             if tid is None:
                 await record(ytid, "failed", "the file could not be read", mf)
                 skip(t, artist, "the file could not be read")
@@ -756,10 +779,26 @@ async def _run(
                 await asyncio.sleep(pause)
             again: list[Any] = []
             streak = 0
-            for t in pending:
-                if (await asyncio.to_thread(shutil.disk_usage, media_dir)).free < MIN_FREE:
+            for idx, t in enumerate(pending):
+                async with sm() as s:
+                    q = await quota.check_quota(s, account_id, max_tracks)
+                if not q.exempt and q.remaining is not None and q.remaining <= 0:
+                    report["limit_reached"] = True
+                    report["stopped"] = "account track limit"
+                    report["skipped_limit"] = len(pending) - idx
+                    log.info("[yandex] import %s stopped: track limit %d reached", job, q.limit)
+                    break
+                ok_space, _ = await asyncio.to_thread(
+                    quota.check_free_space, audio_dir, min_free_gb
+                )
+                if not ok_space:
                     report["stopped"] = "disk full"
-                    log.warning("[yandex] import %s stopped: under 3 GB free", job)
+                    log.warning(
+                        "[yandex] import %s stopped: under %d GB free on %s",
+                        job,
+                        min_free_gb,
+                        audio_dir,
+                    )
                     break
                 if await one(t, last=n == len(PASSES) - 1):
                     again.append(t)
@@ -785,6 +824,17 @@ async def _run(
                 continue  # nothing of it is here: no empty playlist
             pid, added = await _place(s, account_id, key, title, present)
             report["playlists"].append({"source": key, "playlist_id": str(pid), "added": added})
-        await notify(s, account_id, "job", job=job, done=len(todo), total=len(todo), state="done")
+        await notify(
+            s,
+            account_id,
+            "job",
+            job=job,
+            done=len(todo),
+            total=len(todo),
+            state="done",
+            limit_reached=bool(report.get("limit_reached")),
+            downloaded=report["downloaded"],
+            skipped_limit=report["skipped_limit"],
+        )
         await s.commit()
     return report

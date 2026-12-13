@@ -79,8 +79,10 @@ async def logout(p: Auth, s: Session) -> Response:
 
 
 @router.get("/me", response_model=S.MeOut)
-async def me(p: Auth, s: Session) -> S.MeOut:
-    return await service.me(s, p.account_id)
+async def me(p: Auth, s: Session, request: Request) -> S.MeOut:
+    return await service.me(
+        s, p.account_id, max_tracks=request.app.state.settings.max_tracks_per_account
+    )
 
 
 @router.post("/auth/password", status_code=204, responses={403: {}})

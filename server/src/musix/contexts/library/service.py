@@ -20,13 +20,20 @@ from musix.contexts.library.models import (
     tracks,
     uploads,
 )
-from musix.errors import Conflict, Invalid, NotFound
+from musix.contexts.library.quota import check_free_space, check_quota
+from musix.errors import Conflict, Forbidden, Invalid, NotFound, StorageFull
 
 MAX_CHUNK = 16 * 1024 * 1024
 
 
 async def start_upload(
-    s: AsyncSession, account_id: uuid.UUID, body: S.UploadIn
+    s: AsyncSession,
+    account_id: uuid.UUID,
+    body: S.UploadIn,
+    *,
+    upload_dir: Path | None = None,
+    max_tracks: int = 1000,
+    min_free_gb: int = 30,
 ) -> tuple[S.UploadOut, uuid.UUID | None]:
     """Returns the upload and, when the content is already on the server but not in this
     account, the media file to register for it (the transfer is skipped entirely; the upload
@@ -46,6 +53,22 @@ async def start_upload(
         )
         if own:  # already in this library: nothing to do
             return S.UploadOut(exists=True, state="done", track_id=own), None
+    q = await check_quota(s, account_id, max_tracks)
+    if not q.exempt and q.remaining is not None and q.remaining <= 0:
+        raise Forbidden(
+            f"Достигнут лимит аккаунта: {q.limit} песен",
+            code="track_limit_reached",
+            used=q.used,
+            limit=q.limit,
+        )
+    if not known and upload_dir is not None:
+        ok_space, free_bytes = await asyncio.to_thread(check_free_space, upload_dir, min_free_gb)
+        if not ok_space:
+            raise StorageFull(
+                "На сервере закончилось место для загрузок",
+                code="storage_full",
+                free_bytes=free_bytes,
+            )
     uid = await s.scalar(
         sa.insert(uploads)
         .values(

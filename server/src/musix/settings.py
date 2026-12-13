@@ -13,6 +13,7 @@ source of truth:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Literal
 
 from pydantic import SecretStr, field_validator
@@ -36,6 +37,9 @@ class Settings(BaseSettings):
     otlp_endpoint: str | None = None
     secrets_dir: str = "/var/lib/musix/secrets"
     media_dir: str = "/mnt/data/musix-v2-media"
+    upload_dir: str | None = None  # MUSIX_UPLOAD_DIR: defaults to media_dir
+    max_tracks_per_account: int = 1000  # 0 = unlimited; owner/admin are exempt
+    min_free_gb: int = 30
     public_base_url: str = "http://127.0.0.1:18080"
     rendition_budget_gb: int = 150
     library_roots: list[str] = ["/mnt/data/music"]  # the only folders /library/scan may walk
@@ -65,3 +69,7 @@ class Settings(BaseSettings):
     @property
     def sqlalchemy_sync_url(self) -> str:
         return _SCHEME.sub("postgresql+psycopg://", self.database_url, count=1)
+
+    @property
+    def managed_audio_dir(self) -> Path:
+        return Path(self.upload_dir or self.media_dir)

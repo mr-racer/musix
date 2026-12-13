@@ -55,6 +55,10 @@ class RateLimited(DomainError):
     status, title = 429, "Too many requests"
 
 
+class StorageFull(DomainError):
+    status, title = 507, "Insufficient storage"
+
+
 def problem(
     status: int,
     title: str,

@@ -19,15 +19,19 @@ async def yandex_import(
     fernet = secrets.fernet_only(settings().secrets_dir)
     if fernet is None:
         raise RuntimeError("no Fernet key: the worker needs the secrets volume")
+    s = settings()
     return await yandex.run_import(
         sessionmaker(),
         fernet,
-        Path(settings().media_dir),
+        Path(s.media_dir),
         uuid.UUID(account_id),
         job,
         sources,
         on_registered=media,
         only=tracks,
+        upload_dir=s.managed_audio_dir,
+        max_tracks=s.max_tracks_per_account,
+        min_free_gb=s.min_free_gb,
     )
 
 
