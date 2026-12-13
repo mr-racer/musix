@@ -1,8 +1,8 @@
 import hashlib
 import hmac
-import mimetypes
 import time
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request
@@ -86,6 +86,23 @@ def _check(request: Request, e: int, sig: str) -> None:
         raise Unauthorized("bad or expired audio signature")
 
 
+AUDIO_MIME = {
+    ".flac": "audio/flac",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".alac": "audio/mp4",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/opus",
+    ".wav": "audio/wav",
+    ".aif": "audio/aiff",
+    ".aiff": "audio/aiff",
+    ".wv": "audio/wavpack",
+    ".ape": "audio/x-ape",
+    ".wma": "audio/x-ms-wma",
+}
+
+
 async def _serve(
     s: Any, account_id: uuid.UUID, round_id: uuid.UUID, option_id: str | None
 ) -> FileResponse:
@@ -93,9 +110,15 @@ async def _serve(
         path = await service.round_audio(s, account_id, round_id, option_id)
     except RoundNotFound as e:
         raise NotFound("round") from e
+    media_type = AUDIO_MIME.get(Path(path).suffix.lower(), "application/octet-stream")
     # no filename: "Artist - Title.flac" in Content-Disposition would give the answer away (v1)
     return FileResponse(
-        path, media_type=mimetypes.guess_type(path)[0] or "application/octet-stream"
+        path,
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+        },
     )
 
 

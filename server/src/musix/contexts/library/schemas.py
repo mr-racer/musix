@@ -18,7 +18,7 @@ class JobOut(Model):
 
 class UploadIn(Model):
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    size: JsonInt = Field(gt=0, le=2 * 1024**3)
+    size: JsonInt = Field(gt=0, le=500 * 1024**2)
     filename: str = Field(min_length=1, max_length=255)
 
 

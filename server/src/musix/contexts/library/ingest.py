@@ -49,10 +49,39 @@ AUDIO_EXT = {
     ".ogg",
     ".opus",
     ".wav",
+    ".aif",
     ".aiff",
     ".wv",
     ".ape",
     ".wma",
+}
+CONTAINER_EXT = {
+    "flac": ".flac",
+    "mp3": ".mp3",
+    "aac": ".aac",
+    "ogg": ".ogg",
+    "wav": ".wav",
+    "aiff": ".aiff",
+    "wv": ".wv",
+    "ape": ".ape",
+    "asf": ".wma",
+    "mov,mp4,m4a,3gp,3g2,mj2": ".m4a",
+    "m4a": ".m4a",
+    "mp4": ".m4a",
+}
+FORBIDDEN_FORMATS = {
+    "hls",
+    "applehttp",
+    "concat",
+    "tty",
+    "image2",
+    "image2pipe",
+    "pipe",
+    "mpjpeg",
+    "subrip",
+    "webvtt",
+    "srt",
+    "ass",
 }
 SM = async_sessionmaker[AsyncSession]
 
@@ -70,6 +99,8 @@ async def ffprobe(path: Path) -> dict[str, Any]:
         "ffprobe",
         "-v",
         "quiet",
+        "-protocol_whitelist",
+        "file",
         "-print_format",
         "json",
         "-show_format",
@@ -82,6 +113,48 @@ async def ffprobe(path: Path) -> dict[str, Any]:
     if proc.returncode != 0:
         raise ValueError(f"ffprobe failed on {path.name}")
     return dict(json.loads(out))
+
+
+def validate_audio_probe(p: dict[str, Any]) -> str:
+    """Validate that an uploaded file is a supported audio container without real video
+    streams (embedded cover art with attached_pic=1 is allowed), and return its canonical
+    extension — never trusting the client filename."""
+    streams = p.get("streams") or []
+    audio_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if audio_stream is None:
+        raise ValueError("no audio stream")
+    for s in streams:
+        if s.get("codec_type") == "video" and not (s.get("disposition") or {}).get("attached_pic"):
+            raise ValueError("video stream not allowed")
+    fmt_name = str((p.get("format") or {}).get("format_name") or "").lower().strip()
+    tokens = {t.strip() for t in fmt_name.split(",") if t.strip()}
+    if not tokens or (tokens & FORBIDDEN_FORMATS):
+        raise ValueError(f"forbidden container: {fmt_name}")
+    ext = CONTAINER_EXT.get(fmt_name)
+    if ext is None:
+        raise ValueError(f"unsupported audio container: {fmt_name}")
+    if ext == ".ogg" and str(audio_stream.get("codec_name") or "").lower() == "opus":
+        return ".opus"
+    return ext
+
+
+def cleanup_stale_parts(media_dir: Path, max_age_s: float = 86400) -> int:
+    """Delete leftover `.part` upload files older than `max_age_s`."""
+    import time
+
+    up_dir = media_dir / "uploads"
+    if not up_dir.exists():
+        return 0
+    cutoff = time.time() - max_age_s
+    removed = 0
+    for p in up_dir.glob("*.part"):
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+                removed += 1
+        except OSError:
+            pass
+    return removed
 
 
 def probe_fields(p: dict[str, Any]) -> dict[str, Any]:
@@ -479,6 +552,7 @@ async def finalize_upload(
     part = media_dir / "uploads" / f"{upload_id}.part"
     got = await asyncio.to_thread(sha256_file, part)
     if got != up.sha256:
+        await asyncio.to_thread(part.unlink, True)
         async with sm() as s:
             await s.execute(
                 sa.update(uploads)
@@ -486,14 +560,36 @@ async def finalize_upload(
                 .values(state="failed", error="sha256 mismatch", updated_at=sa.func.now())
             )
             await s.commit()
-        return None  # the part is kept: the client can resend from its own copy
-    ext = Path(up.filename).suffix.lower() or ".bin"
+        return None
+    try:
+        probe = await ffprobe(part)
+        ext = validate_audio_probe(probe)
+    except (ValueError, TimeoutError, OSError) as e:
+        await asyncio.to_thread(part.unlink, True)
+        async with sm() as s:
+            await s.execute(
+                sa.update(uploads)
+                .where(uploads.c.id == upload_id)
+                .values(state="failed", error="unreadable", updated_at=sa.func.now())
+            )
+            await s.commit()
+        log.warning("upload_rejected", upload_id=str(upload_id), error=str(e))
+        return None
     dest = media_dir / got[:2] / f"{got}{ext}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(shutil.move, str(part), str(dest))
     track = await ingest_file(
         sm, up.account_id, dest, storage="managed", on_registered=on_registered, name=up.filename
     )
+    if track is None:
+        async with sm() as s:
+            alive = await s.scalar(
+                sa.select(media_files.c.id).where(
+                    media_files.c.sha256 == got, media_files.c.state != "failed"
+                )
+            )
+        if alive is None:
+            await asyncio.to_thread(dest.unlink, True)
     async with sm() as s:
         await s.execute(
             sa.update(uploads)

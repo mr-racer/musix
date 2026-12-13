@@ -29,6 +29,8 @@ async def extract_cover(src: Path) -> bytes | None:
         "-nostdin",
         "-v",
         "error",
+        "-protocol_whitelist",
+        "file",
         "-i",
         str(src),
         "-map",
@@ -127,10 +129,14 @@ async def process_media(
                 )
             ).all()
         )
+    from musix.contexts.library.ingest import AUDIO_EXT
+
     src = Path(mf.path)
+    ext = src.suffix.lower()
+    if ext not in AUDIO_EXT:
+        raise ValueError(f"refusing unsafe media extension {ext!r} for {src}")
     tdir = audio.tier_dir(media_dir, mf.sha256)
     await asyncio.to_thread(tdir.mkdir, parents=True, exist_ok=True)
-    ext = src.suffix.lower() or ".bin"
     link = tdir / f"lossless{ext}"
     if not await asyncio.to_thread(os.path.lexists, link):
         await asyncio.to_thread(os.symlink, await asyncio.to_thread(src.resolve), link)
