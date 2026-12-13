@@ -44,3 +44,4 @@
 .say:hover, .say[aria-selected="true"] { background: rgba(var(--mx-ink-rgb),0.07); color: var(--mx-text); }
 .empty { margin: 0; padding: 14px 12px; font: italic 400 15px/1.5 var(--mx-font-text); color: var(--mx-text-muted); }
 @media (prefers-reduced-motion: reduce) { .pop { animation: none; } .thumb { transition-duration: 0.01s; } }
+@media (pointer: coarse), (max-width: 760px) { .kbd { display: none; } }

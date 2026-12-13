@@ -1,11 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError, ok } from "../../api/client";
 import { statsQuery, summaryQuery } from "../../api/queries";
+import { sync } from "../../api/sync";
+import { num } from "../../lib/format";
 import { image } from "../../lib/images";
 import { morph } from "../../lib/pageMotion";
 import { usePlayer } from "../../player/engine";
 import { Icon } from "../../ui/icons";
+import { toast } from "../../ui/toast";
+import { YandexBadge } from "../../ui/YandexBadge";
 import { DayBand } from "../../library/DayBand";
 import { Lists } from "../../library/Lists";
 import { mirrorReady, useMirror } from "../../library/mirror";
@@ -17,6 +22,7 @@ import { Stats } from "../../library/Stats";
 import { Wall } from "../../library/Wall";
 import { AddMusic, DropPanel, useDrop } from "../../library/AddMusic";
 import addCss from "../../library/add.module.css";
+import emptyCss from "../../home/EmptyCatalog.module.css";
 import yCss from "../../library/yandex.module.css";
 import css from "../../library/library.module.css";
 import glass from "../../ui/glass.module.css";
@@ -89,10 +95,32 @@ function Library() {
     return () => { delete root.dataset.libFocus; };
   }, [yandex, over]);
   const set = (p: { tab?: Tab; sort?: string; view?: View }) => void nav({ search: (s) => ({ ...s, ...p }), replace: true, resetScroll: false });
+  const qc = useQueryClient();
   const summary = useQuery({ ...summaryQuery, refetchOnMount: false }).data; // the loader refreshes it
   const mirror = useMirror();
+  const emptyLib = mirror !== undefined && mirror.tracks.length === 0;
   const [sealedOnly, setSealedOnly] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [busyDemo, setBusyDemo] = useState(false);
+
+  async function enableDemo() {
+    if (busyDemo) return;
+    setBusyDemo(true);
+    try {
+      const res = await ok(api.POST("/api/v2/library/demo"));
+      await sync();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["home"] }),
+        qc.invalidateQueries({ queryKey: ["library-summary"] }),
+        qc.invalidateQueries({ queryKey: ["stats"] }),
+      ]);
+      toast(res.added > 0 ? `Демо-библиотека подключена: ${num(res.total)} треков в lossless` : "Демо-библиотека уже подключена");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Не удалось подключить демо-библиотеку");
+    } finally {
+      setBusyDemo(false);
+    }
+  }
   // no browser scrollbar here: the rail of groups at the right is the page's scrollbar (the owner)
   useEffect(() => {
     document.documentElement.dataset.bare = "";
@@ -151,47 +179,80 @@ function Library() {
     <div className={css.page} style={{ ["--acc" as string]: acc }}>
       <div ref={barEl} className={css.bar} data-bar data-searching={searching ? "" : undefined}>
         <span className={css.ttl}>Библиотека</span>
-        <div ref={tabsEl} className={css.tabs} data-tabs role="group" aria-label="Раздел">
-          {TABS.map((t) => (
-            <button key={t} type="button" className={css.tab} aria-pressed={t === tab} onClick={() => changeTab(t)}>
-              {T[t][0]}{T[t][1] != null && <small>{T[t][1]}</small>}
-            </button>
-          ))}
-          <span className={css.ul} data-ul />
-        </div>
+        {!emptyLib && (
+          <div ref={tabsEl} className={css.tabs} data-tabs role="group" aria-label="Раздел">
+            {TABS.map((t) => (
+              <button key={t} type="button" className={css.tab} aria-pressed={t === tab} onClick={() => changeTab(t)}>
+                {T[t][0]}{T[t][1] != null && <small>{T[t][1]}</small>}
+              </button>
+            ))}
+            <span className={css.ul} data-ul />
+          </div>
+        )}
         <span className={css.grow} />
         <div className={css.tools}>
-          {(tab === "albums" || tab === "artists") && (
+          {!emptyLib && (tab === "albums" || tab === "artists") && (
             <SortPill name={sortName} options={tab === "albums" ? ALBUM_SORTS : ARTIST_SORTS} current={sortKeyNow}
               pick={(k) => void nav({ search: (s) => ({ ...s, sort: k === "plays" ? undefined : k }), replace: true, resetScroll: true })} />
           )}
-          {tab === "albums" && (
+          {!emptyLib && tab === "albums" && (
             <button type="button" className={css.chip} data-tool aria-pressed={sealedOnly} title="Не распечатаны: альбомы, которые ты ещё не слушал"
               onClick={() => morph("regroup", () => { setSealedOnly((v) => !v); window.scrollTo(0, 0); })}>
               <span className={css.wrap} /><span className={css.chipLbl}>Не распечатаны</span><small>{sealedCount}</small>
             </button>
           )}
-          {(tab === "albums" || tab === "artists") && (
+          {!emptyLib && (tab === "albums" || tab === "artists") && (
             <div ref={viewsEl} className={css.views} data-tool role="group" aria-label="Вид">
               <span className={css.thumb} data-thumb />
               <button type="button" aria-pressed={view === "grid"} aria-label="Плиткой" onClick={() => set({ view: undefined })}><Icon name="Grid" size={16} /></button>
               <button type="button" aria-pressed={view === "rows"} aria-label="Строками" onClick={() => set({ view: "rows" })}><Icon name="List" size={16} /></button>
             </div>
           )}
-          <SearchButton onSearching={setSearching} />
+          {!emptyLib && <SearchButton onSearching={setSearching} />}
           <span className={addCss.wrap} data-tool><AddMusic onYandex={openYandex} drop={over} startOpen={add === "files"} /></span>
         </div>
       </div>
 
-      {tab === "albums" && (
-        <Wall key={`a-${aSort}-${lens}-${sealedOnly}-${view}`} kind="album" sections={albumSecs} view={view} mx={maxA}
-          top={!sealedOnly ? <DayBand pick={summary?.dayPick ?? null} albums={albumById} /> : null}
-          otherOf={(a) => (aSort === "genre" && lens !== "sound" ? clusters.get(a.cluster ?? -1) ?? "—" : a.genre)} />
+      {emptyLib ? (
+        <section className={emptyCss.wrap} aria-label="Пустая библиотека">
+          <div className={emptyCss.bezel}>
+            <div className={emptyCss.card}>
+              <div className={emptyCss.eyebrow}><span className={emptyCss.dot} aria-hidden /> Фонотека пуста</div>
+              <h1 className={emptyCss.title}>Здесь появятся твои альбомы и артисты</h1>
+              <p className={emptyCss.lede}>
+                Перенеси медиатеку из Яндекс Музыки без пароля или подключи демо-библиотеку на 5 500+ треков в lossless — сразу можно слушать и крутить волну.
+                <span className={emptyCss.desktopOnly}>{" "}Новые аудиофайлы с компьютера всегда можно загрузить через «+» в правом верхнем углу или просто перетащив их в это окно.</span>
+              </p>
+              <div className={emptyCss.actions}>
+                <button type="button" className={emptyCss.primary} disabled={busyDemo} onClick={() => void enableDemo()}>
+                  <span>{busyDemo ? "Подключаем треки..." : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
+                  <span className={emptyCss.ring} aria-hidden>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                      <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </button>
+                <button type="button" className={emptyCss.secondary} onClick={openYandex}>
+                  <YandexBadge size={18} />
+                  <span>Перенести из Яндекса</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <>
+          {tab === "albums" && (
+            <Wall key={`a-${aSort}-${lens}-${sealedOnly}-${view}`} kind="album" sections={albumSecs} view={view} mx={maxA}
+              top={!sealedOnly ? <DayBand pick={summary?.dayPick ?? null} albums={albumById} /> : null}
+              otherOf={(a) => (aSort === "genre" && lens !== "sound" ? clusters.get(a.cluster ?? -1) ?? "—" : a.genre)} />
+          )}
+          {tab === "albums" && sealedOnly && !albumSecs.length && <p className={css.empty}>Всё распечатано: каждый альбом ты уже слушал.</p>}
+          {tab === "artists" && <Wall key={`r-${rSort}-${view}`} kind="artist" sections={artistSecs} view={view} mx={maxR} />}
+          {tab === "playlists" && <Lists />}
+          {tab === "stats" && <Stats />}
+        </>
       )}
-      {tab === "albums" && sealedOnly && !albumSecs.length && <p className={css.empty}>Всё распечатано: каждый альбом ты уже слушал.</p>}
-      {tab === "artists" && <Wall key={`r-${rSort}-${view}`} kind="artist" sections={artistSecs} view={view} mx={maxR} />}
-      {tab === "playlists" && <Lists />}
-      {tab === "stats" && <Stats />}
       <div className={css.veil} aria-hidden />
       {yandex && <Suspense fallback={<div className={yCss.scrim} onClick={closeYandex} aria-hidden />}><YandexWindow onClose={closeYandex} /></Suspense>}
       {over && <><div className={yCss.scrimDrop} aria-hidden /><DropPanel panel={dropPanel} /></>}

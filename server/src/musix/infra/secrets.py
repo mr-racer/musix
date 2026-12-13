@@ -25,6 +25,17 @@ class Secrets:
     media_hmac: bytes
     fernet: Fernet
 
+    @property
+    def pow_key(self) -> bytes:
+        import hashlib
+
+        raw = self.jwt_private.private_bytes(
+            serialization.Encoding.Raw,
+            serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        )
+        return hashlib.sha256(b"musix-pow-v1:" + raw).digest()
+
 
 def _write(path: Path, data: bytes, mode: int = 0o600) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)

@@ -29,11 +29,19 @@ class LoginIn(Model):
     device: DeviceIn
 
 
+class ChallengeOut(Model):
+    token: str
+    difficulty: int
+    expires_in: int
+
+
 class RegisterIn(Model):
     email: str = EMAIL
     password: str = Field(min_length=8, max_length=256)
     device: DeviceIn
-    invite_code: str = Field(min_length=1, max_length=64)
+    invite_code: str | None = Field(default=None, min_length=1, max_length=64)
+    pow_token: str | None = Field(default=None, max_length=256)
+    pow_nonce: str | None = Field(default=None, max_length=64)
 
 
 class RefreshIn(Model):

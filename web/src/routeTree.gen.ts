@@ -9,10 +9,10 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as IndexRouteImport } from './routes/index'
 import { Route as AppRouteImport } from './routes/_app'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as SetupRouteImport } from './routes/setup'
-import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppAssistantRouteImport } from './routes/_app/assistant'
 import { Route as AppImportRouteImport } from './routes/_app/import'
@@ -21,6 +21,7 @@ import { Route as AppPlayerRouteImport } from './routes/_app/player'
 import { Route as AppSearchRouteImport } from './routes/_app/search'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppUploadRouteImport } from './routes/_app/upload'
+import { Route as AppWelcomeRouteImport } from './routes/_app/welcome'
 import { Route as AppAdminIndexRouteImport } from './routes/_app/admin/index'
 import { Route as AppAdminAiRouteImport } from './routes/_app/admin/ai'
 import { Route as AppAdminInstanceRouteImport } from './routes/_app/admin/instance'
@@ -31,6 +32,11 @@ import { Route as AppAlbumIdRouteImport } from './routes/_app/album.$id'
 import { Route as AppArtistIdRouteImport } from './routes/_app/artist.$id'
 import { Route as AppPlaylistIdRouteImport } from './routes/_app/playlist.$id'
 
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AppRoute = AppRouteImport.update({
   id: '/_app',
   getParentRoute: () => rootRouteImport,
@@ -44,11 +50,6 @@ const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
   getParentRoute: () => rootRouteImport,
-} as any)
-const AppIndexRoute = AppIndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => AppRoute,
 } as any)
 const AppAdminRoute = AppAdminRouteImport.update({
   id: '/admin',
@@ -88,6 +89,11 @@ const AppSettingsRoute = AppSettingsRouteImport.update({
 const AppUploadRoute = AppUploadRouteImport.update({
   id: '/upload',
   path: '/upload',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppWelcomeRoute = AppWelcomeRouteImport.update({
+  id: '/welcome',
+  path: '/welcome',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAdminIndexRoute = AppAdminIndexRouteImport.update({
@@ -137,7 +143,7 @@ const AppPlaylistIdRoute = AppPlaylistIdRouteImport.update({
 } as any)
 
 export interface FileRoutesByFullPath {
-  '/': typeof AppIndexRoute
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
   '/admin': typeof AppAdminRouteWithChildren
@@ -148,6 +154,7 @@ export interface FileRoutesByFullPath {
   '/search': typeof AppSearchRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
+  '/welcome': typeof AppWelcomeRoute
   '/admin/ai': typeof AppAdminAiRoute
   '/admin/instance': typeof AppAdminInstanceRoute
   '/admin/library': typeof AppAdminLibraryRoute
@@ -159,6 +166,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AppAdminIndexRoute
 }
 export interface FileRoutesByTo {
+  '/': typeof IndexRoute
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
   '/assistant': typeof AppAssistantRoute
@@ -168,7 +176,7 @@ export interface FileRoutesByTo {
   '/search': typeof AppSearchRoute
   '/settings': typeof AppSettingsRoute
   '/upload': typeof AppUploadRoute
-  '/': typeof AppIndexRoute
+  '/welcome': typeof AppWelcomeRoute
   '/admin/ai': typeof AppAdminAiRoute
   '/admin/instance': typeof AppAdminInstanceRoute
   '/admin/library': typeof AppAdminLibraryRoute
@@ -181,6 +189,7 @@ export interface FileRoutesByTo {
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/': typeof IndexRoute
   '/_app': typeof AppRouteWithChildren
   '/login': typeof LoginRoute
   '/setup': typeof SetupRoute
@@ -192,7 +201,7 @@ export interface FileRoutesById {
   '/_app/search': typeof AppSearchRoute
   '/_app/settings': typeof AppSettingsRoute
   '/_app/upload': typeof AppUploadRoute
-  '/_app/': typeof AppIndexRoute
+  '/_app/welcome': typeof AppWelcomeRoute
   '/_app/admin/ai': typeof AppAdminAiRoute
   '/_app/admin/instance': typeof AppAdminInstanceRoute
   '/_app/admin/library': typeof AppAdminLibraryRoute
@@ -217,6 +226,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/upload'
+    | '/welcome'
     | '/admin/ai'
     | '/admin/instance'
     | '/admin/library'
@@ -228,6 +238,7 @@ export interface FileRouteTypes {
     | '/admin/'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/'
     | '/login'
     | '/setup'
     | '/assistant'
@@ -237,7 +248,7 @@ export interface FileRouteTypes {
     | '/search'
     | '/settings'
     | '/upload'
-    | '/'
+    | '/welcome'
     | '/admin/ai'
     | '/admin/instance'
     | '/admin/library'
@@ -249,6 +260,7 @@ export interface FileRouteTypes {
     | '/admin'
   id:
     | '__root__'
+    | '/'
     | '/_app'
     | '/login'
     | '/setup'
@@ -260,7 +272,7 @@ export interface FileRouteTypes {
     | '/_app/search'
     | '/_app/settings'
     | '/_app/upload'
-    | '/_app/'
+    | '/_app/welcome'
     | '/_app/admin/ai'
     | '/_app/admin/instance'
     | '/_app/admin/library'
@@ -273,6 +285,7 @@ export interface FileRouteTypes {
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  IndexRoute: typeof IndexRoute
   AppRoute: typeof AppRouteWithChildren
   LoginRoute: typeof LoginRoute
   SetupRoute: typeof SetupRoute
@@ -280,6 +293,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_app': {
       id: '/_app'
       path: ''
@@ -300,13 +320,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_app/': {
-      id: '/_app/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof AppIndexRouteImport
-      parentRoute: typeof AppRoute
     }
     '/_app/admin': {
       id: '/_app/admin'
@@ -362,6 +375,13 @@ declare module '@tanstack/react-router' {
       path: '/upload'
       fullPath: '/upload'
       preLoaderRoute: typeof AppUploadRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/welcome': {
+      id: '/_app/welcome'
+      path: '/welcome'
+      fullPath: '/welcome'
+      preLoaderRoute: typeof AppWelcomeRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/': {
@@ -461,7 +481,7 @@ interface AppRouteChildren {
   AppSearchRoute: typeof AppSearchRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppUploadRoute: typeof AppUploadRoute
-  AppIndexRoute: typeof AppIndexRoute
+  AppWelcomeRoute: typeof AppWelcomeRoute
   AppAlbumIdRoute: typeof AppAlbumIdRoute
   AppArtistIdRoute: typeof AppArtistIdRoute
   AppPlaylistIdRoute: typeof AppPlaylistIdRoute
@@ -476,7 +496,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSearchRoute: AppSearchRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppUploadRoute: AppUploadRoute,
-  AppIndexRoute: AppIndexRoute,
+  AppWelcomeRoute: AppWelcomeRoute,
   AppAlbumIdRoute: AppAlbumIdRoute,
   AppArtistIdRoute: AppArtistIdRoute,
   AppPlaylistIdRoute: AppPlaylistIdRoute,
@@ -485,6 +505,7 @@ const AppRouteChildren: AppRouteChildren = {
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
+  IndexRoute: IndexRoute,
   AppRoute: AppRouteWithChildren,
   LoginRoute: LoginRoute,
   SetupRoute: SetupRoute,

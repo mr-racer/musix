@@ -1573,6 +1573,29 @@
         "title": "BusiestDay",
         "type": "object"
       },
+      "ChallengeOut": {
+        "properties": {
+          "difficulty": {
+            "title": "Difficulty",
+            "type": "integer"
+          },
+          "expiresIn": {
+            "title": "Expiresin",
+            "type": "integer"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "difficulty",
+          "expiresIn"
+        ],
+        "title": "ChallengeOut",
+        "type": "object"
+      },
       "ChatTurn": {
         "properties": {
           "content": {
@@ -1937,6 +1960,29 @@
           "confirmEmail"
         ],
         "title": "DeleteIn",
+        "type": "object"
+      },
+      "DemoCatalogOut": {
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "qdrantQueued": {
+            "title": "Qdrantqueued",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "total",
+          "qdrantQueued"
+        ],
+        "title": "DemoCatalogOut",
         "type": "object"
       },
       "DeviceIn": {
@@ -2762,6 +2808,11 @@
             "title": "Aiformembers",
             "type": "boolean"
           },
+          "demoCatalogCount": {
+            "default": 0,
+            "title": "Democatalogcount",
+            "type": "integer"
+          },
           "llm": {
             "title": "Llm",
             "type": "string"
@@ -2783,6 +2834,16 @@
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "registration": {
+            "default": "invite",
+            "enum": [
+              "open",
+              "invite",
+              "closed"
+            ],
+            "title": "Registration",
             "type": "string"
           },
           "setupRequired": {
@@ -2817,6 +2878,7 @@
           "registration": {
             "default": "invite",
             "enum": [
+              "open",
               "invite",
               "closed"
             ],
@@ -4747,23 +4809,53 @@
             "type": "string"
           },
           "inviteCode": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Invitecode",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invitecode"
           },
           "password": {
             "maxLength": 256,
             "minLength": 8,
             "title": "Password",
             "type": "string"
+          },
+          "powNonce": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pownonce"
+          },
+          "powToken": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Powtoken"
           }
         },
         "required": [
           "email",
           "password",
-          "device",
-          "inviteCode"
+          "device"
         ],
         "title": "RegisterIn",
         "type": "object"
@@ -7075,7 +7167,7 @@
           },
           "size": {
             "exclusiveMinimum": 0.0,
-            "maximum": 2147483648.0,
+            "maximum": 524288000.0,
             "title": "Size",
             "type": "integer"
           }
@@ -10236,6 +10328,97 @@
         ]
       }
     },
+    "/api/v2/auth/challenge": {
+      "post": {
+        "operationId": "challenge_api_v2_auth_challenge_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChallengeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "summary": "Challenge",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/api/v2/auth/login": {
       "post": {
         "operationId": "login_api_v2_auth_login_post",
@@ -12647,6 +12830,102 @@
         "summary": "Revoke Invite",
         "tags": [
           "identity"
+        ]
+      }
+    },
+    "/api/v2/library/demo": {
+      "post": {
+        "operationId": "enable_demo_catalog_api_v2_library_demo_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DemoCatalogOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Enable Demo Catalog",
+        "tags": [
+          "library"
         ]
       }
     },

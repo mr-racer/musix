@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime as dt
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -43,15 +43,20 @@ async def _put_setting(s: AsyncSession, key: str, value: dict[str, Any]) -> None
 
 
 async def instance_view(s: AsyncSession) -> S.InstanceOut:
+    from musix.contexts.library.demo import demo_track_count
+
     mode = await s.scalar(sa.select(instance.c.mode))
     cfg = S.InstanceSettings.model_validate(await _setting(s, "instance"))
     llm = (await _setting(s, "status")).get("llm") or "unknown"
+    demo_count = await demo_track_count(s)
     return S.InstanceOut(
         setup_required=mode is None,
         mode=mode,
         name=cfg.name,
         llm=llm,
         ai_for_members=cfg.ai_for_members,
+        registration=cfg.registration,
+        demo_catalog_count=demo_count,
     )
 
 
@@ -63,6 +68,10 @@ async def put_instance(s: AsyncSession, body: S.InstanceSettings) -> S.InstanceS
     await _put_setting(s, "instance", body.model_dump())
     await s.commit()
     return body
+
+
+async def registration_mode(s: AsyncSession) -> Literal["open", "invite", "closed"]:
+    return (await get_instance(s)).registration
 
 
 async def registration_open(s: AsyncSession) -> bool:

@@ -4,6 +4,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Cookie, Request, Response
 
 from musix.api.deps import Auth, Keys, Owner, Session
+from musix.contexts.identity import pow as pow_guard
 from musix.contexts.identity import schemas as S
 from musix.contexts.identity import security as sec
 from musix.contexts.identity import service
@@ -42,6 +43,12 @@ async def setup(body: S.SetupIn, s: Session, k: Keys, response: Response) -> S.T
 @router.post("/auth/login", response_model=S.Tokens)
 async def login(body: S.LoginIn, s: Session, k: Keys, response: Response) -> S.Tokens:
     return _for(body.device.platform, await service.login(s, k, body), response)
+
+
+@router.post("/auth/challenge", response_model=S.ChallengeOut)
+async def challenge(k: Keys) -> S.ChallengeOut:
+    token, difficulty, expires_in = pow_guard.issue(k.pow_key)
+    return S.ChallengeOut(token=token, difficulty=difficulty, expires_in=expires_in)
 
 
 @router.post("/auth/register", response_model=S.Tokens, status_code=201)

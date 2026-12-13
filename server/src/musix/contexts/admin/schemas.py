@@ -43,11 +43,13 @@ class InstanceOut(Model):
     name: str
     llm: str  # up | down | unauthorized | unconfigured | unknown
     ai_for_members: bool
+    registration: Literal["open", "invite", "closed"] = "invite"
+    demo_catalog_count: int = 0
 
 
 class InstanceSettings(Model):
     name: str = Field(default="MusiX", min_length=1, max_length=60)
-    registration: Literal["invite", "closed"] = "invite"
+    registration: Literal["open", "invite", "closed"] = "invite"
     # the AI policy (v1 `ai_available`): off = members cannot start assistant or track-chat
     # turns; the owner is never gated
     ai_for_members: JsonBool = True

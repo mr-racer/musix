@@ -74,8 +74,8 @@ export async function login(email: string, password: string): Promise<void> {
   await apply(await post("login", { email, password, device: device() }));
 }
 
-export async function register(email: string, password: string, inviteCode: string): Promise<void> {
-  await apply(await post("register", { email, password, inviteCode, device: device() }));
+export async function register(opts: { email: string; password: string; inviteCode?: string; powToken?: string; powNonce?: string }): Promise<void> {
+  await apply(await post("register", { ...opts, device: device() }));
 }
 
 export async function setup(email: string, password: string, mode: "personal" | "shared"): Promise<void> {

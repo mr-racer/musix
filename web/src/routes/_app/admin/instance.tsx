@@ -24,8 +24,9 @@ function Instance() {
           <input className={css.field} value={form.name ?? ""} maxLength={60} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </label>
         <label className={css.row}>
-          <span className={css.label}>Регистрация<span className={css.hint}>По инвайту — друзья приходят по ссылке; закрыта — новые аккаунты не создаются</span></span>
-          <select className={css.field} value={form.registration ?? "invite"} onChange={(e) => setForm({ ...form, registration: e.target.value as "invite" | "closed" })}>
+          <span className={css.label}>Регистрация<span className={css.hint}>Открытая — любой может создать аккаунт (с проверкой браузера); по инвайту — по ссылке; закрыта — новые аккаунты не создаются</span></span>
+          <select className={css.field} value={form.registration ?? "invite"} onChange={(e) => setForm({ ...form, registration: e.target.value as "open" | "invite" | "closed" })}>
+            <option value="open">открытая (с защитой браузера)</option>
             <option value="invite">по инвайту</option>
             <option value="closed">закрыта</option>
           </select>

@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from musix.contexts.identity import pow as pow_guard
 from musix.contexts.identity import schemas as S
 from musix.contexts.identity import security as sec
 from musix.contexts.identity.models import (
@@ -119,8 +120,10 @@ async def login(s: AsyncSession, k: Secrets, body: S.LoginIn) -> S.Tokens:
             )
         )
     ).first()
-    ok = row is not None and await asyncio.to_thread(
-        sec.verify_password, row.password_hash, body.password
+    ok = (
+        row is not None
+        and row.password_hash.startswith("$")
+        and await asyncio.to_thread(sec.verify_password, row.password_hash, body.password)
     )
     if not ok or row is None:
         raise Unauthorized("wrong email or password")
@@ -132,24 +135,33 @@ async def login(s: AsyncSession, k: Secrets, body: S.LoginIn) -> S.Tokens:
 
 
 async def register(s: AsyncSession, k: Secrets, body: S.RegisterIn) -> S.Tokens:
-    from musix.contexts.admin.service import registration_open
+    from musix.contexts.admin.service import registration_mode
 
-    if not await registration_open(s):
+    mode = await registration_mode(s)
+    if mode == "closed":
         raise Forbidden("registration is closed on this server")
-    inv = (
-        await s.execute(
-            sa.select(invites).where(invites.c.code == body.invite_code).with_for_update()
-        )
-    ).first()
-    if inv is None or inv.consumed_at is not None or inv.expires_at < now():
+    inv = None
+    if body.invite_code:
+        inv = (
+            await s.execute(
+                sa.select(invites).where(invites.c.code == body.invite_code).with_for_update()
+            )
+        ).first()
+        if inv is None or inv.consumed_at is not None or inv.expires_at < now():
+            raise Invalid("invite is invalid, used or expired")
+    elif mode == "open":
+        if not pow_guard.verify(k.pow_key, body.pow_token, body.pow_nonce):
+            raise Invalid("browser check failed or expired")
+    else:
         raise Invalid("invite is invalid, used or expired")
     aid = await _create_account(s, body.email, body.password, "member")
     await s.execute(sa.update(accounts).where(accounts.c.id == aid).values(last_login_at=now()))
-    await s.execute(
-        sa.update(invites)
-        .where(invites.c.code == inv.code)
-        .values(consumed_by=aid, consumed_at=now())
-    )
+    if inv is not None:
+        await s.execute(
+            sa.update(invites)
+            .where(invites.c.code == inv.code)
+            .values(consumed_by=aid, consumed_at=now())
+        )
     dev = await _new_device(s, aid, body.device)
     tokens = await _issue(s, k, aid, "member", dev)
     await s.commit()

@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from musix.contexts.identity.models import accounts
+from musix.contexts.library.demo import DEMO_ACCOUNT_EMAIL
 from musix.contexts.library.models import media_files, tracks, uploads
 
 EXEMPT_ROLES = frozenset({"owner", "admin"})
@@ -32,6 +33,14 @@ class QuotaStatus:
 
 async def check_quota(s: AsyncSession, account_id: uuid.UUID, max_tracks: int) -> QuotaStatus:
     role = await s.scalar(sa.select(accounts.c.role).where(accounts.c.id == account_id))
+    dt = tracks.alias("dt")
+    da = accounts.alias("da")
+    in_demo = sa.exists().where(
+        dt.c.account_id == da.c.id,
+        da.c.email == DEMO_ACCOUNT_EMAIL,
+        dt.c.media_file_id == tracks.c.media_file_id,
+        dt.c.deleted_at.is_(None),
+    )
     used_tracks = int(
         await s.scalar(
             sa.select(sa.func.count())
@@ -40,6 +49,7 @@ async def check_quota(s: AsyncSession, account_id: uuid.UUID, max_tracks: int) -
                 tracks.c.account_id == account_id,
                 tracks.c.deleted_at.is_(None),
                 media_files.c.storage == "managed",
+                ~in_demo,
             )
         )
         or 0

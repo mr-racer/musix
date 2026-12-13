@@ -1,24 +1,28 @@
-import { readSettings } from "../../api/settings";
-import { useLive } from "../../lib/live";
-import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ok, type Schemas } from "../../api/client";
-import { homeQuery } from "../../api/queries";
-import { BRAND_BLOBS, dusty } from "../../lib/color";
-import { hoursMinutes, hoursMinutesWide, num, plural } from "../../lib/format";
-import { image } from "../../lib/images";
-import { fromTrack, player, usePlayer } from "../../player/engine";
-import { flyToMini } from "../../player/MiniPlayer";
-import { PlaybackError } from "../../player/PlaybackError";
-import { Wordmark } from "../../ui/Brand";
-import { Cover } from "../../ui/Cover";
-import { openAlbum } from "../../ui/Gatefold";
-import { Icon } from "../../ui/icons";
-import { Orb } from "../../ui/Orb";
-import { QuickSearch } from "../../ui/QuickSearch";
-import { Sky, type Weather } from "../../ui/Sky";
-import css from "./home.module.css";
+import { api, ApiError, ok, type Schemas } from "../api/client";
+import { homeQuery } from "../api/queries";
+import { sync } from "../api/sync";
+import { BRAND_BLOBS, dusty } from "../lib/color";
+import { hoursMinutes, hoursMinutesWide, num, plural } from "../lib/format";
+import { image } from "../lib/images";
+import { useLive } from "../lib/live";
+import { readSettings } from "../api/settings";
+import { fromTrack, player, usePlayer } from "../player/engine";
+import { flyToMini } from "../player/MiniPlayer";
+import { PlaybackError } from "../player/PlaybackError";
+import { Wordmark } from "../ui/Brand";
+import { Cover } from "../ui/Cover";
+import { openAlbum } from "../ui/Gatefold";
+import { Icon } from "../ui/icons";
+import { Orb } from "../ui/Orb";
+import { QuickSearch } from "../ui/QuickSearch";
+import { Sky, type Weather } from "../ui/Sky";
+import { toast } from "../ui/toast";
+import { YandexBadge } from "../ui/YandexBadge";
+import css from "../routes/_app/home.module.css";
+import emptyCss from "./EmptyCatalog.module.css";
 
 /** `localStorage.setItem("mx-sky", "snow")` shows the sky in any weather, for a look at it
  *  without waiting for the real thing (the instance's place sets the real one). */
@@ -26,18 +30,14 @@ function skyOverride(): Weather | null {
   try { const v = localStorage.getItem("mx-sky"); return v === "clear" || v === "cloudy" || v === "rain" || v === "snow" ? v : null; } catch { return null; }
 }
 
-export const Route = createFileRoute("/_app/")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(homeQuery),
-  component: Home,
-});
-
 /** The home (design/code/screens/home.md, mock design/reference/home): v1's composition,
  *  refined. Left, the hero: the vibe phrase, the orb of «Поток» with its caption and the
  *  wave's style under a disclosure, the вайбики as piles. Right, two paths: search (the
  *  library at once, or the assistant) and the library. At the bottom, albums to put on
  *  whole, in a plate, with the вайбик each one sounds like, and the week. A living sky
  *  over it all. One request: `GET /home`. */
-function Home() {
+export function HomePage() {
+  const qc = useQueryClient();
   const home = useQuery(homeQuery).data!;
   const streaming = usePlayer((s) => s.mode === "stream" && s.index >= 0);
   const playing = usePlayer((s) => s.playing);
@@ -52,63 +52,124 @@ function Home() {
     return { colors: cs.length >= 2 ? [...cs, ...BRAND_BLOBS].slice(0, 4) : BRAND_BLOBS, taste: vib.length ? vib : BRAND_BLOBS };
   }, [home]);
   const [pace, setPace] = useState(1);
+  const [busyDemo, setBusyDemo] = useState(false);
   const precip = useLive(readSettings, [], undefined)?.home?.precip ?? true;
   const live = streaming && playing;
+  const isEmpty = home.counts.tracks === 0;
+
+  async function enableDemo() {
+    if (busyDemo) return;
+    setBusyDemo(true);
+    try {
+      const res = await ok(api.POST("/api/v2/library/demo"));
+      await sync();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["home"] }),
+        qc.invalidateQueries({ queryKey: ["library-summary"] }),
+        qc.invalidateQueries({ queryKey: ["stats"] }),
+      ]);
+      toast(res.added > 0 ? `Демо-библиотека подключена: ${num(res.total)} треков в lossless` : "Демо-библиотека уже подключена");
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : "Не удалось подключить демо-библиотеку");
+    } finally {
+      setBusyDemo(false);
+    }
+  }
 
   return (
     <div className={css.home}>
       <Sky weather={skyOverride() ?? home.weather?.kind ?? "clear"} taste={taste} precip={precip} sun={home.weather} />
       <header className={css.top}><Wordmark /></header>
 
-      <div className={css.grid}>
-        <section className={css.hero}>
-          <div className={css.eyebrow}><Icon name="Bars" size={14} /> Твой вайб</div>
-          <Phrase text={home.wave?.phrase ?? "Волна под твой вкус — из того, что ты слушаешь"} home={home} />
-          <div className={css.orbRow}>
-            <Orb playing={live} busy={pending} pace={pace} colors={colors} label={streamError ? "Повторить запуск волны" : live ? "Поставить волну на паузу" : streaming ? "Продолжить волну" : "Включить поток"}
-              onClick={() => (streaming ? player.toggle() : void player.startStream())} />
-            <div className={css.orbText}>
-              <div className={css.orbTitle}>{streamError ? "Волна недоступна" : pending ? "Волна загружается" : live ? "Волна играет" : streaming ? "Волна на паузе" : "Включить поток"}</div>
-              <div className={css.orbSub}>{streamError && hasTrack ? "Нажми на шар, чтобы повторить попытку" : live ? "Нажми на шар, чтобы поставить на паузу" : "Волна под твой вкус, подстраивается под реакции"}</div>
-              {streamError && !hasTrack && <PlaybackError />}
-              <WaveSettings onPace={setPace} />
-            </div>
-          </div>
-          {home.vibes.length > 0 && (
-            <div className={css.vibes}>
-              <div className={css.caption}>Вайбики · <span>то, что держит тебя сейчас</span></div>
-              <div className={css.vibeRow}>
-                {home.vibes.map((v) => <Vibe key={v.id} vibe={v} />)}
+      {isEmpty ? (
+        <section className={emptyCss.wrap} aria-label="Начало работы с библиотекой">
+          <div className={emptyCss.bezel}>
+            <div className={emptyCss.card}>
+              <div className={emptyCss.eyebrow}><span className={emptyCss.dot} aria-hidden /> Фонотека готова</div>
+              <h1 className={emptyCss.title}>Библиотека пока пуста</h1>
+              <p className={emptyCss.lede}>
+                Подключи демо-библиотеку на 5 500+ треков в lossless без расхода лимита, чтобы сразу слушать и тестировать волну — или перенеси свою музыку из Яндекс Музыки.
+              </p>
+              <div className={emptyCss.actions}>
+                <button type="button" className={emptyCss.primary} disabled={busyDemo} onClick={() => void enableDemo()}>
+                  <span>{busyDemo ? "Подключаем треки..." : "Подключить демо-библиотеку (5 500+ в lossless)"}</span>
+                  <span className={emptyCss.ring} aria-hidden>
+                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                      <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                </button>
+                <Link to="/welcome" className={emptyCss.secondary}>
+                  <YandexBadge size={18} />
+                  <span>Перенести из Яндекса или загрузить файлы</span>
+                </Link>
+              </div>
+              <div className={emptyCss.facts}>
+                <div className={emptyCss.fact}>
+                  <strong>Волна подстроится со временем</strong>
+                  Первые пару часов она ещё присматривается, а дальше начинает точно попадать в твой вкус.
+                </div>
+                <div className={emptyCss.fact}>
+                  <strong>Твоя музыка — без потери качества</strong>
+                  Демо не тратит лимит в 1 000 своих треков. Новые песни можно догрузить в любое время в библиотеке через +.
+                </div>
               </div>
             </div>
-          )}
-        </section>
-
-        <section className={css.paths}>
-          <div>
-            <div className={css.eyebrow}><Icon name="Search" size={13} /> Найти в библиотеке</div>
-            <p className={css.pathSub}>Артист, альбом или песня, сразу из фонотеки. «ИИ» отдаёт вопрос ассистенту</p>
-            <QuickSearch edge />
-          </div>
-          <div>
-            <div className={css.eyebrowDot}>Фонотека</div>
-            <Link to="/library" className={css.lib}>
-              <span>
-                <span className={css.libTitle}>Библиотека <Icon name="ChevronRight" size={18} /></span>
-                <Counts albums={home.counts.albums} tracks={home.counts.tracks} />
-              </span>
-              <span className={css.fan} aria-hidden>
-                {home.recentlyAdded.slice(0, 3).map((t) => <Cover key={t.id} id={t.coverImageId} size={68} radius={8} className={css.fanCover} />)}
-              </span>
-            </Link>
           </div>
         </section>
-      </div>
+      ) : (
+        <>
+          <div className={css.grid}>
+            <section className={css.hero}>
+              <div className={css.eyebrow}><Icon name="Bars" size={14} /> Твой вайб</div>
+              <Phrase text={home.wave?.phrase ?? "Волна под твой вкус — из того, что ты слушаешь"} home={home} />
+              <div className={css.orbRow}>
+                <Orb playing={live} busy={pending} pace={pace} colors={colors} label={streamError ? "Повторить запуск волны" : live ? "Поставить волну на паузу" : streaming ? "Продолжить волну" : "Включить поток"}
+                  onClick={() => (streaming ? player.toggle() : void player.startStream())} />
+                <div className={css.orbText}>
+                  <div className={css.orbTitle}>{streamError ? "Волна недоступна" : pending ? "Волна загружается" : live ? "Волна играет" : streaming ? "Волна на паузе" : "Включить поток"}</div>
+                  <div className={css.orbSub}>{streamError && hasTrack ? "Нажми на шар, чтобы повторить попытку" : live ? "Нажми на шар, чтобы поставить на паузу" : "Волна под твой вкус, подстраивается под реакции"}</div>
+                  {streamError && !hasTrack && <PlaybackError />}
+                  <WaveSettings onPace={setPace} />
+                </div>
+              </div>
+              {home.vibes.length > 0 && (
+                <div className={css.vibes}>
+                  <div className={css.caption}>Вайбики · <span>то, что держит тебя сейчас</span></div>
+                  <div className={css.vibeRow}>
+                    {home.vibes.map((v) => <Vibe key={v.id} vibe={v} />)}
+                  </div>
+                </div>
+              )}
+            </section>
 
-      <footer className={css.bottom}>
-        <Picks picks={home.albumPicks ?? []} />
-        <Week pulse={home.pulse} />
-      </footer>
+            <section className={css.paths}>
+              <div>
+                <div className={css.eyebrow}><Icon name="Search" size={13} /> Найти в библиотеке</div>
+                <p className={css.pathSub}>Артист, альбом или песня, сразу из фонотеки. «ИИ» отдаёт вопрос ассистенту</p>
+                <QuickSearch edge />
+              </div>
+              <div>
+                <div className={css.eyebrowDot}>Фонотека</div>
+                <Link to="/library" className={css.lib}>
+                  <span>
+                    <span className={css.libTitle}>Библиотека <Icon name="ChevronRight" size={18} /></span>
+                    <Counts albums={home.counts.albums} tracks={home.counts.tracks} />
+                  </span>
+                  <span className={css.fan} aria-hidden>
+                    {home.recentlyAdded.slice(0, 3).map((t) => <Cover key={t.id} id={t.coverImageId} size={68} radius={8} className={css.fanCover} />)}
+                  </span>
+                </Link>
+              </div>
+            </section>
+          </div>
+
+          <footer className={css.bottom}>
+            <Picks picks={home.albumPicks ?? []} />
+            <Week pulse={home.pulse} />
+          </footer>
+        </>
+      )}
     </div>
   );
 }

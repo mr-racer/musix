@@ -12,9 +12,10 @@ from typing import Any
 
 import procrastinate
 
+from musix.contexts.library import demo as demo_catalog
 from musix.contexts.library import ingest
 from musix.contexts.media.tasks import enqueue as media
-from musix.workers.context import sessionmaker, settings
+from musix.workers.context import qdrant, sessionmaker, settings
 
 
 async def scan_folder(
@@ -71,6 +72,12 @@ async def finalize_upload(upload_id: str) -> str | None:
     return str(t) if t else None
 
 
+async def sync_demo_owners(account_id: str) -> int:
+    return await demo_catalog.sync_demo_owners_qdrant(
+        sessionmaker(), await qdrant(), uuid.UUID(account_id)
+    )
+
+
 TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
     "scan_folder": scan_folder,
     "ingest_file": ingest_file,
@@ -82,3 +89,4 @@ TASKS: dict[str, Callable[..., Awaitable[Any]]] = {
 def register(app: procrastinate.App) -> None:
     for name, fn in TASKS.items():
         app.task(name=f"library:{name}", queue="ingest")(fn)
+    app.task(name="library:sync_demo_owners", queue="default")(sync_demo_owners)

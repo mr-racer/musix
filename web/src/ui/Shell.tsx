@@ -1,5 +1,5 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useAuth } from "../api/auth";
 import { installHotkeys } from "../lib/hotkeys";
 import { MiniPlayer } from "../player/MiniPlayer";
@@ -20,7 +20,7 @@ const TABS: Tab[] = [
 ];
 
 /** Shared navigation and playback controls follow the app theme on every screen. */
-export function Shell() {
+export function Shell({ children }: { children?: ReactNode } = {}) {
   const role = useAuth((s) => s.role);
   // the resolved location changes with the page, inside the page change (lib/pageMotion.ts)
   const path = useRouterState({ select: (s) => (s.resolvedLocation ?? s.location).pathname });
@@ -68,7 +68,7 @@ export function Shell() {
         </Link>
       </div>
       <main className={path === "/player" ? css.mainStage : css.main}>
-        <Outlet />
+        {children ?? <Outlet />}
       </main>
       <MiniPlayer />
       <GatefoldHost />

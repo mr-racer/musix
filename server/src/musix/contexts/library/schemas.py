@@ -63,3 +63,9 @@ class TrackOut(Model):
     duration_ms: int | None
     cover_image_id: str | None
     added_at: dt.datetime
+
+
+class DemoCatalogOut(Model):
+    added: int
+    total: int
+    qdrant_queued: bool

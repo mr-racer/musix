@@ -1,18 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState, type FormEvent } from "react";
 import { AuthError, authReady, login, register } from "../api/auth";
+import { solveChallenge } from "../api/pow";
 import { instanceQuery } from "../api/queries";
+import { coverUrl } from "../landing/data";
+import { SilkCanvas } from "../landing/SilkCanvas";
 import { BrandMark } from "../ui/Brand";
 import { controls } from "../ui/controls";
 import css from "./login.module.css";
 
-type Search = { invite?: string; next?: string };
+type Search = {
+  invite?: string;
+  next?: string;
+  tab?: "login" | "register";
+  intent?: "yandex" | "demo";
+};
 
 export const Route = createFileRoute("/login")({
   validateSearch: (s: Record<string, unknown>): Search => ({
     invite: typeof s.invite === "string" ? s.invite : undefined,
     next: typeof s.next === "string" && s.next.startsWith("/") ? s.next : undefined,
+    tab: s.tab === "login" || s.tab === "register" ? s.tab : undefined,
+    intent: s.intent === "yandex" || s.intent === "demo" ? s.intent : undefined,
   }),
   beforeLoad: async ({ context, search }) => {
     if ((await authReady()) === "in") throw redirect({ to: search.next ?? "/" });
@@ -22,35 +32,75 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
-const FEATURES = ["🖥️ Живой дизайн", "🌊 Волна под тебя", "🧞 ИИ-гуру", "🔗 Связи песен", "📊 Честная статистика", "🎧 Твои файлы"];
-
 function Login() {
-  const { invite, next } = Route.useSearch();
+  const { invite, next, tab: initialTab, intent } = Route.useSearch();
   const nav = useNavigate();
   const inst = useQuery(instanceQuery).data;
-  const [tab, setTab] = useState<"login" | "register">(invite ? "register" : "login");
+  const regMode = (inst as { registration?: string } | undefined)?.registration ?? "invite";
+  const allowReg = regMode !== "closed";
+  const needInvite = regMode === "invite" || !!invite;
+
+  const [tab, setTab] = useState<"login" | "register">(
+    initialTab ?? (invite || intent ? "register" : "login"),
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPw, setShowPw] = useState(false);
   const [code, setCode] = useState(invite ?? "");
+  const [pow, setPow] = useState<{ powToken: string; powNonce: string } | null>(null);
+  const [powState, setPowState] = useState<"idle" | "solving" | "ready" | "error">("idle");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Pre-solve browser PoW quietly while listener fills out registration
+  useEffect(() => {
+    if (tab !== "register" || regMode !== "open" || invite || pow || powState === "solving") return;
+    let alive = true;
+    setPowState("solving");
+    void solveChallenge().then(
+      (res) => { if (alive) { setPow(res); setPowState("ready"); } },
+      () => { if (alive) setPowState("error"); },
+    );
+    return () => { alive = false; };
+  }, [tab, regMode, invite, pow, powState]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      if (tab === "login") await login(email.trim(), password);
-      else await register(email.trim(), password, code.trim());
-      await nav({ to: next ?? "/", replace: true });
+      if (tab === "login") {
+        await login(email.trim(), password);
+        await nav({ to: next ?? "/", replace: true });
+      } else {
+        let solved = pow;
+        if (!code.trim() && regMode === "open" && !solved) {
+          solved = await solveChallenge();
+          setPow(solved);
+          setPowState("ready");
+        }
+        await register({
+          email: email.trim(),
+          password,
+          ...(code.trim() ? { inviteCode: code.trim() } : {}),
+          ...(solved ?? {}),
+        });
+        await nav({ to: "/welcome", search: intent ? { intent } : {}, replace: true });
+      }
     } catch (err) {
+      if (tab === "register") {
+        // Challenge tokens are single-use: reset so retry gets a fresh one cleanly
+        setPow(null);
+        setPowState("idle");
+      }
       const status = err instanceof AuthError ? err.status : 0;
       setError(
         status === 401 ? "Неверный email или пароль"
         : status === 409 ? "Этот email уже зарегистрирован"
-        : status === 403 ? "Регистрация на этом сервере закрыта"
+        : status === 403 ? "Регистрация сейчас закрыта"
         : status === 429 ? "Слишком много попыток — подожди минуту"
-        : err instanceof AuthError && status === 400 ? "Инвайт недействителен, использован или истёк"
+        : err instanceof AuthError && status === 400
+          ? (needInvite ? "Инвайт недействителен, использован или истёк" : "Не удалось пройти проверку браузера — нажми ещё раз")
         : "Сервер не отвечает",
       );
     } finally {
@@ -58,42 +108,165 @@ function Login() {
     }
   }
 
-  const shared = inst?.mode !== "personal";
   return (
     <div className={css.screen}>
-      <div className={css.auroraA} />
-      <div className={css.auroraB} />
+      <div className={css.bg}>
+        <SilkCanvas palette="weeknd" className={css.canvas} />
+      </div>
+
+      <header className={css.top}>
+        <Link to="/" className={css.brand}>
+          <BrandMark size={32} />
+          <span className={css.word}>Musi<em>X</em></span>
+        </Link>
+        <span className={css.pillTag}>
+          {regMode === "open" ? "Открытая регистрация · без инвайта" : regMode === "invite" ? "Вход по приглашению" : "Вход в аккаунт"}
+        </span>
+      </header>
+
       <div className={css.wrap}>
         <div className={css.hero}>
-          <div className={css.brand}>
-            <BrandMark size={46} />
-            <span className={css.brandName}>MUSIX</span>
-          </div>
-          <h1 className={css.title}>Подними свой Spotify у себя дома</h1>
-          <p className={css.lede}>Бесплатно, на твоих файлах и без буллшита в рекомендациях. Не только слушай музыку — узнавай её.</p>
-          <ul className={css.chips} aria-label="Что внутри">
-            {FEATURES.map((f) => <li key={f} className={css.chip}>{f}</li>)}
-          </ul>
-        </div>
-        <form className={css.card} onSubmit={submit}>
-          <div className={css.eyebrow}>{shared ? "Общий сервер" : "Личный сервер"}</div>
-          {shared && (
-            <div className={css.tabs} role="tablist">
-              <button type="button" role="tab" aria-selected={tab === "login"} className={tab === "login" ? css.tabOn : css.tab} onClick={() => { setTab("login"); setError(""); }}>Войти</button>
-              <button type="button" role="tab" aria-selected={tab === "register"} className={tab === "register" ? css.tabOn : css.tab} onClick={() => { setTab("register"); setError(""); }}>Регистрация</button>
+          <div className={css.eyebrow}>Твой личный стриминг</div>
+          <h1 className={css.title}>Музыка, которая знает о&nbsp;песнях больше</h1>
+          <p className={css.lede}>
+            Перенеси плейлисты из Яндекса без пароля, настраивай волну между любимым и&nbsp;новым и&nbsp;сразу слушай подборку на&nbsp;5&nbsp;500+ треков в&nbsp;lossless, пока твоя медиатека доезжает.
+          </p>
+          <div className={css.miniFan}>
+            <div className={css.miniCovers} aria-hidden="true">
+              <div className={css.mc}><img src={coverUrl("queen")} alt="" /></div>
+              <div className={css.mc}><img src={coverUrl("daft")} alt="" /></div>
+              <div className={css.mc}><img src={coverUrl("weeknd")} alt="" /></div>
             </div>
-          )}
-          <input className={css.input} type="email" required autoFocus placeholder="email" autoComplete="email" inputMode="email" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} aria-label="email" />
-          <input className={css.input} type="password" required placeholder="пароль" autoComplete={tab === "register" ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} aria-label="пароль" minLength={tab === "register" ? 8 : undefined} />
-          {tab === "register" && (
-            <input className={css.input + " " + css.code} required placeholder="инвайт-код" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} aria-label="инвайт-код" />
-          )}
-          {error && <div className={controls.error} role="alert">{error}</div>}
-          <button type="submit" disabled={busy} className={controls.cta + " " + css.submit}>
-            {busy ? "Подождите…" : tab === "login" ? "Войти" : "Создать аккаунт"}
-          </button>
-          {!shared && <p className={css.note}>Здесь входят только свои: новые аккаунты создаёт владелец сервера.</p>}
-        </form>
+            <div className={css.miniNote}>
+              <b>5 500+ треков в lossless</b> доступны сразу после входа — не нужно ждать окончания импорта
+            </div>
+          </div>
+        </div>
+
+        <div className={css.bezel}>
+          <form className={css.card} onSubmit={submit}>
+            {allowReg && (
+              <div className={css.tabs} role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "register"}
+                  className={tab === "register" ? css.tabOn : css.tab}
+                  onClick={() => { setTab("register"); setError(""); }}
+                >
+                  Регистрация
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === "login"}
+                  className={tab === "login" ? css.tabOn : css.tab}
+                  onClick={() => { setTab("login"); setError(""); }}
+                >
+                  Войти
+                </button>
+              </div>
+            )}
+
+            {tab === "register" && intent && (
+              <div className={css.intentHint}>
+                {intent === "yandex"
+                  ? "Создай аккаунт — на следующем экране откроем подключение Яндекс Музыки по коду."
+                  : "Создай аккаунт — сразу откроем подключение демо-библиотеки на 5 500+ треков в lossless."}
+              </div>
+            )}
+
+            <div className={css.fieldWrap}>
+              <label htmlFor="mx-email">Почта</label>
+              <input
+                id="mx-email"
+                className={css.input}
+                type="email"
+                required
+                autoFocus
+                placeholder="you@example.com"
+                autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
+
+            <div className={css.fieldWrap}>
+              <label htmlFor="mx-pw">{tab === "register" ? "Пароль (от 8 символов)" : "Пароль"}</label>
+              <div className={css.inpBox}>
+                <input
+                  id="mx-pw"
+                  className={css.input}
+                  type={showPw ? "text" : "password"}
+                  required
+                  placeholder="••••••••"
+                  autoComplete={tab === "register" ? "new-password" : "current-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  minLength={tab === "register" ? 8 : undefined}
+                />
+                <button type="button" className={css.eye} onClick={() => setShowPw((v) => !v)}>
+                  {showPw ? "скрыть" : "показать"}
+                </button>
+              </div>
+            </div>
+
+            {tab === "register" && needInvite && (
+              <div className={css.fieldWrap}>
+                <label htmlFor="mx-invite">Инвайт-код</label>
+                <input
+                  id="mx-invite"
+                  className={`${css.input} ${css.code}`}
+                  required
+                  placeholder="код приглашения"
+                  autoComplete="one-time-code"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </div>
+            )}
+
+            {tab === "register" && regMode === "open" && !needInvite && (
+              <div className={css.powRow}>
+                <span className={powState === "ready" ? css.powDot : css.powSpin} aria-hidden="true">
+                  {powState === "ready" ? "✓" : ""}
+                </span>
+                <span>
+                  {powState === "ready"
+                    ? "Проверка браузера пройдена автоматически"
+                    : powState === "error"
+                      ? "Проверка выполнится при отправке формы"
+                      : "Проверяем браузер…"}
+                </span>
+              </div>
+            )}
+
+            {error && <div className={controls.error} role="alert">{error}</div>}
+
+            <button type="submit" disabled={busy} className={css.submit}>
+              <span>{busy ? "Подожди…" : tab === "login" ? "Войти" : "Создать аккаунт"}</span>
+              <span className={css.submitRing} aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                  <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            </button>
+
+            {tab === "register" && (
+              <p className={css.note}>
+                Запиши пароль — сброса по почте сейчас нет. Сразу после создания аккаунта перейдём к музыке.
+              </p>
+            )}
+            {!allowReg && (
+              <p className={css.note}>Регистрация новых аккаунтов сейчас закрыта владельцем сервера.</p>
+            )}
+          </form>
+        </div>
       </div>
     </div>
   );

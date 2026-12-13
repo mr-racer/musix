@@ -9,6 +9,7 @@ from procrastinate.exceptions import AlreadyEnqueued
 
 from musix.api import etag
 from musix.api.deps import Auth, Owner, Session
+from musix.contexts.library import demo as demo_catalog
 from musix.contexts.library import schemas as S
 from musix.contexts.library import service
 from musix.contexts.library.models import jobs
@@ -48,6 +49,25 @@ async def scan(body: S.ScanIn, p: Owner, s: Session, request: Request) -> S.JobO
         )
     )
     return S.JobOut(job=str(job))
+
+
+@router.post("/library/demo", response_model=S.DemoCatalogOut)
+async def enable_demo_catalog(p: Auth, s: Session, request: Request) -> S.DemoCatalogOut:
+    added, total = await demo_catalog.clone_demo_to_account(s, p.account_id)
+    await s.commit()
+    queued = False
+    if added > 0:
+        with contextlib.suppress(AlreadyEnqueued):
+            await (
+                _queue(request)
+                .configure_task(
+                    "library:sync_demo_owners",
+                    queueing_lock=f"demo:{p.account_id}",
+                )
+                .defer_async(account_id=str(p.account_id))
+            )
+            queued = True
+    return S.DemoCatalogOut(added=added, total=total, qdrant_queued=queued)
 
 
 @router.post("/uploads", response_model=S.UploadOut, status_code=201)
