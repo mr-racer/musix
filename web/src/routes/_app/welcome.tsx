@@ -151,8 +151,8 @@ function Welcome() {
           <BrandMark size={32} />
           <span className={css.word}>Musi<em>X</em></span>
         </Link>
-        <Link to="/" className={css.skip}>
-          Пропустить и открыть приложение ›
+        <Link to="/" className={css.skip} style={{ whiteSpace: "nowrap" }}>
+          Пропустить ›
         </Link>
       </header>
 

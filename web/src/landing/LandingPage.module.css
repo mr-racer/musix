@@ -103,7 +103,7 @@
 }
 
 .nav{
-  position:fixed;z-index:50;top:16px;left:50%;translate:-50% 0;
+  position:fixed;z-index:50;top:16px;left:0;right:0;margin:0 auto;width:fit-content;
   display:flex;align-items:center;gap:12px;height:52px;padding:0 7px 0 18px;border-radius:999px;
   max-width:calc(100vw - 24px);
   opacity:0;transform:scale(.94) translateY(-6px);filter:blur(6px);pointer-events:none;
@@ -333,8 +333,8 @@
   .signin{height:38px;padding:0 8px 0 15px;font-size:14px}
   .nav{padding:0 6px 0 14px;gap:8px;height:48px}
   .nav .word{font-size:18px;margin-right:2px}
-  .navIn{height:34px;padding:0 11px;font-size:13px}
-  .nav .cta{height:34px;padding:0 6px 0 12px;font-size:13px}
+  .navIn{height:34px;padding:0 11px;font-size:13px;white-space:nowrap}
+  .nav .cta{width:auto;height:34px;padding:0 6px 0 12px;font-size:13px;white-space:nowrap}
   .heroSec .wrap{padding-top:82px;padding-bottom:44px}
   .hero h1{font-size:clamp(32px,8.8vw,44px);margin-bottom:16px}
   .heroRow{margin-top:24px}
