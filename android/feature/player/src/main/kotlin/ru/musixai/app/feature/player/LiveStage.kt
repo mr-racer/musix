@@ -18,6 +18,12 @@ import kotlin.math.pow
  */
 
 private const val GATE = -38f        // dB under the loudest stem frame: below it, silence or another part's bleed
+/** The level is plain energy, and the ear is keener up high: K-weighted, the cymbals of nine songs sit
+ *  3–6 dB closer to the loudest part (2026-12-26), so their gate is that much lower. */
+private const val GATE_HATS = -43f
+/** A part's place follows its sound: at 420 ms a sound that alternates between the ears showed half of
+ *  its real swing (the median of 600 songs, 2026-12-26). */
+private const val PAN_MS = 70f
 private const val MIN_ON = 6f        // s a part plays in the whole song to stand on the stage
 private const val HOLD = 2.5f        // s it stays after it stops
 private const val MERGE = 4f         // s: a shorter pause keeps it standing instead of blinking
@@ -33,13 +39,13 @@ internal class StemLife(val lit: FloatArray, val wins: List<FloatArray>, val ent
  * - short-term local flux against a ~0.7 s moving baseline carves note/syllable/hit articulation out of
  *   heavily compressed studio stems without holding peaks across 8th-note gaps.
  */
-internal fun lifeFromDb(db: FloatArray, fps: Int, extraEntries: List<Double> = emptyList()): StemLife? {
+internal fun lifeFromDb(db: FloatArray, fps: Int, extraEntries: List<Double> = emptyList(), floor: Float = GATE): StemLife? {
     val f = db.size
     if (f <= 1) return null
-    val over = db.filter { it > GATE }.sorted()
+    val over = db.filter { it > floor }.sorted()
     if (over.size < fps * MIN_ON) return null
     val loud = over[(over.size * 0.9f).toInt().coerceAtMost(over.lastIndex)]
-    val gate = max(GATE, loud - 24f)
+    val gate = max(floor, loud - 24f)
     // runs over the gate; gaps under a second closed (beats, breaths), blips under 0.3 s dropped
     val segs = ArrayList<IntArray>()
     for (x in 0 until f) {
@@ -89,7 +95,7 @@ internal fun lifeFromDb(db: FloatArray, fps: Int, extraEntries: List<Double> = e
 internal fun life(st: StageFrames, i: Int, extraEntries: List<Double> = emptyList()): StemLife? {
     if (st.frames <= 1) return null
     val db = FloatArray(st.frames) { st.level(it, i) }
-    return lifeFromDb(db, st.fps, extraEntries)
+    return lifeFromDb(db, st.fps, extraEntries, if (st.stems[i] == "hats") GATE_HATS else GATE)
 }
 
 /**
@@ -116,10 +122,11 @@ internal fun shownAt(wins: List<FloatArray>, t: Float): Float {
     return 0f
 }
 
-/** The stems a part of the stage plot listens to: the drums as one, or as their pieces in newer frames. */
-private fun stemsOf(stem: String, all: List<String>): IntArray = when (stem) {
+/** The stems a part of the stage plot listens to: the drums as one, or as their pieces in newer frames
+ *  (without the cymbals when they stand as a part of their own). */
+private fun stemsOf(stem: String, all: List<String>, ownHats: Boolean): IntArray = when (stem) {
     "drums" -> all.indexOf("drums").takeIf { it >= 0 }?.let { intArrayOf(it) }
-        ?: listOf("kick", "snare", "hats", "hh", "toms", "cym").map(all::indexOf).filter { it >= 0 }.toIntArray()
+        ?: listOf("kick", "snare", "hats", "hh", "toms", "cym").filter { !(ownHats && it == "hats") }.map(all::indexOf).filter { it >= 0 }.toIntArray()
     else -> all.indexOf(stem).takeIf { it >= 0 }?.let { intArrayOf(it) } ?: IntArray(0)
 }
 
@@ -131,10 +138,10 @@ internal class Ripple(val part: Int, val t0: Long)
  * ([pan], −1…1). [tick] changes every step, for the draw phase to read; nothing recomposes.
  */
 internal class LiveStage(private val st: StageFrames, parts: List<Part>) {
-    private val idx = parts.map { stemsOf(it.stem, st.stems) }
+    private val idx = parts.map { p -> stemsOf(p.stem, st.stems, parts.any { it.stem == "hats" }) }
     private val lives = parts.indices.map { p -> lifeComposite(st, idx[p], parts[p].entries) }
-    /** A part moves only when its stem is its own: two parts of one stem would meet in one place. */
-    private val moves = idx.map { ix -> ix.size == 1 && idx.count { it.contentEquals(ix) } == 1 }
+    /** A part moves only when its stems are its own: two parts of one stem would meet in one place. */
+    private val moves = idx.map { ix -> ix.isNotEmpty() && idx.count { o -> o.any { it in ix } } == 1 }
     val alive = lives.any { it != null }
 
     val vis = FloatArray(parts.size)
@@ -162,11 +169,15 @@ internal class LiveStage(private val st: StageFrames, parts: List<Part>) {
             // crisp attack (32 ms) and responsive release (135 ms) so beats and syllables visibly breathe
             glow[p] += (light - glow[p]) * (1 - exp(-dtMs / (if (light > glow[p]) 32f else 135f)))
             if (moves[p] && playing) {
-                val s = idx[p][0]
-                val level = st.level(i0, s) * (1 - k) + st.level(i0 + 1, s) * k
-                if (l != null && level > l.gate) target[p] = st.pan(i0, s) * (1 - k) + st.pan(i0 + 1, s) * k
+                // a part of several stems stands where their sound is: the louder one pulls it
+                var power = 0f; var at = 0f
+                for (s in idx[p]) {
+                    val w = 10f.pow((st.level(i0, s) * (1 - k) + st.level(i0 + 1, s) * k) / 10f)
+                    power += w; at += w * (st.pan(i0, s) * (1 - k) + st.pan(i0 + 1, s) * k)
+                }
+                if (l != null && power > 0f && 10f * log10(power) > l.gate) target[p] = at / power
             }
-            pan[p] += (target[p] - pan[p]) * (1 - exp(-dtMs / 420f))
+            pan[p] += (target[p] - pan[p]) * (1 - exp(-dtMs / PAN_MS))
             // an entry after a pause passed under the playhead (not a seek over it): a ring
             if (playing && t > lastT && t - lastT < 0.5f && l != null && l.entries.any { it > lastT && it <= t }) ripples += Ripple(p, nowMs)
             if (abs(want - vis[p]) > 0.002f || abs(light - glow[p]) > 0.004f || abs(target[p] - pan[p]) > 0.004f) moving = true

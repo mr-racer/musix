@@ -21,6 +21,7 @@ import ru.musixai.app.core.data.PlaylistRepository
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.Palette
 import ru.musixai.app.core.model.Playlist
+import ru.musixai.app.core.model.SoundField
 import ru.musixai.app.core.model.StageFrames
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.model.TrackSound
@@ -51,7 +52,8 @@ data class PlayerUi(
     val palette: Palette? = null,
     val envelope: ByteArray? = null,
     val sound: TrackSound? = null,   // the form, the moments and the parts of the mix
-    val stage: StageFrames? = null,  // the live frames of the «Звук» side
+    val stage: StageFrames? = null,  // the live frames of the «Звук» side, for a track without a field
+    val field: SoundField? = null,   // the sound field of the «Звук» side
     val lyricsOpen: Boolean = false,
     val queueOpen: Boolean = false,
     val burst: Pair<String, Long>? = null,  // (fire|water, nonce): the combustion replays per tap
@@ -85,6 +87,7 @@ class PlayerViewModel @Inject constructor(
         val context: PlayerContext? = null,
         val sound: TrackSound? = null,
         val stage: StageFrames? = null,
+        val field: SoundField? = null,
         val palette: Palette? = null,
     )
 
@@ -103,12 +106,13 @@ class PlayerViewModel @Inject constructor(
             var ctx = repo.cached(id)
             var snd = sounds.cached(id)
             var st = sounds.cachedStage(id)
+            var fl = sounds.cachedField(id)
             var pal = ctx?.image?.palette
-            send(TrackAbout(id, ctx, snd, st, pal))
+            send(TrackAbout(id, ctx, snd, st, fl, pal))
 
             val lock = Any()
             suspend fun push() {
-                val snap = synchronized(lock) { TrackAbout(id, ctx, snd, st, pal ?: ctx?.image?.palette) }
+                val snap = synchronized(lock) { TrackAbout(id, ctx, snd, st, fl, pal ?: ctx?.image?.palette) }
                 send(snap)
             }
 
@@ -137,7 +141,15 @@ class PlayerViewModel @Inject constructor(
                     synchronized(lock) { snd = loadedSound }
                     push()
                 }
-                if (loadedSound?.hasStage == true && st == null) {
+                if (loadedSound?.hasField == true && fl == null) {
+                    val loadedField = sounds.field(id)
+                    if (loadedField != null) {
+                        synchronized(lock) { fl = loadedField }
+                        push()
+                    }
+                }
+                // the old stage: for a track without a field, or when the field did not come
+                if (loadedSound?.hasStage == true && fl == null && st == null) {
                     val loadedStage = sounds.stage(id)
                     if (loadedStage != null) {
                         synchronized(lock) { st = loadedStage }
@@ -173,8 +185,9 @@ class PlayerViewModel @Inject constructor(
         val ctx = matched?.context ?: id?.let(repo::cached)
         val snd = matched?.sound ?: id?.let(sounds::cached)
         val st = matched?.stage ?: id?.let(sounds::cachedStage)
+        val fl = matched?.field ?: id?.let(sounds::cachedField)
         val pal = ctx?.image?.palette ?: matched?.palette
-        l.copy(player = p, context = ctx, palette = pal, envelope = env, sound = snd, stage = st,
+        l.copy(player = p, context = ctx, palette = pal, envelope = env, sound = snd, stage = st, field = fl,
             remote = remote?.takeIf { it.playing },
             // the conversation is about one song: another song shows none of it, nor its «Думаю…»
             chat = if (l.chatFor == id) l.chat else emptyList(),

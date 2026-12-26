@@ -44,5 +44,7 @@ data class TrackSound(
     val pace: SoundTag?,
     val ratings: SoundRatings,
     val hasStage: Boolean,
+    /** The server has the sound field: it stands in the stage's place. */
+    val hasField: Boolean = false,
     val stage: List<StagePart> = emptyList(),
 )

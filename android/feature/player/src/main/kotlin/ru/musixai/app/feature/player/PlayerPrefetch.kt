@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.data.PlayerRepository
 import ru.musixai.app.core.data.SoundRepository
+import ru.musixai.app.core.model.TrackSound
 import ru.musixai.app.core.player.PlayerController
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -67,12 +68,16 @@ class PlayerPrefetch @Inject constructor(
         }
     }
 
+    /** What the «Звук» side draws is still to come: the field, or the stage of a track without one. */
+    private fun unlit(id: String, s: TrackSound): Boolean =
+        if (s.hasField) sounds.cachedField(id) == null && sounds.cachedStage(id) == null else s.hasStage && sounds.cachedStage(id) == null
+
     private fun warmTrack(scope: CoroutineScope, id: String, wantStage: Boolean) {
         val existing = inFlight[id]
         if (existing?.isActive == true) return
         val needsContext = repo.cached(id) == null
         val needsSound = sounds.cached(id) == null
-        val needsStage = wantStage && sounds.cached(id)?.hasStage == true && sounds.cachedStage(id) == null
+        val needsStage = wantStage && sounds.cached(id)?.let { unlit(id, it) } == true
         if (!needsContext && !needsSound && !needsStage) return
 
         val job = scope.launch {
@@ -86,9 +91,7 @@ class PlayerPrefetch @Inject constructor(
                 }
                 if (needsSound || needsStage) launch {
                     val snd = sounds.cached(id) ?: runCatching { sounds.sound(id) }.getOrNull()
-                    if (wantStage && snd?.hasStage == true && sounds.cachedStage(id) == null) {
-                        runCatching { sounds.stage(id) }
-                    }
+                    if (wantStage && snd != null && unlit(id, snd)) runCatching { if (snd.hasField) sounds.field(id) else sounds.stage(id) }
                 }
                 if (wantStage && repo.cachedEnvelope(id) == null) {
                     launch { runCatching { repo.envelope(id) } }

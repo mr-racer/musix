@@ -124,6 +124,7 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
     var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
     var askFor by remember { mutableStateOf(AskFor()) }
     var scaleKey by remember { mutableStateOf<String?>(null) }    // a scale picked on the sound side
+    var faceTaps by remember { mutableIntStateOf(0) }             // taps on the sound side: each is marked
     var scrubbing by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var addAnchor by remember { mutableStateOf<Rect?>(null) }
@@ -159,6 +160,7 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
         // what the system bars really take (gesture or button navigation, a cutout)
         val bars = with(density) { (WindowInsets.statusBars.getTop(density) + WindowInsets.navigationBars.getBottom(density)).toDp() }
         val e = { fold.p.value.coerceIn(0f, 1f) }
+        val folded by remember(fold) { androidx.compose.runtime.derivedStateOf { fold.p.value > 0.5f } }
         // the player's own picture for its glass (the sheet host cuts the shared one off inside it)
         val playerGlass = rememberGlassSource()
         Box(Modifier.fillMaxSize().glassSource(playerGlass)) { PlayerBackdrop(light, accent2, fade = { val k = e(); 1f - k * k }) }
@@ -210,7 +212,13 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
                         onChange = { dir -> hint.hide(true); if (dir > 0) vm.next() else vm.previous() },
                         onFold = foldDrag,
                         back = { LyricsFace(ctx, sound, clock, p.isPlaying, accent, p.artUri, geo.cover, onAsk = { lines -> askFor = AskFor(quote = lines); sheet = PlayerSheet.Ask }, onFrom = { s -> vm.seek((s * 1000).toLong()); if (!p.isPlaying) vm.toggle() }, tip = hint) },
-                        soundFace = { if (sound != null) SoundFace(sound, ui.stage, clock, accent, geo.cover, lineMoments(sound.moments), p.isPlaying, scaleKey, onPick = { scaleKey = it }, onPart = { at -> lit.at = at }) },
+                        faceWidth = if (sound?.hasField == true) screenW - 24.dp else geo.cover,
+                        onFaceTap = { faceTaps++ },
+                        soundFace = {
+                            // a track measured before the field keeps the old stage; so does one whose field did not come
+                            if (sound?.hasField == true && (ui.field != null || ui.stage == null)) FieldFace(sound, ui.field, clock, accent, geo.cover, p.isPlaying, open = side == Side.Sound && !folded, taps = faceTaps)
+                            else if (sound != null) SoundFace(sound, ui.stage, clock, accent, geo.cover, lineMoments(sound.moments), p.isPlaying, scaleKey, onPick = { scaleKey = it }, onPart = { at -> lit.at = at })
+                        },
                         overlay = { HintPill(hint, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) },
                     )
                 }

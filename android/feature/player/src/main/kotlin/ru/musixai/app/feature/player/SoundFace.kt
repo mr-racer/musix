@@ -148,7 +148,15 @@ internal fun parts(s: TrackSound, moments: List<SoundMoment>): List<Part> {
         raw += Raw(key, l, bassPlace?.pan ?: 0f, bassPlace?.width ?: 0.3f, SHARE.getValue("bass"), 1, false, "bass", bassStage?.entries.orEmpty())
     }
 
-    val drumStems = setOf("kick", "snare", "toms", "hats", "hh", "cym", "drums")
+    // the cymbals stand apart from the drums: they ring at the sides and move, the kit holds the centre
+    val hatStage = stageOf("hats")
+    if (hatStage != null) {
+        val hats = by(setOf("hh", "cym"))
+        val lo = hats.minOfOrNull { it.pan } ?: 0f
+        val hi = hats.maxOfOrNull { it.pan } ?: 0f
+        raw += Raw(hatStage.name.key, hatStage.name.label.ifBlank { "тарелки" }, (lo + hi) / 2, ((hi - lo) / 2 + 0.2f).coerceIn(0.2f, 0.6f), SHARE.getValue("drums") / 3, 0, false, "hats", hatStage.entries)
+    }
+    val drumStems = setOf("kick", "snare", "toms", "hats", "hh", "cym", "drums") - (if (hatStage != null) setOf("hats", "hh", "cym") else emptySet())
     val drums = by(drumStems)
     val drumStages = s.stage.filter { it.stem in drumStems }
     if (if (hasCalibratedStage) drumStages.isNotEmpty() else drums.isNotEmpty()) {
@@ -413,7 +421,7 @@ internal fun Glyph(key: String, color: Color, modifier: Modifier, shadow: Boolea
     }
 }
 
-private fun DrawScope.drawGlyph(paths: List<Pair<Path, Boolean>>, color: Color, width: Float) {
+internal fun DrawScope.drawGlyph(paths: List<Pair<Path, Boolean>>, color: Color, width: Float) {
     for ((p, fill) in paths) {
         if (fill) drawPath(p, color) else drawPath(p, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,6 +101,10 @@ internal fun Stage(
     onChange: (dir: Int) -> Unit,
     onFold: FoldDrag,
     modifier: Modifier = Modifier,
+    /** The sound side is as wide as the screen lets it, also where a short screen makes the cover narrower. */
+    faceWidth: Dp = size,
+    /** A tap on the sound side: it pauses as the cover does, and the side marks it. */
+    onFaceTap: () -> Unit = {},
     /** The sharp variant of a page's cover (its media art is the light 256 px one). */
     art: (QueueEntry) -> String? = { null },
     /** 0 open … 1 folded into the bar: a paused page clears up on the way. */
@@ -119,6 +124,7 @@ internal fun Stage(
     // the gesture below lives as long as the stage: it must call the latest handlers, not the first ones
     val toggleNow by rememberUpdatedState(onToggle)
     val changeNow by rememberUpdatedState(onChange)
+    val faceTapNow by rememberUpdatedState(onFaceTap)
     val stageGlass = rememberGlassSource()
     val flick = with(density) { 56.dp.toPx() }
     // the stage's place on screen: the fold moves and shrinks the stage under the finger, so the fold's
@@ -203,7 +209,7 @@ internal fun Stage(
                     when (dir) {
                         null -> {
                             // a tap: on the cover it pauses; on the sound side only the empty floor does
-                            if (ended && !cancelled && !lastUp.isConsumed) toggleNow()
+                            if (ended && !cancelled && !lastUp.isConsumed) { if (s2.side == Side.Sound) faceTapNow(); toggleNow() }
                             turn.back()
                         }
                         'x' -> {
@@ -242,7 +248,7 @@ internal fun Stage(
                     loading = slot == 0 && input.loading && !input.blocked && input.side == Side.Cover,
                     soft = slot == 0 && (input.side == Side.Sound || still))
             }
-            if (soundOn > 0.01f) Box(Modifier.fillMaxSize().zIndex(4f).clip(CardShape).graphicsLayer { alpha = soundOn; val k = 0.96f + 0.04f * soundOn; scaleX = k; scaleY = k }) { soundFace() }
+            if (soundOn > 0.01f) Box(Modifier.align(Alignment.Center).requiredSize(faceWidth, size).zIndex(4f).clip(CardShape).graphicsLayer { alpha = soundOn; val k = 0.96f + 0.04f * soundOn; scaleX = k; scaleY = k }) { soundFace() }
         }
         // the back: the words
         if (flip > 1f) Box(Modifier.fillMaxSize().graphicsLayer {

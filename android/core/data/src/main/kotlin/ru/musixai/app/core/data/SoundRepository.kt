@@ -1,16 +1,21 @@
 package ru.musixai.app.core.data
 
 import android.util.LruCache
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import ru.musixai.app.core.model.FieldPart
+import ru.musixai.app.core.model.SoundField
 import ru.musixai.app.core.model.SoundMoment
 import ru.musixai.app.core.model.SoundRatings
 import ru.musixai.app.core.model.SoundSection
@@ -64,7 +69,41 @@ class SoundRepository @Inject constructor(private val api: MusixApi) {
         return st
     }
 
+    private val fields = LruCache<String, SoundField>(16)
+
+    fun cachedField(trackId: String): SoundField? = fields.get(trackId)
+
+    /** The sound field, folded to a phone's rows; null when there is none or it did not come. */
+    suspend fun field(trackId: String): SoundField? {
+        fields.get(trackId)?.let { return it }
+        val blob = runCatching { api.getBlob("/api/v2/tracks/$trackId/sound/field?cast=compact") }.getOrNull() ?: return null
+        val f = runCatching {
+            withContext(Dispatchers.Default) { parseField(GZIPInputStream(blob.bytes.inputStream()).use { it.readBytes() }) }
+        }.getOrNull() ?: return null
+        fields.put(trackId, f)
+        return f
+    }
+
     companion object {
+        /** One line of JSON, a line feed, then the light (`uint8[parts][6][n]`). */
+        fun parseField(raw: ByteArray): SoundField {
+            val cut = raw.indexOf(10)
+            val head = Json.parseToJsonElement(raw.decodeToString(0, cut)).jsonObject
+            fun pairs(a: JsonArray): FloatArray {
+                val out = FloatArray(a.size * 2)
+                a.forEachIndexed { i, x -> for (j in 0..1) out[i * 2 + j] = x.jsonArray[j].jsonPrimitive.float }
+                return out
+            }
+            val n = head.getValue("n").jsonPrimitive.int
+            val parts = head.list("parts").map {
+                val x = it.jsonObject
+                FieldPart(x.str("k"), x.str("key"), x.str("label"), x["sure"]?.jsonPrimitive?.booleanOrNull ?: true,
+                    x.num("y").toFloat(), pairs(x.list("lanes")), pairs(x.list("hits")))
+            }
+            require(raw.size - cut - 1 == parts.size * SoundField.CHANNELS * n) { "a torn field" }
+            return SoundField(head.getValue("fps").jsonPrimitive.int, n, parts, raw, cut + 1)
+        }
+
         private fun JsonObject.str(k: String) = this[k]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content.orEmpty()
         private fun JsonObject.num(k: String) = this[k]?.takeIf { it !is JsonNull }?.jsonPrimitive?.doubleOrNull ?: 0.0
         private fun JsonElement?.tag(): SoundTag? = (this as? JsonObject)?.let { SoundTag(it.str("key"), it.str("label")) }
@@ -89,6 +128,7 @@ class SoundRepository @Inject constructor(private val api: MusixApi) {
                         (v as? JsonObject).orEmpty().mapValues { (_, n) -> n.jsonPrimitive.intOrNull ?: 0 } },
                 ),
                 hasStage = o["hasStage"]?.jsonPrimitive?.booleanOrNull ?: false,
+                hasField = o["hasField"]?.jsonPrimitive?.booleanOrNull ?: false,
                 stage = o.list("stage").map {
                     val x = it.jsonObject
                     val stem = x.str("stem")
