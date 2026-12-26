@@ -32,6 +32,7 @@ DEFAULT_LATLON = "55.7522,37.6156"
 TTL = 20 * 60.0
 _cache: dict[str, tuple[float, S.WeatherOut | None]] = {}
 _inflight: dict[str, asyncio.Task[None]] = {}
+_days: dict[str, tuple[float, tuple[list[tuple[int, str]], str]]] = {}
 _places: dict[str, tuple[float, list[S.PlaceOut]]] = {}
 
 
@@ -116,6 +117,49 @@ async def fetch(latlon: str, proxy: str | None) -> None:
             )
     # a failed round is remembered for two minutes only, so the sky is not clear for twenty
     _cache[latlon] = (time.monotonic() - (0 if got else TTL - 120), got)
+
+
+async def day(latlon: str | None, proxy: str | None) -> tuple[list[tuple[int, str]], str]:
+    """Today at the place, for the library's shelf: ((local hour, kind) of every hour, past
+    and forecast; the kind now). Cached like the sky; ([], "") when nobody answers."""
+    if not latlon:
+        return [], ""
+    hit = _days.get(latlon)
+    if hit and time.monotonic() - hit[0] < TTL:
+        return hit[1]
+    got: tuple[list[tuple[int, str]], str] = ([], "")
+    lat, lon = (float(x) for x in latlon.split(","))
+    # a request may be waiting for this one: a short turn for each way
+    for via in (None, proxy) if proxy else (None,):
+        try:
+            async with client(via) as http:
+                r = await http.get(
+                    URL,
+                    params={
+                        "latitude": lat,
+                        "longitude": lon,
+                        "current": "weather_code",
+                        "hourly": "weather_code",
+                        "timezone": "auto",
+                        "forecast_days": 1,
+                    },
+                    timeout=httpx.Timeout(3.0, connect=1.5),
+                )
+                r.raise_for_status()
+                body = r.json()
+            hours: list[tuple[int, str]] = [
+                (int(at[11:13]), kind_of(int(code)))
+                for at, code in zip(
+                    body["hourly"]["time"], body["hourly"]["weather_code"], strict=True
+                )
+                if code is not None
+            ]
+            got = (hours, kind_of(int(body["current"]["weather_code"])))
+            break
+        except Exception as e:
+            log.warning("[weather] no day via %s (%s)", via or "direct", type(e).__name__)
+    _days[latlon] = (time.monotonic() - (0 if got[0] else TTL - 120), got)
+    return got
 
 
 def _utc(day: list[str] | None) -> dt.datetime | None:

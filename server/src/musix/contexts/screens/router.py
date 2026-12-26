@@ -10,8 +10,9 @@ from musix.api.deps import Auth
 from musix.contexts.identity.security import Principal
 from musix.contexts.identity.service import get_settings
 from musix.contexts.knowledge.service import knowledge_version
-from musix.contexts.screens import achievements, service, stats, weather
+from musix.contexts.screens import achievements, history, service, shelf, shelf_pick, stats, weather
 from musix.contexts.screens import schemas as S
+from musix.contexts.screens.tasks import defer_texts
 from musix.contexts.stream.models import taste_maps, taste_profile
 from musix.errors import Invalid, NotFound
 from musix.schemas import ID_LIST
@@ -116,6 +117,64 @@ async def library_summary(p: Auth, request: Request, response: Response) -> Any:
     )
     return await etag.conditional(
         request, response, tag, lambda: service.library_summary(_ctx(request, p), head)
+    )
+
+
+async def _place(request: Request, p: Principal, tz: int) -> shelf.Place:
+    st = request.app.state
+    prefs = await _ctx(request, p).run(lambda s: get_settings(s, p.account_id))
+    return shelf.Place(
+        weather.latlon_of(prefs, st.settings.weather_latlon), st.settings.proxy_url, tz
+    )
+
+
+async def _shelf(request: Request, p: Principal, place: shelf.Place) -> S.LibraryShelfOut:
+    return S.LibraryShelfOut(shelf=await shelf.show(_ctx(request, p), place))
+
+
+@router.get("/library/shelf", response_model=S.LibraryShelfOut, responses=etag.NOT_MODIFIED)
+async def library_shelf(p: Auth, request: Request, response: Response, tz: TzOffset = 0) -> Any:
+    """«Полка»: the last one made."""
+    place = await _place(request, p, tz)
+    sky = shelf_pick.steady(*await weather.day(place.latlon, place.proxy))
+    last = sa.text(
+        "(SELECT (id, texts_at)::text FROM album_shelves WHERE account_id = :shelf_a"
+        " ORDER BY id DESC LIMIT 1)"
+    ).bindparams(shelf_a=p.account_id)
+    tag, _ = await etag.versioned_tag(
+        request, p.account_id, f"shelf:{tz}:{sky}", also=(last, _profile_version(p.account_id))
+    )
+    return await etag.conditional(request, response, tag, lambda: _shelf(request, p, place))
+
+
+@router.post("/library/shelf/next", response_model=S.LibraryShelfOut)
+async def library_shelf_next(p: Auth, request: Request, tz: TzOffset = 0) -> Any:
+    """«Другая полка»: a new one for the listener's next vibe; its texts follow."""
+    st = request.app.state
+    place = await _place(request, p, tz)
+    made = await shelf.make(st.sessionmaker, st.qdrant, st.ml, p.account_id, place, other=True)
+    if made is not None:
+        await defer_texts(st.queue, p.account_id)
+    return await _shelf(request, p, place)
+
+
+@router.get("/history", response_model=S.HistoryOut, responses=etag.NOT_MODIFIED)
+async def listening_history(
+    p: Auth,
+    request: Request,
+    response: Response,
+    tz: TzOffset = 0,
+    before: Annotated[dt.date | None, Query(description="only earlier local days")] = None,
+    days: Annotated[int, Query(ge=1, le=31)] = 7,
+) -> Any:
+    """What has been playing, by days and sittings, the newest first."""
+    seen = sa.text("(SELECT max(id) FROM listen_events WHERE account_id = :hist_a)").bindparams(
+        hist_a=p.account_id
+    )
+    shape = f"history:{tz}:{before}:{days}"
+    tag, _ = await etag.versioned_tag(request, p.account_id, shape, also=(seen,))
+    return await etag.conditional(
+        request, response, tag, lambda: history.page(_ctx(request, p), tz, before, days)
     )
 
 

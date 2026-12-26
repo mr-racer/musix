@@ -19,6 +19,7 @@ def make_queue_app(settings: Settings) -> procrastinate.App:
     from musix.contexts.knowledge import tasks as knowledge
     from musix.contexts.library import tasks as library
     from musix.contexts.media import tasks as media
+    from musix.contexts.screens import tasks as screens
     from musix.contexts.sound import tasks as sound
     from musix.contexts.stream import tasks as stream
     from musix.workers import tasks as core
@@ -35,4 +36,5 @@ def make_queue_app(settings: Settings) -> procrastinate.App:
     assistant.register(app)
     imports.register(app)
     sound.register(app)
+    screens.register(app)
     return app

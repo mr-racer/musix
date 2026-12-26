@@ -129,6 +129,70 @@ class WaveOut(Model):
     source: str  # ai | fallback
 
 
+class ShelfItem(Model):
+    """An album of the shelf. The numbers stand as the shelf was made; the reason is the
+    client's phrase, from `role` and them."""
+
+    album: AlbumOut
+    # played a lot lately · loved and left · never played · half heard · another mood
+    role: Literal["hit", "left", "never", "part", "turn"]
+    plays: int
+    songs: int  # longer than a minute
+    heard: int  # of them, played at least once
+    last_played_at: dt.datetime | None
+    song: str | None  # the most played one; for never/part the nearest not heard yet
+    song_plays: int
+    text: str | None  # one checked fact, said by the LLM; None: the client's own line
+
+
+class ShelfSky(Model):
+    """The window has been the same all day and one album suits it."""
+
+    kind: Literal["rain", "clear", "snow"]
+    index: int  # in `items`
+    song: str  # where to start
+
+
+class ShelfOut(Model):
+    """«Полка» of the phone's library (screens/shelf.py)."""
+
+    id: int
+    made_at: dt.datetime
+    next_at: dt.datetime  # by the clock; the music may bring the next one sooner
+    name: str | None  # the vibe's name
+    after: list[str]  # up to two artists
+    recent: bool  # `after` is what has just been playing; else what the vibe is made of
+    items: list[ShelfItem]
+    sky: ShelfSky | None
+    writing: bool  # the texts are still on their way (`shelf.changed` on the socket)
+    images: dict[str, ImageData]
+
+
+class LibraryShelfOut(Model):
+    shelf: ShelfOut | None  # None: nothing to make one of yet
+
+
+class HistorySitting(Model):
+    started_at: dt.datetime
+    ended_at: dt.datetime
+    # where most of it was started from
+    source: Literal["stream", "album", "playlist", "artist", "search", "queue", "assistant"] | None
+    track_ids: list[uuid.UUID]  # as played, repeats included, early skips not
+
+
+class HistoryDay(Model):
+    day: dt.date  # local
+    listened_min: int
+    sittings: list[HistorySitting]  # the newest first
+
+
+class HistoryOut(Model):
+    days: list[HistoryDay]  # the newest first, only days with music
+    next: dt.date | None  # `before` of the next page
+    tracks: dict[str, TrackOut]
+    images: dict[str, ImageData]
+
+
 class HomeOut(Model):
     recent: list[TrackOut]  # last played first
     recently_added: list[TrackOut]

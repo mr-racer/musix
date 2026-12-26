@@ -73,6 +73,8 @@ def route(payload: dict[str, Any]) -> dict[str, Any] | None:
         return {"type": "assistant.stage", "turnId": payload["turn"], "frame": payload["frame"]}
     if kind == "assistant.done":
         return {"type": "assistant.done", "turnId": payload["turn"], "status": payload["status"]}
+    if kind == "shelf":  # the library shelf got its texts (screens/shelf.py)
+        return {"type": "shelf.changed"}
     if kind == "presence":
         return {
             "type": "device.presence",
