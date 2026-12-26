@@ -1,11 +1,18 @@
 package ru.musixai.app.core.data
 
+import androidx.room.withTransaction
 import app.musix.api.models.HomeOut
 import app.musix.api.models.ImageData
 import app.musix.api.models.TrackOut
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import ru.musixai.app.core.database.KvEntity
 import ru.musixai.app.core.database.MusixDatabase
 import ru.musixai.app.core.model.ArtistRef
@@ -42,22 +49,29 @@ class HomeRepository @Inject constructor(private val api: MusixApi, private val 
     suspend fun presets(): List<ru.musixai.app.core.model.WavePreset> = api.call { stream.presetsApiV2StreamPresetsGet() }
         .sortedBy { it.position }.map { ru.musixai.app.core.model.WavePreset(it.id, it.row.value, it.labelRu) }
 
-    /** The last choice made on this device: the server has no read of it, only the PUT. */
-    val wave: Flow<Pair<String, String?>> = db.mirror().kvFlow(WAVE).map { raw ->
-        val parts = raw?.split('|')
-        (parts?.getOrNull(0)?.ifEmpty { null } ?: "mix") to parts?.getOrNull(1)?.ifEmpty { null }
+    /** The account's choice, from the synced settings (`stream`): the same on every device. */
+    val wave: Flow<Pair<String, String?>> = db.mirror().kvFlow(SyncEngine.SETTINGS).map { raw ->
+        val s = raw.settings()["stream"] as? JsonObject
+        ((s?.get("familiarity") as? JsonPrimitive)?.contentOrNull ?: "mix") to (s?.get("sound") as? JsonPrimitive)?.contentOrNull
     }
 
     suspend fun setWave(familiarity: String, sound: String?) {
         api.call { stream.settingsApiV2StreamSettingsPut(app.musix.api.models.StreamSettings(familiarity = familiarity, sound = sound)) }
-        db.mirror().putKv(KvEntity(WAVE, "$familiarity|${sound.orEmpty()}"))
+        val stream = buildJsonObject { put("familiarity", familiarity); put("sound", sound) }
+        // the mirror at once, without waiting for /sync; the other settings stay as they are
+        db.withTransaction {
+            val m = db.mirror()
+            m.putKv(KvEntity(SyncEngine.SETTINGS, JsonObject(m.kv(SyncEngine.SETTINGS).settings() + ("stream" to stream)).toString()))
+        }
     }
 
     private companion object {
         const val KEY = "screen.home"
-        const val WAVE = "wave.settings"
     }
 }
+
+private fun String?.settings(): JsonObject =
+    this?.let { runCatching { ApiJson.parseToJsonElement(it).jsonObject }.getOrNull() } ?: JsonObject(emptyMap())
 
 internal fun TrackOut.model() = Track(
     id = id.toString(), title = titleDisplay ?: title, artist = artistDisplay,
