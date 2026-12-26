@@ -14,6 +14,7 @@ import asyncio
 import base64
 import contextlib
 import logging
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -485,6 +486,9 @@ async def _tick(c: SoundClient) -> str:
 # ── the batch ─────────────────────────────────────────────────────────────────
 
 
+REMIX = re.compile(r"\b(remix\w*|rework\w*|bootleg|mash-?up)\b|ремикс", re.I)
+
+
 async def genius(s: AsyncSession, mf_id: uuid.UUID) -> D.Genius:
     """The Genius page data of the file's song (its first registration's song)."""
     song_id = await s.scalar(
@@ -520,7 +524,15 @@ async def genius(s: AsyncSession, mf_id: uuid.UUID) -> D.Genius:
             )
         )
     )
-    return D.Genius(tags=tags, credits=credits, samples=samples)
+    title = await s.scalar(
+        sa.select(T.title)
+        .where(T.media_file_id == mf_id, T.song_id == song_id)
+        .order_by(T.added_at)
+        .limit(1)
+    )
+    return D.Genius(
+        tags=tags, credits=credits, samples=samples, remix=bool(REMIX.search(title or ""))
+    )
 
 
 async def derive_one(

@@ -66,6 +66,48 @@ def test_moments_are_turns_of_the_whole_mix() -> None:
     assert _turns(quiet, [(60, -4.0), (20, -14.0), (60, -4.0)]) == []
 
 
+def _names(
+    who: dict[str, list[str]], remix: bool = False, **ev: list[float]
+) -> dict[str, str | None]:
+    """The names of a made-up song: the tags are quiet except the given ones."""
+    quiet = [0.001, 0.005, 0.001, 0.002]
+    e = {f: ev.get(f, quiet) for f in ("guitar", "piano", "strings", "brass", "woodwind")}
+    o = {"names": {"guitar": "гитара", "piano": "клавишные", "other": "синты", "drums": "барабаны"}}
+    win = {s: {g: np.full(8, 0.01) for g in ("guitar", "kb")} for s in ("mix", "other")}
+    d = ev.get("drums", [0.0, 0.0])
+    D.calibrated_names(
+        o, {**e, "drums_live": d}, {}, win, D.line_up(D.Genius(credits=who, remix=remix))
+    )
+    return o["names"]
+
+
+def test_credits_move_the_bar_but_never_name_alone() -> None:
+    """2026-12-26: the credits decide in doubt; the sound has the last word both ways."""
+    band = {"Drums": ["a"], "Bass": ["b"], "Guitar": ["c"], "Keyboards": ["d"]}
+    faint = [0.03, 0.1, 0.003, 0.01]
+    clear = [0.3, 0.6, 0.1, 0.3]
+    assert _names({}, strings=faint)["other"] == "синты и прочее"  # was «струнные»
+    assert _names({"Violin": ["v"]}, strings=faint)["other"] == "струнные"
+    assert _names({"Violin": ["v"]})["other"] == "синты и прочее"  # credited, not heard
+    assert _names(band, strings=clear)["other"] == "струнные"  # heard, Genius forgot it
+    assert _names({"Violin": ["v"]}, remix=True, strings=faint)["other"] == "синты и прочее"
+    sax = {"Saxophone": ["s"]}
+    assert _names(sax, woodwind=clear)["other"] == "деревянные духовые"
+    assert _names({"Trumpet": ["t"]}, brass=clear, woodwind=clear)["other"] == "медные духовые"
+    assert _names({}, guitar=[0.05, 0.1, 0, 0])["guitar"] is None
+    assert _names(band, guitar=[0.05, 0.1, 0, 0])["guitar"] == "гитара"
+
+
+def test_a_credited_drummer_is_no_drum_machine_unless_it_plainly_sounds_so() -> None:
+    kit, prog = {"Drums": ["a"]}, {"Drum Programmer": ["a"]}
+    assert _names({}, drums=[-0.12, -0.12])["drums"] == "драм-машина"
+    assert _names(kit, drums=[-0.12, -0.12])["drums"] == "барабаны"  # Brothers in Arms
+    assert _names(kit, drums=[-0.38, -0.38])["drums"] == "драм-машина"  # SexyBack
+    assert _names(kit, drums=[0.03, 0.03])["drums"] == "живые барабаны"
+    assert _names(prog, drums=[0.1, 0.1])["drums"] == "барабаны"
+    assert _names({**kit, **prog}, drums=[-0.12, -0.12])["drums"] == "драм-машина"
+
+
 def test_stage_names_only_what_the_evidence_says() -> None:
     """The owner's per-stem review (2026-10-25): no claim and no clear tags — off the stage
     (Stronger's "guitar" stem); a voice in the "other" stem is a vocal sample (Bound 2); the
@@ -73,9 +115,14 @@ def test_stage_names_only_what_the_evidence_says() -> None:
     msn = D.melodic_stage_name
     assert msn("guitar", {"guitar": None}, {"guitar": 0.22, "voice": 0.05, "keys": 0.01}) is None
     assert msn("guitar", {"guitar": "гитара"}, {"guitar": 0.6}) == "guitar"
-    assert msn("other", {"other": "синты и прочее"}, {"voice": 0.4, "synth": 0.02}) == "vocal_sample"
+    assert (
+        msn("other", {"other": "синты и прочее"}, {"voice": 0.4, "synth": 0.02}) == "vocal_sample"
+    )
     assert msn("other", {"other": "синты и прочее"}, {"synth": 0.05}) == "synths"
-    assert msn("other", {"other": "струнные"}, {"synth": 0.09, "strings": 0.05}) == ["strings", "synths"]
+    assert msn("other", {"other": "струнные"}, {"synth": 0.09, "strings": 0.05}) == [
+        "strings",
+        "synths",
+    ]
     assert msn("piano", {"piano": None}, {"keys": 0.02}) is None
     assert msn("piano", {"piano": None}, {"keys": 0.45, "guitar": 0.1}) == "keys"
 
@@ -85,8 +132,19 @@ def test_bass_by_evidence() -> None:
     is only «бас» (bad guy, Niggas in Paris); a pure sub is a synth bass (Rockstar)."""
     g = D.Genius(tags=[], credits={}, samples=[])
     an = {"names": {"bass": "бас-гитара"}}
-    assert D.bass_name(an, {"b808": {"hits": 593, "ring": 170, "tail_db": 4.5}}, "драм-машина", g) == "808-бас"
-    assert D.bass_name(an, {"b808": {"hits": 300, "ring": 0, "tail_db": None}, "bass_harm": -24.0}, "драм-машина", g) == "бас"
+    assert (
+        D.bass_name(an, {"b808": {"hits": 593, "ring": 170, "tail_db": 4.5}}, "драм-машина", g)
+        == "808-бас"
+    )
+    assert (
+        D.bass_name(
+            an,
+            {"b808": {"hits": 300, "ring": 0, "tail_db": None}, "bass_harm": -24.0},
+            "драм-машина",
+            g,
+        )
+        == "бас"
+    )
     assert D.bass_name(an, {"bass_harm": -63.5}, "драм-машина", g) == "синт-бас"
     assert D.bass_name(an, {"bass_harm": -20.0}, "живые барабаны", g) == "бас-гитара"
 

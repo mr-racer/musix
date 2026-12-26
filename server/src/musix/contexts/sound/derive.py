@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import itertools
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -26,7 +27,8 @@ from musix.contexts.sound import words as W
 
 # v2: the stage's names (owner's per-stem review, 2026-10-25), bass rules, no vocal gender
 # v3: moments are the turns of the whole mix, no instrument entries (2026-12-26)
-DERIVE_VER = 3
+# v4: instruments are heard by several tags at once and checked against the credits (2026-12-26)
+DERIVE_VER = 4
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Genius:
     tags: list[str] = field(default_factory=list)
     credits: dict[str, list[str]] = field(default_factory=dict)
     samples: list[str] = field(default_factory=list)
+    remix: bool = False  # the page credits the players of the original, not of this recording
 
 
 def _f16(s: str) -> np.ndarray:
@@ -476,10 +479,39 @@ def tempo_words(t: dict[str, Any]) -> str:
     return f"{speed}, {feel}" if feel else speed
 
 
-# Claim thresholds fitted on gt.json (liner notes + songbpm + known recordings, 50 tracks,
-# 2026-10-18; calib2.py): an instrument is named only where precision was >= 90 %.
-CLAIM = {"guitar": 0.205, "strings": 0.065, "brass": 0.392, "piano": 0.255, "woodwind": 0.113}
-DRUMS_LIVE, DRUMS_MACHINE = 0.069, -0.065  # between the two: just «барабаны»
+# An instrument is named when the tagger hears it; the credits only move the bar, never name
+# alone. Guitar and piano: the tagger's p95 on their stem (gt.json, precision >= 90 %, 2026-10-18).
+# Strings and winds: one tag was not enough — of the songs with a full line-up on Genius it
+# named strings right in 46 % and winds in 56 %. HEAR adds what else the tagger hears in the
+# song (1661 line-ups, artists held out, 2026-12-26): 69 % and 66 % at a like number of names,
+# and more in truth, since Genius leaves players out (the sax of Smooth Operator).
+CLAIM = {"guitar": 0.205, "brass": 0.392, "piano": 0.255, "woodwind": 0.113}
+CREDITED = {"guitar": 0.05, "piano": 0.12}  # the bar when the credits name a player
+HEAR: dict[str, tuple[float, dict[str, float]]] = {
+    "strings": (
+        1.192,
+        {
+            "str95": 0.44,
+            "str95_mix": 0.185,
+            "str75": 0.429,
+            "ww95": -0.236,
+            "gtr": -0.248,
+            "keys": 0.152,
+        },
+    ),
+    "winds": (
+        -0.131,
+        {"br95": 0.513, "ww95": 0.082, "gtr_mix": -0.257, "wind95": 0.292, "gtr": 0.126},
+    ),
+}
+# P(credited | sound) that names the family: the credits name a player / say nothing certain /
+# list a full line-up without one
+HEAR_BAR = {"strings": (0.12, 0.45, 0.6), "winds": (0.12, 0.4, 0.5)}
+FULL_LINEUP = 4  # instrument families in the credits: a missing one is probably not there
+# kit tags minus machine tags; between the bars just «барабаны». (machine, live) bars: a credited
+# drummer needs a clear machine sound to be overruled (SexyBack, not Brothers in Arms), and
+# programming without a drummer a clear kit
+DRUMS_BARS = {"kit": (-0.2, 0.0), "none": (-0.065, 0.069), "programmed": (-0.03, 0.15)}
 FAM_STEM = {
     "guitar": "guitar",
     "piano": "piano",
@@ -498,24 +530,108 @@ def _claim_score(ev: dict[str, Any], shares: dict[str, float], fam: str) -> floa
     return float(ev[fam][1] * (1.0 if gate >= 0.01 else 0.3))
 
 
-def calibrated_names(o: dict[str, Any], ev: dict[str, Any], shares: dict[str, float]) -> list[str]:
+@dataclass(frozen=True)
+class LineUp:
+    """Who the credits say plays: families of CREDIT_FAMILY and what is known of the drums."""
+
+    families: frozenset[str] = frozenset()
+    drums: str = "none"  # kit | programmed | none
+
+    @property
+    def full(self) -> bool:
+        return len(self.families & PLAYERS) >= FULL_LINEUP
+
+    def level(self, *fam: str) -> int:
+        """Index of the bar: 0 credited, 1 unknown, 2 a full line-up without it."""
+        return 0 if self.families & set(fam) else 2 if self.full else 1
+
+
+def line_up(g: Genius) -> LineUp:
+    if g.remix:
+        return LineUp()
+    roles = [
+        r
+        for r in (x.lower() for x in g.credits if x)
+        if "engineer" not in r and "producer" not in r
+    ]
+    kit = any(
+        re.fullmatch(r"((live|acoustic|additional) )?drums|drum kit|drummer", r) for r in roles
+    )
+    prog = any(re.search(r"program|drum machine|808|beat|sampl|electronics", r) for r in roles)
+    drums = "kit" if kit and not prog else "programmed" if prog and not kit else "none"
+    return LineUp(frozenset(credit_families(g)), drums)
+
+
+def heard(ev: dict[str, Any], win: dict[str, dict[str, np.ndarray]]) -> dict[str, float]:
+    """P(family | the tags of the whole song) for HEAR's families."""
+
+    def w(stem: str, group: str) -> float:
+        x = win.get(stem, {}).get(group)
+        return float(np.percentile(x, 75)) if x is not None and len(x) else 0.0
+
+    x = {
+        "str75": ev["strings"][0],
+        "str95": ev["strings"][1],
+        "str95_mix": ev["strings"][3],
+        "br95": ev["brass"][1],
+        "ww95": ev["woodwind"][1],
+        "wind95": max(ev["brass"][1], ev["woodwind"][1]),
+        "gtr": w("other", "guitar"),
+        "gtr_mix": w("mix", "guitar"),
+        "keys": w("other", "kb"),
+    }
+    lg = {k: math.log(max(float(v), 1e-4)) for k, v in x.items()}
+    return {
+        f: 1 / (1 + math.exp(-(b + sum(c * lg[k] for k, c in cs.items()))))
+        for f, (b, cs) in HEAR.items()
+    }
+
+
+def calibrated_names(
+    o: dict[str, Any],
+    ev: dict[str, Any],
+    shares: dict[str, float],
+    win: dict[str, dict[str, np.ndarray]],
+    who: LineUp,
+) -> list[str]:
     n = o["names"]
     sc = {f: _claim_score(ev, shares, f) for f in ("guitar", "brass", "piano", "woodwind")}
+    # the raw score stays the ranker's feature (claim.strings); the name goes by `p`
     sc["strings"] = max(_claim_score(ev, shares, "strings"), ev["strings"][3] * 0.6)
-    n["guitar"] = "гитара" if sc["guitar"] >= CLAIM["guitar"] else None
+    p = heard(ev, win)
+    if shares.get("other", 1.0) < 0.01:
+        p = dict.fromkeys(p, 0.0)
+    fam = who.families
+    n["guitar"] = (
+        "гитара" if sc["guitar"] >= (CREDITED if "гитара" in fam else CLAIM)["guitar"] else None
+    )
     if n.get("piano") in ("пианино", "электропиано", "клавишные"):
-        n["piano"] = n["piano"] if sc["piano"] >= CLAIM["piano"] else None
-    # woodwind alone is never claimed (synth leads tag as woodwind); with brass it is «духовые»
-    colours = ["струнные"] if sc["strings"] >= CLAIM["strings"] else []
-    if sc["brass"] >= CLAIM["brass"]:
-        colours.append("духовые" if sc["woodwind"] >= CLAIM["woodwind"] else "медные духовые")
+        n["piano"] = (
+            n["piano"]
+            if sc["piano"] >= (CREDITED if "клавишные" in fam else CLAIM)["piano"]
+            else None
+        )
+    strings = p["strings"] >= HEAR_BAR["strings"][who.level("струнные")]
+    winds = p["winds"] >= HEAR_BAR["winds"][who.level("медные", "деревянные")]
+    if "деревянные" in fam and sc["woodwind"] >= CLAIM["woodwind"]:
+        winds = True  # a credited sax the tagger hears; HEAR leans on the brass tag
+    colours = ["струнные"] if strings else []
+    if winds:
+        # which winds: the credits where they tell, else the tags; woodwind alone is never
+        # claimed by ear (synth leads tag as woodwind)
+        brass, wood = "медные" in fam, "деревянные" in fam
+        if brass == wood:
+            wood = sc["woodwind"] >= CLAIM["woodwind"]
+            brass = True
+        colours.append(
+            "духовые" if brass and wood else "медные духовые" if brass else "деревянные духовые"
+        )
     n["other"] = " и ".join(colours) if colours else ("синты и прочее" if n.get("other") else None)
     d = (ev["drums_live"][0] + ev["drums_live"][1]) / 2
-    n["drums"] = (
-        "живые барабаны" if d >= DRUMS_LIVE else "драм-машина" if d <= DRUMS_MACHINE else "барабаны"
-    )
+    machine, live = DRUMS_BARS[who.drums]
+    n["drums"] = "живые барабаны" if d >= live else "драм-машина" if d <= machine else "барабаны"
     o["claim_scores"] = {f: round(v, 3) for f, v in sc.items()} | {"drums_live": round(d, 3)}
-    return [f for f in ("strings", "brass") if sc[f] >= CLAIM[f]]
+    return [f for f, on in (("strings", strings), ("brass", winds)) if on]
 
 
 class WindowTags:
@@ -597,6 +713,9 @@ CREDIT_FAMILY = [
     (r"scratch|turntable", "скретчи"),
     (r"background vocals|additional vocals", "бэк-вокал"),
 ]
+
+
+PLAYERS = frozenset({"клавишные", "гитара", "бас", "ударные", "струнные", "медные", "деревянные"})
 
 
 def credit_families(g: Genius) -> list[str]:
@@ -985,14 +1104,14 @@ def features(measures: dict[str, Any], g: Genius) -> dict[str, Any]:
         o["names"]["bass"] = None
         lanes.pop("bass", None)
         o["lanes"] = [ln for ln in o["lanes"] if ln["stem"] != "bass"]
-    claimed = calibrated_names(o, extra["claim_ev"], shares)
+    wt = WindowTags(extra)
+    claimed = calibrated_names(o, extra["claim_ev"], shares, wt.z, line_up(g))
     if o["names"].get("bass"):
         o["names"]["bass"] = bass_name(measures["an"], extra, o["names"].get("drums"), g)
     # sample-based songs: a "new part" on the guitar/other stem is often a sample, and voice
     # samples come out as strings or synths (owner, Power): stricter naming, a 0.5 strings bar
     rap = any("rap" in t.lower() or "hip-hop" in t.lower() for t in g.tags)
     vocal_samples = "Vocal Samples" in g.credits or (bool(g.samples) and rap)
-    wt = WindowTags(extra)
     orch = orchestral_peaks(wt, lanes, claimed, thr=0.5 if vocal_samples else 0.15)
     active = {s for s, segs in lanes.items() if sum(b - a for a, b in segs) >= 0.1 * dur}
     sp, sp_f = spaciousness(o, active)
@@ -1040,7 +1159,9 @@ def features(measures: dict[str, Any], g: Genius) -> dict[str, Any]:
 STAGE_V1 = ["vocals", "drums", "bass", "guitar", "piano", "other"]
 DRUM_PART = {"kick": ["kick"], "snare": ["snare"], "hats": ["hh", "cym"], "toms": ["toms"]}
 KEYS_ON, SYNTH_ON, VOICE_ON, SYNTH_TOO = 0.25, 0.06, 0.2, 0.08
-ENTRY_EDGE = 3.0  # s: a part entry inside a stem counts only at a section edge (45 % vs 17-25 % random)
+ENTRY_EDGE = (
+    3.0  # s: a part entry inside a stem counts only at a section edge (45 % vs 17-25 % random)
+)
 BASS_808_RING, BASS_808_DB, BASS_PURE_SUB = 0.10, -10.0, -58.0
 
 
@@ -1064,7 +1185,9 @@ def _tag_means(extra: dict[str, Any], stem: str, act: np.ndarray) -> dict[str, f
     return out
 
 
-def melodic_stage_name(stem: str, n: dict[str, Any], tg: dict[str, float]) -> str | list[str] | None:
+def melodic_stage_name(
+    stem: str, n: dict[str, Any], tg: dict[str, float]
+) -> str | list[str] | None:
     """A melodic stem's stage name key, or None to leave it off the stage. The calibrated claim
     names guitar, piano and the orchestral families; past that only clear tags of its own
     stretches: keys >= 0.25, synths >= 0.06 and above guitar and keys, a voice >= 0.2 above any
@@ -1092,7 +1215,9 @@ def melodic_stage_name(stem: str, n: dict[str, Any], tg: dict[str, float]) -> st
     return None
 
 
-def bass_name(an: dict[str, Any], extra: dict[str, Any], drums: str | None, g: Genius) -> str | None:
+def bass_name(
+    an: dict[str, Any], extra: dict[str, Any], drums: str | None, g: Genius
+) -> str | None:
     """The bass by evidence, else plain «бас». An 808 is the kick tails measure moved into the
     bass (ringing on >= 10 % of the hits, the tails within 10 dB of the bass stem); a pure sub
     with no overtones (< -58 dB) is a synth bass or an 808; «бас-гитара» only where the tagger
@@ -1102,14 +1227,17 @@ def bass_name(an: dict[str, Any], extra: dict[str, Any], drums: str | None, g: G
     b808, harm = extra.get("b808"), extra.get("bass_harm")
     if b808 is not None:
         hits = max(1, b808.get("hits") or 0)
-        if b808.get("ring", 0) / hits >= BASS_808_RING and (b808.get("tail_db") or -99) >= BASS_808_DB:
+        if (
+            b808.get("ring", 0) / hits >= BASS_808_RING
+            and (b808.get("tail_db") or -99) >= BASS_808_DB
+        ):
             return "808-бас"
         if cur == "808-бас":
             cur = "бас"  # the drums-stem rule fired on rock (Death Valley, How Many More Times)
     if harm is not None and harm < BASS_PURE_SUB:
         return "808-бас" if cur == "808-бас" else "синт-бас"
     if cur == "бас-гитара":
-        band = drums == "живые барабаны" or "бас" in credit_families(g)
+        band = drums == "живые барабаны" or "бас" in line_up(g).families
         return cur if band and (harm is None or harm >= BASS_PURE_SUB) else "бас"
     return cur
 
@@ -1128,13 +1256,17 @@ def stage_parts(f: dict[str, Any], measures: dict[str, Any]) -> list[dict[str, A
         if "stage_on" in extra and stem not in on:
             continue  # v2 rows know what the player shows; a part it never puts up needs no name
         if stem in MELODIC:
-            nm = melodic_stage_name(stem, names, _tag_means(extra, stem, _stage_windows(extra, on.get(stem))))
+            nm = melodic_stage_name(
+                stem, names, _tag_means(extra, stem, _stage_windows(extra, on.get(stem)))
+            )
         elif stem == "vocals":
             nm = "voice"
         elif stem == "bass":
             nm = W.name_keys(names.get("bass") or "бас")[0]
         elif stem == "drums":
-            nm = {"живые барабаны": "drums_live", "драм-машина": "drum_machine"}.get(names.get("drums") or "", "drums")
+            nm = {"живые барабаны": "drums_live", "драм-машина": "drum_machine"}.get(
+                names.get("drums") or "", "drums"
+            )
         else:  # a DrumSep part: only where describe() kept it (phantom snare/toms, owner's v3 marks)
             parts = [p for p in DRUM_PART[stem] if p in shown]
             if not parts:
@@ -1143,7 +1275,8 @@ def stage_parts(f: dict[str, Any], measures: dict[str, Any]) -> list[dict[str, A
         if nm is None:
             continue
         ent = [
-            t for t in (extra.get("part_entries") or {}).get(stem, [])
+            t
+            for t in (extra.get("part_entries") or {}).get(stem, [])
             if any(abs(t - e) <= ENTRY_EDGE for e in edges)
         ][:2]
         out.append(dict(stem=stem, names=[nm] if isinstance(nm, str) else nm, entries=ent))
