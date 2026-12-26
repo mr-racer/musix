@@ -1,6 +1,14 @@
 package ru.musixai.app.core.designsystem.content
 
 import ru.musixai.app.core.designsystem.text
+import ru.musixai.app.core.designsystem.motion.rise
+import ru.musixai.app.core.designsystem.motion.Entry
+import ru.musixai.app.core.designsystem.gesture.HapticPattern
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -170,3 +178,118 @@ fun CoverStack(items: List<StackItem>, onPick: (Int, Rect) -> Unit, modifier: Mo
 }
 
 private class Ref<T>(var value: T)
+
+/**
+ * The same stack with one cover standing out at rest (the library's shelf, 2026-12-26): [selected] stays
+ * lifted, the others are dimmed and make way. A finger going sideways slides the choice along the stack
+ * ([onSelect], a tick on each), a tap on another cover chooses it, a tap on the chosen one picks it
+ * ([onPick] with where it stands, root px). A page scrolled over the stack takes nothing.
+ * [spot] marks a cover (a flight's source); [entry] plays the covers' way in while it is fresh.
+ */
+@Composable
+fun CoverStack(
+    items: List<StackItem>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onPick: (Int, Rect) -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 124.dp,
+    entry: Entry? = null,
+    spot: (Int) -> Modifier = { Modifier },
+) {
+    if (items.isEmpty()) return
+    val c = MusixTheme.colors
+    val n = items.size
+    val haptics = LocalMusixHaptics.current
+    val chosen by rememberUpdatedState(selected.coerceIn(0, n - 1))
+    val select by rememberUpdatedState(onSelect)
+    val pick by rememberUpdatedState(onPick)
+    val origin = remember { Ref(Offset.Zero) }
+    val lift = remember(n) { List(n) { Animatable(if (it == selected) 1f else 0f) } }
+    val spec = remember { springOf<Float>(0.3f, 0.86f) }
+    LaunchedEffect(selected, n) { lift.forEachIndexed { i, a -> launch { a.animateTo(if (i == selected) 1f else 0f, spec) } } }
+    BoxWithConstraints(modifier.fillMaxWidth().height(size + 22.dp).onGloballyPositioned { origin.value = it.positionInRoot() }) {
+        val density = LocalDensity.current
+        val w = constraints.maxWidth.toFloat()
+        val sz = with(density) { size.toPx() }
+        val step = if (n > 1) minOf(sz * 0.72f, (w - sz) / (n - 1)) else 0f
+        fun rect(i: Int): Rect { val x = origin.value.x + i * step; val y = origin.value.y + with(density) { 9.dp.toPx() }; return Rect(x, y, x + sz, y + sz) }
+        fun turn(i: Int) { haptics.perform(HapticPattern.Turn, fromUser = true); select(i) }
+        Box(
+            Modifier.fillMaxSize().pointerInput(n, step) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val slop = viewConfiguration.touchSlop
+                    var mine = false
+                    var up = false
+                    while (true) {
+                        val ch = awaitPointerEvent(PointerEventPass.Main).changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) { up = true; if (mine) ch.consume(); break }
+                        if (!mine) {
+                            val d = ch.position - down.position
+                            if (abs(d.y) > slop && abs(d.y) > abs(d.x)) break   // the page's scroll
+                            if (abs(d.x) > slop) mine = true
+                        }
+                        if (mine) {
+                            ch.consume()
+                            val i = stackUnder(ch.position.x, sz, step, n)
+                            if (i != chosen) turn(i)
+                        }
+                    }
+                    if (up && !mine) {
+                        val i = stackAt(down.position.x, chosen, sz, step, n)
+                        if (i == chosen) pick(i, rect(i)) else turn(i)
+                    }
+                }
+            },
+        ) {
+            items.forEachIndexed { i, item ->
+                Box(
+                    Modifier.zIndex(if (i == selected) 50f else 20f - abs(i - selected))
+                        .offset { IntOffset((i * step).roundToInt(), 18.dp.roundToPx()) }
+                        .then(if (entry != null) Modifier.rise(delayMs = i * 45, durationMs = 520, entry = entry) else Modifier)
+                        .size(size)
+                        .semantics {
+                            role = Role.Button; this.selected = i == chosen
+                            contentDescription = item.name + (item.year?.let { ", $it" } ?: "")
+                            onClick { if (i == chosen) pick(i, rect(i)) else select(i); true }
+                        }
+                        .graphicsLayer {
+                            val v = lift[i].value
+                            val side = if (i < chosen) -1f else if (i > chosen) 1f else 0f
+                            val spread = side * minOf(14.dp.toPx(), step * 0.4f) * lift.maxOf { it.value }
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            // the ends stay on the page: the stack makes way only as far as its edges
+                            translationX = (i * step + spread).coerceIn(0f, (n - 1) * step) - i * step
+                            translationY = -9.dp.toPx() * v
+                            rotationZ = (i - (n - 1) / 2f) * 1.1f * (1f - v)
+                            val s = 1f + 0.08f * v
+                            scaleX = s; scaleY = s
+                        }
+                        .shadow(8.dp, StackShape)
+                        .then(spot(i))
+                        .clip(StackShape)
+                        .background(c.plate)
+                        .drawWithContent { drawContent(); drawRect(Color.Black.copy(alpha = 0.34f * (1f - lift[i].value.coerceIn(0f, 1f)))) },
+                ) {
+                    if (item.image != null) AsyncImage(item.image, null, Modifier.size(size), contentScale = ContentScale.Crop)
+                    else Cover(null, item.name, "", size = size, radius = 8.dp, shadow = false)
+                }
+            }
+        }
+    }
+}
+
+private val StackShape = RoundedCornerShape(8.dp)
+
+/** The cover a tap at [x] falls on: the nearer to the chosen one, the higher it lies, so to the left of it
+ *  covers show their left edges and to the right of it their right ones. */
+internal fun stackAt(x: Float, chosen: Int, size: Float, step: Float, n: Int): Int = when {
+    step <= 0f || (x >= chosen * step && x <= chosen * step + size) -> chosen
+    x < chosen * step -> (x / step).toInt().coerceIn(0, n - 1)
+    else -> kotlin.math.ceil((x - size) / step).toInt().coerceIn(0, n - 1)
+}
+
+/** The cover under a finger sliding along the stack: the one whose middle is nearest. */
+internal fun stackUnder(x: Float, size: Float, step: Float, n: Int): Int =
+    if (step <= 0f) 0 else ((x - (size - step) / 2f) / step).let { kotlin.math.floor(it).toInt() }.coerceIn(0, n - 1)

@@ -74,4 +74,30 @@ class PinchWallLayoutTest {
         // First item never dips below topContentPaddingPx
         assertTrue(row0B.first().rectB.top <= 300.5f)
     }
+
+    /** The shelf and the heading over the rows: they travel with them, and the scroll is told by them. */
+    @Test
+    fun theItemOverTheRowsTravelsWithThem() {
+        val head = 900f
+        fun plan(from: Int, to: Int, headTop: Float, cy: Float, shown: Boolean = true) = buildPinchPlan(
+            groups = groups(40), fromCols = from, toCols = to, viewportWidthPx = 1080f, viewportHeightPx = 2400f, topContentPaddingPx = 156f,
+            horizontalPaddingPx = 60f, density = 3f, isArtist = false,
+            measuredRowTops = mapOf((0 to 0) to headTop + head + wallGridMetrics(from, 1080f, 60f, 3f, false).rowGapPx),
+            centroidX = 540f, centroidY = cy, itemKey = { it }, headPx = head, headShown = shown, lineBottomPx = 294f,
+        )!!
+        // at the top of the page: smaller tiles cannot push the shelf down, it stays where it is
+        val top = plan(2, 3, headTop = 156f, cy = 1500f)
+        assertEquals(PinchCommitTarget(0, 0), top.commitTarget)
+        assertEquals(0f, top.headShiftPx, 0.5f)
+        // scrolled half-way over the shelf: where the head ends up is where the scroll puts it
+        val half = plan(2, 3, headTop = -300f, cy = 1500f)
+        assertEquals(0, half.commitTarget.entryIndex)
+        assertEquals(156f - (-300f + half.headShiftPx), half.commitTarget.scrollOffsetPx.toFloat(), 1f)
+        val row = half.tiles.first { it.flatIndex == 0 }.rectB.top
+        assertEquals(-300f + half.headShiftPx + head + 48f, row, 1f)
+        // the head is not composed: the rows stop under the stuck heading
+        val away = plan(2, 4, headTop = -700f, cy = 400f, shown = false)
+        assertTrue(away.tiles.first { it.flatIndex == 0 }.rectB.top <= 294f + 6.5f)
+        assertEquals(0f, away.headShiftPx, 0f)
+    }
 }

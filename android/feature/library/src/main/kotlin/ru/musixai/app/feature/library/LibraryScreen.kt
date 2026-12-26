@@ -1,14 +1,9 @@
 package ru.musixai.app.feature.library
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -65,12 +60,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import ru.musixai.app.core.data.AlbumSort
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.Cover
@@ -85,7 +79,8 @@ import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.surface.GlassScene
 import ru.musixai.app.core.designsystem.surface.GlassTone
 import ru.musixai.app.core.designsystem.surface.LargeTitleHeader
-import ru.musixai.app.core.designsystem.surface.LargeTitleTab
+import ru.musixai.app.core.designsystem.surface.LargeTitleHeight
+import ru.musixai.app.core.designsystem.surface.LocalToasts
 import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.surface.rememberMorph
 import ru.musixai.app.core.designsystem.text
@@ -102,20 +97,25 @@ fun LibraryRoute(
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit = {},
     onPlaylist: (String) -> Unit,
+    onHistory: () -> Unit = {},
+    onShelfAlbum: (id: String, from: Any) -> Unit = { id, _ -> onAlbum(id) },
     stats: @Composable () -> Unit,
     vm: LibraryViewModel = hiltViewModel(),
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    LibraryScreen(ui, vm, onAlbum, onArtist, onPlaylist, stats)
+    LifecycleResumeEffect(vm) { vm.enter(); onPauseOrDispose { vm.leave() } }
+    LibraryScreen(ui, vm, onAlbum, onArtist, onPlaylist, onHistory, onShelfAlbum, stats)
 }
 
 @Composable
 fun LibraryScreen(
     ui: LibraryUi,
-    vm: LibraryViewModel,
+    vm: LibraryActions,
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
     onPlaylist: (String) -> Unit,
+    onHistory: () -> Unit,
+    onShelfAlbum: (id: String, from: Any) -> Unit,
     stats: @Composable () -> Unit,
 ) {
     val c = MusixTheme.colors
@@ -130,13 +130,15 @@ fun LibraryScreen(
     val artistsListState = rememberLazyListState()
     val playlistsGridState = rememberLazyGridState()
     val statsScrollState = rememberScrollState()
+    val albumFrame = remember(albumsListState) { WallFrame(albumsListState) }
+    val artistFrame = remember(artistsListState) { WallFrame(artistsListState) }
+    val shelf by vm.shelf.collectAsStateWithLifecycle()
+    val toasts = LocalToasts.current
 
     var activeAlbumGroup by remember { mutableIntStateOf(0) }
     var activeArtistGroup by remember { mutableIntStateOf(0) }
     var albumJumpLock by remember { mutableStateOf<Int?>(null) }
     var artistJumpLock by remember { mutableStateOf<Int?>(null) }
-    var highlightedAlbumGroupKey by remember { mutableStateOf<String?>(null) }
-    var highlightedArtistGroupKey by remember { mutableStateOf<String?>(null) }
     var pinchActive by remember { mutableStateOf(false) }
 
     // Choreographed group-jump glide animation states (read in draw phase only)
@@ -157,6 +159,11 @@ fun LibraryScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     val menuMorph = rememberMorph(menuOpen, reduced)
+
+    // The wall's groups, out of its heading
+    var groupsOpen by remember { mutableStateOf(false) }
+    var groupsAnchor by remember { mutableStateOf<Rect?>(null) }
+    val groupsMorph = rememberMorph(groupsOpen, reduced)
 
     // New playlist morph menu state
     var newPlOpen by remember { mutableStateOf(false) }
@@ -233,42 +240,14 @@ fun LibraryScreen(
     }
 
     val currentTab = tabs[pagerState.currentPage]
-    val showMenuBtn = currentTab == LibraryTab.Albums || currentTab == LibraryTab.Artists
-    val activeGroups = when (currentTab) {
-        LibraryTab.Albums -> ui.albumGroups
-        LibraryTab.Artists -> ui.artistGroups
-        else -> emptyList()
-    }
-    val showChips = showMenuBtn && activeGroups.size > 1
-    val chipsHeight = if (showChips) 42.dp else 0.dp
 
-    // Track item 0 height so listFold stays 100% continuous across GroupHeadingRow -> first GridRow
-    var albumItem0H by remember { mutableFloatStateOf(with(density) { 48.dp.toPx() }) }
-    var artistItem0H by remember { mutableFloatStateOf(with(density) { 48.dp.toPx() }) }
-    LaunchedEffect(albumsListState) {
-        snapshotFlow { albumsListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size }
-            .distinctUntilChanged()
-            .collect { sz -> if (sz != null && sz > 0) albumItem0H = sz.toFloat() }
-    }
-    LaunchedEffect(artistsListState) {
-        snapshotFlow { artistsListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }?.size }
-            .distinctUntilChanged()
-            .collect { sz -> if (sz != null && sz > 0) artistItem0H = sz.toFloat() }
-    }
-
-    // Generous 104 dp fold range so "Библиотека" visibly and smoothly folds & unfolds
-    val foldRangePx = with(density) { 104.dp.toPx() }
-    val albumGapPx = with(density) { (if (ui.albumCols == 4) 2.dp else if (ui.albumCols == 3) 16.dp else 20.dp).toPx() }
-    val artistGapPx = with(density) { (if (ui.artistCols == 4) 2.dp else if (ui.artistCols == 3) 16.dp else 20.dp).toPx() }
-
-    val collapse by remember(
-        albumsListState, artistsListState, playlistsGridState, statsScrollState, pagerState,
-        foldRangePx, albumItem0H, artistItem0H, albumGapPx, artistGapPx,
-    ) {
+    // the sections' title folds over the first 48 dp of any section
+    val foldRangePx = with(density) { 48.dp.toPx() }
+    val collapse by remember(albumFrame, artistFrame, playlistsGridState, statsScrollState, pagerState, foldRangePx) {
         derivedStateOf {
             fun foldOf(page: Int): Float = when (page) {
-                0 -> continuousListFold(albumsListState, albumItem0H + albumGapPx, foldRangePx)
-                1 -> continuousListFold(artistsListState, artistItem0H + artistGapPx, foldRangePx)
+                0 -> albumFrame.fold(foldRangePx)
+                1 -> artistFrame.fold(foldRangePx)
                 2 -> gridFold(playlistsGridState, foldRangePx)
                 else -> (statsScrollState.value / foldRangePx).coerceIn(0f, 1f)
             }
@@ -283,39 +262,27 @@ fun LibraryScreen(
         }
     }
 
-    val activePaneScrolling by remember(albumsListState, artistsListState, playlistsGridState, statsScrollState, pagerState) {
-        derivedStateOf {
-            when (pagerState.currentPage) {
-                0 -> albumsListState.isScrollInProgress
-                1 -> artistsListState.isScrollInProgress
-                2 -> playlistsGridState.isScrollInProgress
-                else -> statsScrollState.isScrollInProgress
-            }
-        }
-    }
-
     // Helper for smooth choreographed group jump ("плавная проходка")
     fun launchGroupJump(
         listState: LazyListState,
-        targetEntry: Int,
-        totalEntries: Int,
+        targetItem: Int,
+        targetOffset: Int,
+        totalItems: Int,
         groupIndex: Int,
-        groupKey: String,
         wallAlpha: Animatable<Float, *>,
         wallOffsetY: Animatable<Float, *>,
         wallScale: Animatable<Float, *>,
         setLock: (Int?) -> Unit,
-        setHighlight: (String?) -> Unit,
     ): Job = scope.launch {
         setLock(groupIndex)
         val cur = listState.firstVisibleItemIndex
-        val delta = targetEntry - cur
+        val delta = targetItem - cur
         val dir = if (delta >= 0) 1 else -1
         try {
             if (reduced) {
-                listState.scrollToItem(targetEntry)
+                listState.scrollToItem(targetItem, targetOffset)
             } else if (abs(delta) <= 10) {
-                listState.animateScrollToItem(targetEntry)
+                listState.animateScrollToItem(targetItem, targetOffset)
             } else {
                 // Far group: soft directional dip -> land 5 rows ahead -> smooth decelerating glide right onto target
                 val shiftPx = with(density) { 18.dp.toPx() }
@@ -324,20 +291,17 @@ fun LibraryScreen(
                 val departS = launch { wallScale.animateTo(0.985f, tween(110)) }
                 departAlpha.join(); departY.join(); departS.join()
 
-                val approachIdx = (targetEntry - dir * 5).coerceIn(0, (totalEntries - 1).coerceAtLeast(0))
+                val approachIdx = (targetItem - dir * 5).coerceIn(0, (totalItems - 1).coerceAtLeast(0))
                 listState.scrollToItem(approachIdx)
 
                 wallOffsetY.snapTo(dir * shiftPx * 1.25f)
-                val scrollJob = launch { listState.animateScrollToItem(targetEntry) }
+                val scrollJob = launch { listState.animateScrollToItem(targetItem, targetOffset) }
                 val arriveAlpha = launch { wallAlpha.animateTo(1f, tween(340, easing = GlideOutEase)) }
                 val arriveY = launch { wallOffsetY.animateTo(0f, tween(360, easing = GlideOutEase)) }
                 val arriveS = launch { wallScale.animateTo(1f, tween(340, easing = GlideOutEase)) }
                 scrollJob.join(); arriveAlpha.join(); arriveY.join(); arriveS.join()
             }
             haptics.perform(HapticPattern.Group, fromUser = true)
-            setHighlight(groupKey)
-            delay(620)
-            setHighlight(null)
         } finally {
             wallAlpha.snapTo(1f)
             wallOffsetY.snapTo(0f)
@@ -360,7 +324,68 @@ fun LibraryScreen(
             else -> 20.dp
         }
         val offlinePad = if (ui.offline) 36.dp else 0.dp
-        val topPadding = 104.dp + chipsHeight + offlinePad
+        val topPadding = LargeTitleHeight + 2.dp + offlinePad
+        val paneTop = topPadding + 12.dp
+        val lineStop = WallLineStop + offlinePad
+        val topPx = with(density) { topPadding.toPx() }
+        val stopPx = with(density) { lineStop.toPx() }
+        val linePx = with(density) { WallLineHeight.toPx() }
+
+        /** To a group: its first row comes right under the wall's heading, which has its name by then. */
+        fun jump(page: LibraryTab, gi: Int) {
+            val albums = page == LibraryTab.Albums
+            val frame = if (albums) albumFrame else artistFrame
+            val view = if (albums) ui.albumView else ui.artistView
+            val cols = if (albums) ui.albumCols else ui.artistCols
+            val (entries, offsets) = if (albums) buildWallEntries(ui.albumGroups, view, cols) else buildWallEntries(ui.artistGroups, view, cols)
+            (if (albums) albumJumpJob else artistJumpJob)?.cancel()
+            val rowGap = with(density) { (if (view == CollectionView.Rows) 10.dp else if (cols == 4) 2.dp else if (cols == 3) 16.dp else 20.dp).toPx() }
+            val job = launchGroupJump(
+                listState = frame.list,
+                targetItem = if (gi == 0) 0 else (offsets.getOrNull(gi) ?: return) + 1,
+                targetOffset = if (gi == 0) frame.offsetAtStop(topPx, stopPx, linePx) else (topPx - stopPx - linePx + rowGap + with(density) { 38.dp.toPx() }).toInt(),
+                totalItems = entries.size + 1,
+                groupIndex = gi,
+                wallAlpha = if (albums) albumWallAlpha else artistWallAlpha,
+                wallOffsetY = if (albums) albumWallOffsetY else artistWallOffsetY,
+                wallScale = if (albums) albumWallScale else artistWallScale,
+                setLock = { if (albums) albumJumpLock = it else artistJumpLock = it },
+            )
+            if (albums) { activeAlbumGroup = gi; albumJumpJob = job } else { activeArtistGroup = gi; artistJumpJob = job }
+        }
+
+        /** Another order: the wall starts again under its heading, the shelf stays where it was. */
+        fun restart(frame: WallFrame) {
+            if (frame.stuck(topPx, stopPx, linePx)) scope.launch { frame.list.scrollToItem(0, frame.offsetAtStop(topPx, stopPx, linePx)) }
+        }
+
+        val albumStuck by remember(albumFrame, topPx, stopPx) { derivedStateOf { albumFrame.stuck(topPx, stopPx, linePx) } }
+        val artistStuck by remember(artistFrame, topPx, stopPx) { derivedStateOf { artistFrame.stuck(topPx, stopPx, linePx) } }
+        val albumK = rememberStuck(albumStuck)
+        val artistK = rememberStuck(artistStuck)
+        val albumLine = ui.albumGroups.heading(albumJumpLock ?: activeAlbumGroup)
+        val artistLine = ui.artistGroups.heading(artistJumpLock ?: activeArtistGroup)
+
+        /** The wall's heading: a line of the page ([glass] = false), or the capsule over it while it is stuck. */
+        val wallLine: @Composable (LibraryTab, Boolean) -> Unit = { page, glass ->
+            val albums = page == LibraryTab.Albums
+            val group = if (albums) albumLine else artistLine
+            val stuck = if (albums) albumStuck else artistStuck
+            val k = if (albums) albumK else artistK
+            // one of the two copies is drawn at a time
+            val mine = { (stuck || k() > 0.01f) == glass }
+            if (group != null) WallLine(
+                group = group,
+                many = (if (albums) ui.albumGroups.size else ui.artistGroups.size) > 1,
+                pad = horizontalPadding,
+                stuck = if (glass) k else ({ 0f }),
+                glass = glass,
+                nameAlpha = { if (mine()) groupsMorph.anchorAlpha else 0f },
+                sortAlpha = { if (mine()) menuMorph.anchorAlpha else 0f },
+                onGroups = { groupsAnchor = it; groupsOpen = true },
+                onSort = { menuAnchor = it; menuOpen = true },
+            )
+        }
         val bottomPadding = maxOf(160.dp, ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current + 36.dp)
 
         GlassScene(
@@ -372,7 +397,7 @@ fun LibraryScreen(
                         state = pagerState,
                         modifier = Modifier.fillMaxSize(),
                         flingBehavior = pagerFling,
-                        userScrollEnabled = !pinchActive && !ui.searchOpen && !menuOpen && !newPlOpen,
+                        userScrollEnabled = !pinchActive && !ui.searchOpen && !menuOpen && !newPlOpen && !groupsOpen,
                         beyondViewportPageCount = 1,
                     ) { page ->
                         Box(
@@ -409,17 +434,31 @@ fun LibraryScreen(
                                         loaded = ui.loaded,
                                         emptyTitle = "Пока ни одного альбома",
                                         emptyBody = "Альбомы появятся здесь, когда ты загрузишь файлы или подключишь Яндекс Музыку в настройках.",
-                                        listState = albumsListState,
+                                        frame = albumFrame,
+                                        lineStop = lineStop,
                                         topContentPadding = topPadding,
                                         bottomContentPadding = bottomPadding,
                                         horizontalPadding = horizontalPadding,
                                         isArtist = false,
-                                        highlightedGroupKey = highlightedAlbumGroupKey,
                                         wallTransitionAlpha = { albumWallAlpha.value },
                                         wallTransitionOffsetY = { albumWallOffsetY.value },
                                         wallTransitionScale = { albumWallScale.value },
                                         onColsChange = vm::setAlbumCols,
                                         onActiveGroupChange = { if (albumJumpLock == null) activeAlbumGroup = it },
+                                        head = {
+                                            Column {
+                                                shelf.shelf?.let { s ->
+                                                    ShelfView(
+                                                        shelf = s, look = vm.look, folded = shelf.folded, turning = shelf.turning, pad = horizontalPadding,
+                                                        onLooked = vm::looked,
+                                                        onOpen = { id, from -> vm.openedFromShelf(); onShelfAlbum(id, from) },
+                                                        onNext = { vm.nextShelf { toasts?.show("Не вышло собрать другую полку") } },
+                                                        onUnfold = vm::unfoldShelf,
+                                                    )
+                                                }
+                                                wallLine(LibraryTab.Albums, false)
+                                            }
+                                        },
                                         onPullSearch = vm::openSearch,
                                         onPinchActive = { pinchActive = it },
                                         itemKey = { it.id },
@@ -460,17 +499,18 @@ fun LibraryScreen(
                                         loaded = ui.loaded,
                                         emptyTitle = "Пока ни одного артиста",
                                         emptyBody = "Артист появляется, когда у него в библиотеке три песни или свой альбом.",
-                                        listState = artistsListState,
+                                        frame = artistFrame,
+                                        lineStop = lineStop,
                                         topContentPadding = topPadding,
                                         bottomContentPadding = bottomPadding,
                                         horizontalPadding = horizontalPadding,
                                         isArtist = true,
-                                        highlightedGroupKey = highlightedArtistGroupKey,
                                         wallTransitionAlpha = { artistWallAlpha.value },
                                         wallTransitionOffsetY = { artistWallOffsetY.value },
                                         wallTransitionScale = { artistWallScale.value },
                                         onColsChange = vm::setArtistCols,
                                         onActiveGroupChange = { if (artistJumpLock == null) activeArtistGroup = it },
+                                        head = { wallLine(LibraryTab.Artists, false) },
                                         onPullSearch = vm::openSearch,
                                         onPinchActive = { pinchActive = it },
                                         itemKey = { it.id },
@@ -486,13 +526,13 @@ fun LibraryScreen(
                                 LibraryTab.Playlists -> {
                                     PullToSearchContainer(
                                         isAtTop = { !playlistsGridState.canScrollBackward },
-                                        topOffset = topPadding,
+                                        topOffset = paneTop,
                                         onPullSearch = vm::openSearch,
                                     ) { pullY ->
                                         PlaylistsPane(
                                             playlists = ui.playlists,
                                             gridState = playlistsGridState,
-                                            topContentPadding = topPadding,
+                                            topContentPadding = paneTop,
                                             bottomContentPadding = bottomPadding,
                                             horizontalPadding = horizontalPadding,
                                             newPlAnchorAlpha = newPlMorph.anchorAlpha,
@@ -507,7 +547,7 @@ fun LibraryScreen(
                                 LibraryTab.Stats -> {
                                     PullToSearchContainer(
                                         isAtTop = { !statsScrollState.canScrollBackward },
-                                        topOffset = topPadding,
+                                        topOffset = paneTop,
                                         onPullSearch = vm::openSearch,
                                     ) { pullY ->
                                         Column(
@@ -515,7 +555,7 @@ fun LibraryScreen(
                                                 .fillMaxSize()
                                                 .graphicsLayer { translationY = pullY() }
                                                 .verticalScroll(statsScrollState)
-                                                .padding(top = topPadding, bottom = bottomPadding, start = horizontalPadding, end = horizontalPadding),
+                                                .padding(top = paneTop, bottom = bottomPadding, start = horizontalPadding, end = horizontalPadding),
                                         ) {
                                             stats()
                                         }
@@ -527,19 +567,12 @@ fun LibraryScreen(
                 }
             },
         ) {
-            // Adaptive folding LargeTitleHeader over the GlassScene so glass buttons refract the wall
             LargeTitleHeader(
-                title = "Библиотека",
+                titles = tabs.map { it.label },
+                selected = pagerState.currentPage,
+                progress = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
                 collapse = { collapse },
-                tabs = listOf(
-                    LargeTitleTab("Альбомы", ui.albums.size.takeIf { it > 0 }),
-                    LargeTitleTab("Артисты", ui.artists.size.takeIf { it > 0 }),
-                    LargeTitleTab("Плейлисты", ui.playlists.size.takeIf { it > 0 }),
-                    LargeTitleTab("Статистика"),
-                ),
-                selectedTab = pagerState.currentPage,
-                tabProgress = { pagerState.currentPage + pagerState.currentPageOffsetFraction },
-                onSelectTab = { idx ->
+                onSelect = { idx ->
                     if (idx == pagerState.currentPage) {
                         scope.launch {
                             when (idx) {
@@ -561,113 +594,33 @@ fun LibraryScreen(
                     }
                 },
                 horizontalPadding = horizontalPadding,
-                toolsWidth = if (showMenuBtn) 104.dp else 54.dp,
-                chipsHeight = chipsHeight,
-                isScrolling = activePaneScrolling,
                 tools = {
-                    Box(Modifier.size(40.dp).liquidGlass(CircleShape, GlassTone.Chip, shadow = false), contentAlignment = Alignment.Center) {
-                        RoundButton(
-                            icon = MusixIcons.Search,
-                            contentDescription = "Поиск в библиотеке",
-                            onClick = vm::openSearch,
-                            filled = false,
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = showMenuBtn,
-                        enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.7f),
-                        exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.7f),
-                    ) {
-                        Box(
-                            Modifier
-                                .onGloballyPositioned { menuAnchor = it.boundsInRoot() }
-                                .graphicsLayer { alpha = menuMorph.anchorAlpha }
-                                .size(40.dp)
-                                .liquidGlass(CircleShape, GlassTone.Chip, shadow = false),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            RoundButton(
-                                icon = MusixIcons.Menu,
-                                contentDescription = "Сортировка и вид",
-                                onClick = { menuOpen = true },
-                                filled = false,
-                            )
-                        }
-                    }
+                    HeaderKey(MusixIcons.Clock, "История прослушивания", onHistory)
+                    HeaderKey(MusixIcons.Search, "Поиск в библиотеке", vm::openSearch)
                 },
-                chips = if (showChips) {
-                    {
-                        when (currentTab) {
-                            LibraryTab.Albums -> {
-                                val (entries, offsets) = remember(ui.albumGroups, ui.albumView, ui.albumCols) {
-                                    buildWallEntries(ui.albumGroups, ui.albumView, ui.albumCols)
-                                }
-                                QuickJumpChips(
-                                    groups = ui.albumGroups,
-                                    activeIndex = albumJumpLock ?: activeAlbumGroup,
-                                    showCount = ui.albumSort == AlbumSort.Plays,
-                                    horizontalPadding = horizontalPadding,
-                                    onJump = { gi ->
-                                        val target = offsets.getOrNull(gi) ?: 0
-                                        val gKey = ui.albumGroups.getOrNull(gi)?.key ?: return@QuickJumpChips
-                                        activeAlbumGroup = gi
-                                        albumJumpJob?.cancel()
-                                        albumJumpJob = launchGroupJump(
-                                            listState = albumsListState,
-                                            targetEntry = target,
-                                            totalEntries = entries.size,
-                                            groupIndex = gi,
-                                            groupKey = gKey,
-                                            wallAlpha = albumWallAlpha,
-                                            wallOffsetY = albumWallOffsetY,
-                                            wallScale = albumWallScale,
-                                            setLock = { albumJumpLock = it },
-                                            setHighlight = { highlightedAlbumGroupKey = it },
-                                        )
-                                    },
-                                )
-                            }
-                            LibraryTab.Artists -> {
-                                val (entries, offsets) = remember(ui.artistGroups, ui.artistView, ui.artistCols) {
-                                    buildWallEntries(ui.artistGroups, ui.artistView, ui.artistCols)
-                                }
-                                QuickJumpChips(
-                                    groups = ui.artistGroups,
-                                    activeIndex = artistJumpLock ?: activeArtistGroup,
-                                    showCount = ui.artistSort == ru.musixai.app.core.data.ArtistSort.Plays,
-                                    horizontalPadding = horizontalPadding,
-                                    onJump = { gi ->
-                                        val target = offsets.getOrNull(gi) ?: 0
-                                        val gKey = ui.artistGroups.getOrNull(gi)?.key ?: return@QuickJumpChips
-                                        activeArtistGroup = gi
-                                        artistJumpJob?.cancel()
-                                        artistJumpJob = launchGroupJump(
-                                            listState = artistsListState,
-                                            targetEntry = target,
-                                            totalEntries = entries.size,
-                                            groupIndex = gi,
-                                            groupKey = gKey,
-                                            wallAlpha = artistWallAlpha,
-                                            wallOffsetY = artistWallOffsetY,
-                                            wallScale = artistWallScale,
-                                            setLock = { artistJumpLock = it },
-                                            setHighlight = { highlightedArtistGroupKey = it },
-                                        )
-                                    },
-                                )
-                            }
-                            else -> Unit
-                        }
-                    }
-                } else null,
             )
+
+            // The wall's heading once it has stopped under the title: over the wall, so its glass has the covers behind it
+            val page = tabs[pagerState.currentPage]
+            if (page == LibraryTab.Albums || page == LibraryTab.Artists) {
+                val frame = if (page == LibraryTab.Albums) albumFrame else artistFrame
+                val stuck = if (page == LibraryTab.Albums) albumStuck else artistStuck
+                val k = if (page == LibraryTab.Albums) albumK else artistK
+                val up by remember(frame, stuck, k) { derivedStateOf { stuck || k() > 0.01f } }
+                if (up) Box(
+                    Modifier.statusBarsPadding().graphicsLayer {
+                        translationY = frame.lineY(topPx, stopPx, linePx)
+                        alpha = (1f - abs(pagerState.currentPageOffsetFraction) * 2.4f).coerceIn(0f, 1f)
+                    },
+                ) { wallLine(page, true) }
+            }
 
             // Offline banner if summary refresh failed
             if (ui.offline) {
                 Row(
                     Modifier
                         .statusBarsPadding()
-                        .padding(start = horizontalPadding, top = 100.dp + chipsHeight - 44.dp * collapse)
+                        .padding(start = horizontalPadding, top = LargeTitleHeight + 4.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(c.plate)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -690,17 +643,25 @@ fun LibraryScreen(
                 hasClusters = ui.clusters.isNotEmpty(),
                 onAlbumSort = { s ->
                     vm.setAlbumSort(s)
-                    scope.launch { albumsListState.scrollToItem(0) }
+                    restart(albumFrame)
                 },
                 onArtistSort = { s ->
                     vm.setArtistSort(s)
-                    scope.launch { artistsListState.scrollToItem(0) }
+                    restart(artistFrame)
                 },
                 onView = { v ->
                     if (currentTab == LibraryTab.Albums) vm.setAlbumView(v) else vm.setArtistView(v)
                 },
                 onClose = { menuOpen = false },
+                stuck = if (currentTab == LibraryTab.Albums) albumStuck else artistStuck,
             )
+
+            // The groups of the wall, out of its heading
+            if (currentTab == LibraryTab.Albums) {
+                GroupMenu(groupsMorph, groupsAnchor, albumStuck, ui.albumGroups, activeAlbumGroup, { jump(LibraryTab.Albums, it) }) { groupsOpen = false }
+            } else if (currentTab == LibraryTab.Artists) {
+                GroupMenu(groupsMorph, groupsAnchor, artistStuck, ui.artistGroups, activeArtistGroup, { jump(LibraryTab.Artists, it) }) { groupsOpen = false }
+            }
 
             // New Playlist MorphMenu
             NewPlaylistMenu(
@@ -721,6 +682,14 @@ fun LibraryScreen(
                 onClose = vm::closeSearch,
             )
         }
+    }
+}
+
+/** A key of the page's header: see-through glass over the wall. */
+@Composable
+private fun HeaderKey(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(Modifier.size(40.dp).liquidGlass(CircleShape, GlassTone.Chip, shadow = false), contentAlignment = Alignment.Center) {
+        RoundButton(icon = icon, contentDescription = description, onClick = onClick, filled = false)
     }
 }
 
@@ -799,20 +768,6 @@ private fun PlaylistsPane(
             }
         }
     }
-}
-
-/**
- * Pixel-continuous fold progress (0..1) across item 0 (e.g. a short GroupHeadingRow) into item 1,
- * eliminating the abrupt jump that occurred when `firstVisibleItemIndex` flipped 0 -> 1.
- */
-internal fun continuousListFold(state: LazyListState, item0StepPx: Float, rangePx: Float): Float {
-    val idx = state.firstVisibleItemIndex
-    val px = when {
-        idx == 0 -> state.firstVisibleItemScrollOffset.toFloat()
-        idx == 1 -> item0StepPx + state.firstVisibleItemScrollOffset.toFloat()
-        else -> rangePx
-    }
-    return (px / rangePx).coerceIn(0f, 1f)
 }
 
 private fun gridFold(state: androidx.compose.foundation.lazy.grid.LazyGridState, rangePx: Float): Float =

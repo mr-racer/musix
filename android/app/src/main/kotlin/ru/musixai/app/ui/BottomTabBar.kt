@@ -129,6 +129,7 @@ fun BottomMonolith(
     onNav: (Any) -> Unit,
     onDockChanged: (Rect) -> Unit,
     modifier: Modifier = Modifier,
+    libraryNew: Boolean = false,
 ) {
     val reduced = rememberReducedMotion()
     val density = LocalDensity.current
@@ -239,6 +240,7 @@ fun BottomMonolith(
                     orbSpeed = orbSpeed,
                     orbPaused = orbPaused || collapseFrac > 0.9f,
                     onNav = onNav,
+                    libraryNew = libraryNew,
                 )
             }
         }
@@ -323,6 +325,7 @@ private fun IconSelectorRail(
     orbSpeed: Float,
     orbPaused: Boolean,
     onNav: (Any) -> Unit,
+    libraryNew: Boolean = false,
 ) {
     val haptics = LocalMusixHaptics.current
     val spans = remember { RailSpans() }
@@ -470,7 +473,7 @@ private fun IconSelectorRail(
                         .semantics {
                             role = Role.Tab
                             this.selected = idx == (pendingIdx ?: chosen)
-                            contentDescription = slot.label
+                            contentDescription = if (idx == 2 && libraryNew) "${slot.label}, новая полка" else slot.label
                         }
                         .then(
                             if (!interactive) Modifier else Modifier.pressable(role = Press.Tab) {
@@ -489,7 +492,7 @@ private fun IconSelectorRail(
                             speed = orbSpeed,
                             paused = orbPaused,
                         )
-                        2 -> VinylLibraryIcon(active = selected)
+                        2 -> VinylLibraryIcon(active = selected, fresh = libraryNew)
                     }
                 }
             }
@@ -605,7 +608,7 @@ private fun AssistantOrbIcon(
 
 /** Gatefold sleeve + peeking vinyl record that physically slides out and turns on a spring when selected. */
 @Composable
-private fun VinylLibraryIcon(active: Boolean) {
+private fun VinylLibraryIcon(active: Boolean, fresh: Boolean = false) {
     val dark = MusixTheme.isDark
     val reduced = rememberReducedMotion()
     val ink by animateColorAsState(if (active) glassInk(soft = false) else glassInk(soft = true), tween(200), label = "libInk")
@@ -614,6 +617,9 @@ private fun VinylLibraryIcon(active: Boolean) {
         animationSpec = if (reduced) tween(120) else spring(dampingRatio = 0.72f, stiffness = 420f),
         label = "vinylSlide",
     )
+    // a shelf not seen yet: a dot at the sleeve's corner, gone once the library has been opened
+    val dot by animateFloatAsState(if (fresh && !active) 1f else 0f, if (reduced) tween(120) else spring(dampingRatio = 0.62f, stiffness = 380f), label = "shelfDot")
+    val dotInk = MusixTheme.colors.accentLight
     val sleeveFill = if (dark) Color(0xFF171722) else Color(0xFFF3F2F9)
 
     Canvas(Modifier.size(width = 30.dp, height = 27.dp)) {
@@ -681,5 +687,10 @@ private fun VinylLibraryIcon(active: Boolean) {
             strokeWidth = 1.05f * u,
             cap = StrokeCap.Round,
         )
+        if (dot > 0.01f) {
+            val at = Offset(size.width / 2f + 9.dp.toPx(), 3.dp.toPx())
+            drawCircle(sleeveFill, 5.5.dp.toPx() * dot, at)
+            drawCircle(dotInk, 4.dp.toPx() * dot, at)
+        }
     }
 }

@@ -91,6 +91,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import ru.musixai.app.feature.library.HistoryRoute
 import ru.musixai.app.feature.library.LibraryRoute
 import ru.musixai.app.feature.library.PlaylistRoute
 import ru.musixai.app.feature.artist.ArtistRoute
@@ -137,6 +138,7 @@ import ru.musixai.app.core.designsystem.motion.rememberPageFocus
 @Serializable data object ImportDest
 @Serializable data object UploadDest
 @Serializable data object CatalogDest
+@Serializable data object HistoryDest
 
 @HiltViewModel
 class AppViewModel @Inject constructor(
@@ -145,7 +147,10 @@ class AppViewModel @Inject constructor(
     val updates: AppUpdates,
     val assistantTurns: AssistantTurns,
     private val prefetch: ru.musixai.app.feature.player.PlayerPrefetch,
+    private val shelves: ru.musixai.app.core.data.ShelfRepository,
 ) : ViewModel() {
+    /** The library has a shelf the listener has not seen: a dot on its icon. */
+    val newShelf = shelves.unseen.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val signedIn = auth.signedIn.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     // Distinct track presence & transitions only — never recomposes the shell on 4 Hz positionMs ticks
     val hasTrack = player.state.map { it.trackId != null }.distinctUntilChanged()
@@ -155,6 +160,7 @@ class AppViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { auth.signedIn.collect { if (it) { runCatching { updates.check() }; prefetch.start(viewModelScope) } } }
+        shelves.follow(viewModelScope)
     }
 
     fun install(r: ru.musixai.app.core.data.Release) = viewModelScope.launch { runCatching { updates.install(r) }.onFailure { updates.progress.value = "Не удалось: ${it.message}" } }
@@ -203,6 +209,7 @@ internal fun NavHostController.toTab(dest: Any) {
 private fun Shell(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.player.connect() }
     val nav = rememberNavController()
+    val newShelf by vm.newShelf.collectAsStateWithLifecycle()
     // a link while the app is open (singleTask: it arrives as a new intent) — musix://catalog
     val activity = androidx.activity.compose.LocalActivity.current as? androidx.activity.ComponentActivity
     DisposableEffect(activity, nav) {
@@ -382,6 +389,7 @@ private fun Shell(vm: AppViewModel) {
                     orbSpeed = orbSpeed,
                     orbPaused = orbPaused,
                     onOpenPlayer = openPlayer,
+                    libraryNew = newShelf,
                     onNav = {
                         albums.close()
                         nav.toTab(it)
@@ -477,11 +485,13 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
         } }
         composable<AssistantDest> { Page { AssistantTab(onArtist = { nav.navigate(ArtistDest(it)) }, onAlbum = albums::open) } }
         composable<LibraryDest> { Page {
-            LibraryRoute(onAlbum = albums::open, onArtist = { nav.navigate(ArtistDest(it)) }, onPlaylist = { nav.navigate(PlaylistDest(it)) }, stats = { StatsRoute() })
+            LibraryRoute(onAlbum = albums::open, onArtist = { nav.navigate(ArtistDest(it)) }, onPlaylist = { nav.navigate(PlaylistDest(it)) },
+                onHistory = { nav.navigate(HistoryDest) }, onShelfAlbum = albums::open, stats = { StatsRoute() })
         } }
         composable<QuizDest> { Page { QuizRoute() } }
         // the album is no destination: it is the shell's layer over the screen it opened from (AlbumLayer)
         composable<ArtistDest> { Page { ArtistRoute(onBack = back, onAlbum = albums::open) } }
+        composable<HistoryDest> { Page { HistoryRoute(onBack = back) } }
         composable<PlaylistDest> { Page { PlaylistRoute(onBack = back) } }
         composable<SettingsDest> { Page {
             SettingsRoute(onBack = back, onImport = { nav.navigate(ImportDest) }, onUpload = { nav.navigate(UploadDest) }, onUpdate = { install(it) }, onCatalog = { nav.navigate(CatalogDest) })

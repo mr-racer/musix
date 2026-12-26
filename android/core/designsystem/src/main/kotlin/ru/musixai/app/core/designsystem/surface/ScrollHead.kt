@@ -56,7 +56,8 @@ val HeadHeight = 48.dp
  * it is read) slides in beside the back button, as tall as the button (48 dp, one line with it):
  * what the page is, and its main action. Under it a veil of the page's colour, so the page's words
  * never run under the status bar. [source] is the page's own picture (the shell's glass source is
- * cut off inside screens). Opacity and a short way in; nothing while hidden.
+ * cut off inside screens). Opacity and a short way in; nothing while hidden. Without [fill] the capsule is
+ * as wide as its words (the history's day).
  */
 @Composable
 fun ScrollHead(
@@ -64,6 +65,7 @@ fun ScrollHead(
     source: LayerBackdrop?,
     modifier: Modifier = Modifier,
     veil: Color,
+    fill: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
     val reduced = rememberReducedMotion()
@@ -77,7 +79,7 @@ fun ScrollHead(
             Spacer(Modifier.height(72.dp))
         }
         if (k > 0.001f) Row(
-            Modifier.statusBarsPadding().padding(start = 8.dp + HeadHeight + 6.dp, end = 12.dp, top = 8.dp).fillMaxWidth().height(HeadHeight)
+            Modifier.statusBarsPadding().padding(start = 8.dp + HeadHeight + 6.dp, end = 12.dp, top = 8.dp).then(if (fill) Modifier.fillMaxWidth() else Modifier).height(HeadHeight)
                 .graphicsLayer { alpha = k; translationY = (1f - k) * -10.dp.toPx(); val s = 0.96f + 0.04f * k; scaleX = s; scaleY = s }
                 .liquidGlass(RoundedCornerShape(999.dp), GlassTone.Deep, shadow = false, source = source)
                 .padding(start = 6.dp, end = 4.dp),

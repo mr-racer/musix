@@ -1,0 +1,20 @@
+import fs from 'node:fs';import {E,T,A} from './lib.mjs';
+export const P=new Map(),PR=new Map();for(const l of fs.readFileSync('d/sound.txt','utf8').split('\n')){if(!l)continue;const r=JSON.parse(l.slice(1));if(l[0]==='P')P.set(r[0],{pace:r[1],echo:r[2],tr:new Set(r[3]||[]),fill:r[4]});else{if(!PR.has(r[0]))PR.set(r[0],new Set());PR.get(r[0]).add(r[1])}}
+const PACE=['slow','unhurried','medium','brisk','fast'],TELL={guitar:'гитара',piano:'пианино',electric_piano:'электропиано',strings:'струнные',brass:'медные духовые',winds:'духовые',organ:'орган'};
+export const agg=ids=>{const x=ids.map(t=>P.get(t)).filter(Boolean);if(x.length<3||x.length<ids.length*.5)return null;const sh=k=>x.filter(p=>p.tr.has(k)).length/x.length,f=x.map(p=>p.fill).filter(v=>v!=null),pc=x.map(p=>PACE.indexOf(p.pace)).filter(v=>v>=0);return{sh,fill:f.length?f.reduce((a,b)=>a+b)/f.length:null,pace:pc.length?pc.reduce((a,b)=>a+b)/pc.length:null,echo:x.filter(p=>['hall','noticeable'].includes(p.echo)).length/x.length}};
+function diff(a,b){if(!a||!b)return[];const o=[];if(a.sh('drum_machine')>=.5&&b.sh('drums_live')>=.6)o.push('вместо драм-машины живые барабаны');else if(a.sh('drums_live')>=.5&&b.sh('drum_machine')>=.6)o.push('вместо живых барабанов драм-машина');
+ for(const k in TELL)if(b.sh(k)>=.5&&b.sh(k)-a.sh(k)>=.35)o.push('больше: '+TELL[k]);
+ if(a.pace!=null&&b.pace!=null&&Math.abs(b.pace-a.pace)>=.8)o.push(b.pace>a.pace?'быстрее':'медленнее');
+ if(a.fill!=null&&b.fill!=null&&Math.abs(b.fill-a.fill)>=.1)o.push(b.fill>a.fill?'плотнее':'просторнее');if(b.echo-a.echo>=.4)o.push('больше эха');else if(a.echo-b.echo>=.4)o.push('суше, почти без эха');return o.slice(0,2)}
+export function note(i,s,rec){const n=[];const w=i.days==null?null:i.days>=60?'давно не ставил':i.days>=30?'больше месяца не ставил':i.days<=7?'на днях слушал':null;
+ if(i.role==='turn')n.push('повод: другое настроение, если захочется свернуть');else if(i.role==='hit')n.push('повод: ближе всего к тому, что играет');else if(i.role==='never')n.push('повод: ни разу не включал');else if(i.role==='part')n.push('повод: до половины альбома так и не добрался');
+ if(w)n.push(w);if(i.songN>=3)n.push(`чаще всего возвращался к ${i.song}`);
+ const rp=new Set();rec.forEach(t=>PR.get(t)?.forEach(p=>rp.add(p)));const sh=A.get(i.id).tr.flatMap(t=>[...(PR.get(t)||[])]).filter(p=>rp.has(p)&&!i.artist.toLowerCase().includes(p.toLowerCase())&&!p.toLowerCase().includes(i.artist.toLowerCase()));if(sh.length)n.push('общий продюсер с тем, что играло: '+sh[0]);
+ const d=diff(agg(rec),agg(A.get(i.id).tr));if(d.length)n.push('по звуку после того, что играло: '+d.join('; '));return n.join(' | ')}
+export const recOf=now=>[...new Set(E.filter(e=>e.at<now&&now-e.at<8*3600&&e.ms/(e.dur||1)>.5).map(e=>e.t))].slice(-12);
+if(process.argv[2]==='notes'){console.log('albums with sound',[...A.values()].filter(a=>agg(a.tr)).length,'of',A.size);for(const s of JSON.parse(fs.readFileSync('d/shelves.json')).slice(-5)){const r=recOf(s.at);console.log('\n',new Date((s.at+10800)*1000).toISOString().slice(5,16),r.map(t=>T.get(t).artist.split(',')[0]).join(', '));for(const i of s.items)console.log('  ',i.artist,'—',i.title,'::',note(i,s,r))}}
+// one telling detail per album, no kind twice while another is left; the reason stays
+export function shelfNotes(s,rec){const used={};return s.items.map(i=>{const p=note(i,s,rec).split(' | ');const kind=x=>x.startsWith('повод: до пол')||x.startsWith('повод: ни')?'gap':x.startsWith('повод')?'why':x.startsWith('общий')?'prod':x.startsWith('по звуку')?'sound':x.startsWith('чаще')?'song':'time';
+ const pr={gap:0,prod:1,sound:2,time:3,song:4,why:5};const c=p.filter(x=>kind(x)!=='why').sort((a,b)=>(used[kind(a)]||0)*3+pr[kind(a)]-(used[kind(b)]||0)*3-pr[kind(b)]);
+ const take=c.slice(0,1);if(take[0]&&kind(take[0])==='time'&&c.find(x=>kind(x)==='song'))take.push(c.find(x=>kind(x)==='song'));take.forEach(x=>used[kind(x)]=(used[kind(x)]||0)+1);
+ if(i.role==='turn')take.unshift('повод: другое настроение, если захочется свернуть');if(!take.length)take.push('повод: ближе всего к тому, что играет');return take.join(' | ')})}

@@ -71,7 +71,7 @@ fun Eq(playing: Boolean, color: Color, modifier: Modifier = Modifier, height: Dp
  * [sub] (feat.) on one line; the fire on the most played ([hot]); a dot on one not heard yet
  * ([new]); the time; and «Играть следующим», which becomes the row's place in the queue
  * ([queued], 1 = next) and takes it back on a second tap. With [art] the cover stands instead of
- * the number and the [sub] goes under the title. Gives to .99; the queue button says Confirm.
+ * the number and the [sub] goes under the title; a [roomy] row (the history) has air around a 52 dp cover. Gives to .99; the queue button says Confirm.
  */
 @Composable
 fun TrackRow(
@@ -90,21 +90,22 @@ fun TrackRow(
     accent: Color = MusixTheme.colors.accent,
     divider: Boolean = true,
     art: (@Composable () -> Unit)? = null,
+    roomy: Boolean = false,
 ) {
     val c = MusixTheme.colors
     val hair = c.border
     val two = art != null
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp)
+        modifier.fillMaxWidth().heightIn(min = if (roomy) 66.dp else 48.dp)
             .semantics { contentDescription = title + (sub?.let { ", $it" } ?: "") }
             .pressable(role = Press.Row, onClick = onClick)
             .drawBehind {
                 if (divider) drawLine(hair, Offset((if (two) 48.dp else 40.dp).toPx(), size.height - 0.5f), Offset(size.width, size.height - 0.5f), 1.dp.toPx())
             }
-            .padding(start = 2.dp),
+            .padding(start = if (roomy) 0.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (art != null) Box(Modifier.padding(vertical = 4.dp).padding(end = 6.dp).size(40.dp)) { art() }
+        if (art != null) Box(Modifier.padding(vertical = 4.dp).padding(end = if (roomy) 8.dp else 6.dp).size(if (roomy) 52.dp else 40.dp)) { art() }
         else Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
             if (new && !now) Box(Modifier.align(Alignment.CenterStart).padding(start = 0.dp).size(6.dp).background(accent, CircleShape))
             if (now) Eq(playing, accent, height = 13.dp)
@@ -120,7 +121,7 @@ fun TrackRow(
             if (sub != null) Text(sub, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(color = c.textSubtle))
         }
         if (hot) Icon(MusixIcons.FireFilled, "слушаешь чаще всего", Modifier.padding(end = 2.dp).size(15.dp), tint = Color(0xFFFF8A3D))
-        Text(duration, Modifier.padding(start = 6.dp, end = 2.dp), style = MusixTheme.text.number.copy(fontSize = 13.sp, color = c.textSubtle))
+        if (duration.isNotEmpty()) Text(duration, Modifier.padding(start = 6.dp, end = 2.dp), style = MusixTheme.text.number.copy(fontSize = 13.sp, color = c.textSubtle))
         if (onQueue != null) Box(
             Modifier.size(44.dp).semantics { contentDescription = if (queued > 0) "В очереди $queued-й — убрать" else "Играть следующим" }
                 .pressable(role = Press.Icon, haptic = if (queued > 0) null else HapticCue.Confirm, onClick = onQueue),

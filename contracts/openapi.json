@@ -2396,6 +2396,128 @@
         "title": "Health",
         "type": "object"
       },
+      "HistoryDay": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "listenedMin": {
+            "title": "Listenedmin",
+            "type": "integer"
+          },
+          "sittings": {
+            "items": {
+              "$ref": "#/components/schemas/HistorySitting"
+            },
+            "title": "Sittings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "day",
+          "listenedMin",
+          "sittings"
+        ],
+        "title": "HistoryDay",
+        "type": "object"
+      },
+      "HistoryOut": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "images": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ImageData"
+            },
+            "title": "Images",
+            "type": "object"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          },
+          "tracks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrackOut"
+            },
+            "title": "Tracks",
+            "type": "object"
+          }
+        },
+        "required": [
+          "days",
+          "next",
+          "tracks",
+          "images"
+        ],
+        "title": "HistoryOut",
+        "type": "object"
+      },
+      "HistorySitting": {
+        "properties": {
+          "endedAt": {
+            "format": "date-time",
+            "title": "Endedat",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stream",
+                  "album",
+                  "playlist",
+                  "artist",
+                  "search",
+                  "queue",
+                  "assistant"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "startedAt": {
+            "format": "date-time",
+            "title": "Startedat",
+            "type": "string"
+          },
+          "trackIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trackids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "startedAt",
+          "endedAt",
+          "source",
+          "trackIds"
+        ],
+        "title": "HistorySitting",
+        "type": "object"
+      },
       "HomeOut": {
         "properties": {
           "albumPicks": {
@@ -3002,6 +3124,25 @@
           "job"
         ],
         "title": "JobOut",
+        "type": "object"
+      },
+      "LibraryShelfOut": {
+        "properties": {
+          "shelf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShelfOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "shelf"
+        ],
+        "title": "LibraryShelfOut",
         "type": "object"
       },
       "LibrarySummaryOut": {
@@ -5260,6 +5401,200 @@
           "pct"
         ],
         "title": "Share",
+        "type": "object"
+      },
+      "ShelfItem": {
+        "description": "An album of the shelf. The numbers stand as the shelf was made; the reason is the\nclient's phrase, from `role` and them.",
+        "properties": {
+          "album": {
+            "$ref": "#/components/schemas/AlbumOut"
+          },
+          "heard": {
+            "title": "Heard",
+            "type": "integer"
+          },
+          "lastPlayedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastplayedat"
+          },
+          "plays": {
+            "title": "Plays",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "hit",
+              "left",
+              "never",
+              "part",
+              "turn"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "song": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Song"
+          },
+          "songPlays": {
+            "title": "Songplays",
+            "type": "integer"
+          },
+          "songs": {
+            "title": "Songs",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "album",
+          "role",
+          "plays",
+          "songs",
+          "heard",
+          "lastPlayedAt",
+          "song",
+          "songPlays",
+          "text"
+        ],
+        "title": "ShelfItem",
+        "type": "object"
+      },
+      "ShelfOut": {
+        "description": "«Полка» of the phone's library (screens/shelf.py).",
+        "properties": {
+          "after": {
+            "items": {
+              "type": "string"
+            },
+            "title": "After",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "images": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ImageData"
+            },
+            "title": "Images",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShelfItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "madeAt": {
+            "format": "date-time",
+            "title": "Madeat",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nextAt": {
+            "format": "date-time",
+            "title": "Nextat",
+            "type": "string"
+          },
+          "recent": {
+            "title": "Recent",
+            "type": "boolean"
+          },
+          "sky": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShelfSky"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "writing": {
+            "title": "Writing",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "madeAt",
+          "nextAt",
+          "name",
+          "after",
+          "recent",
+          "items",
+          "sky",
+          "writing",
+          "images"
+        ],
+        "title": "ShelfOut",
+        "type": "object"
+      },
+      "ShelfSky": {
+        "description": "The window has been the same all day and one album suits it.",
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "rain",
+              "clear",
+              "snow"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "song": {
+            "title": "Song",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "index",
+          "song"
+        ],
+        "title": "ShelfSky",
         "type": "object"
       },
       "SignalData": {
@@ -11302,6 +11637,153 @@
         ]
       }
     },
+    "/api/v2/history": {
+      "get": {
+        "description": "What has been playing, by days and sittings, the newest first.",
+        "operationId": "listening_history_api_v2_history_get",
+        "parameters": [
+          {
+            "description": "UTC+3 → 180",
+            "in": "query",
+            "name": "tzOffsetMinutes",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "UTC+3 → 180",
+              "maximum": 840,
+              "minimum": -840,
+              "title": "Tzoffsetminutes",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "only earlier local days",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "only earlier local days",
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 31,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Listening History",
+        "tags": [
+          "screens"
+        ]
+      }
+    },
     "/api/v2/home": {
       "get": {
         "operationId": "home_api_v2_home_get",
@@ -12816,6 +13298,235 @@
         "summary": "Scan",
         "tags": [
           "library"
+        ]
+      }
+    },
+    "/api/v2/library/shelf": {
+      "get": {
+        "description": "«Полка»: the last one made.",
+        "operationId": "library_shelf_api_v2_library_shelf_get",
+        "parameters": [
+          {
+            "description": "UTC+3 → 180",
+            "in": "query",
+            "name": "tzOffsetMinutes",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "UTC+3 → 180",
+              "maximum": 840,
+              "minimum": -840,
+              "title": "Tzoffsetminutes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryShelfOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Library Shelf",
+        "tags": [
+          "screens"
+        ]
+      }
+    },
+    "/api/v2/library/shelf/next": {
+      "post": {
+        "description": "«Другая полка»: a new one for the listener's next vibe; its texts follow.",
+        "operationId": "library_shelf_next_api_v2_library_shelf_next_post",
+        "parameters": [
+          {
+            "description": "UTC+3 → 180",
+            "in": "query",
+            "name": "tzOffsetMinutes",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "UTC+3 → 180",
+              "maximum": 840,
+              "minimum": -840,
+              "title": "Tzoffsetminutes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryShelfOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Library Shelf Next",
+        "tags": [
+          "screens"
         ]
       }
     },

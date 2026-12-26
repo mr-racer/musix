@@ -3,6 +3,7 @@ package ru.musixai.app.feature.library
 import androidx.compose.ui.geometry.Rect
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Pure geometry engine for Apple-Photos-style pinch morphing between 2, 3, and 4 columns.
@@ -40,6 +41,8 @@ internal data class PinchPlan<T>(
     val toCols: Int,
     val tiles: List<PinchTileMorph<T>>,
     val commitTarget: PinchCommitTarget,
+    /** How far the item over the rows (the shelf and the wall's heading) travels with them. */
+    val headShiftPx: Float = 0f,
 )
 
 internal fun wallGridMetrics(
@@ -114,9 +117,9 @@ internal fun <T> computeFlatWallLayout(
     var flat = 0
     var entry = 0
     groups.forEachIndexed { gi, g ->
-        if (showHeadings) {
-            if (gi > 0) y += m.groupSepPx
-            y += m.headingHeightPx + m.rowGapPx
+        // the first group's name is the wall's own heading, over the list
+        if (showHeadings && gi > 0) {
+            y += m.groupSepPx + m.headingHeightPx + m.rowGapPx
             entry++
         }
         val rows = ceil(g.items.size / m.cols.toFloat()).toInt()
@@ -142,6 +145,10 @@ internal fun <T> computeFlatWallLayout(
  * [measuredRowTops] maps `(groupIndex, rowIndex)` -> actual screen-relative top Y inside the
  * LazyColumn viewport (from `listState.layoutInfo.visibleItemsInfo`), so every visible tile
  * starts at its exact current pixel on screen with zero jump.
+ *
+ * [headPx] is the height of the list's first item, which stands over the rows (0 = none). While it is
+ * on screen ([headShown]) it travels with them; scrolled away, it is not composed, so the rows never
+ * come lower than right under the stuck heading ([lineBottomPx]).
  */
 internal fun <T> buildPinchPlan(
     groups: List<LibraryGroup<T>>,
@@ -157,6 +164,9 @@ internal fun <T> buildPinchPlan(
     centroidX: Float,
     centroidY: Float,
     itemKey: (T) -> String,
+    headPx: Float = 0f,
+    headShown: Boolean = true,
+    lineBottomPx: Float = topContentPaddingPx,
 ): PinchPlan<T>? {
     val allItems = groups.flatMap { it.items }
     if (allItems.isEmpty() || fromCols == toCols) return null
@@ -166,7 +176,8 @@ internal fun <T> buildPinchPlan(
 
     // Calibrate layout A's virtual Y to actual on-screen Y using the first measured visible row
     var flatCursor = 0
-    var calibrationDelta = topContentPaddingPx
+    val firstRowTopA = topContentPaddingPx + if (headPx > 0f) headPx + layoutA.metrics.rowGapPx else 0f
+    var calibrationDelta = firstRowTopA
     var calibrated = false
     val flatMeasuredTop = FloatArray(allItems.size) { Float.NaN }
     groups.forEachIndexed { gi, g ->
@@ -211,8 +222,13 @@ internal fun <T> buildPinchPlan(
     // Keep the point under the user's fingers vertically steady (matching Apple Photos & library.js)
     val rawAnchorTopB = anchorRectA.top + (centroidY - anchorRectA.top) * (1f - scaleRatio)
     val rawShiftB = rawAnchorTopB - layoutB.itemTops[anchorFlat]
-    // Never leave empty space above item 0 past topContentPaddingPx
-    val maxShiftB = topContentPaddingPx - layoutB.itemTops[0]
+    // Never leave empty space above the first row
+    val firstRowMaxB = when {
+        headPx <= 0f -> topContentPaddingPx
+        headShown -> topContentPaddingPx + headPx + layoutB.metrics.rowGapPx
+        else -> lineBottomPx + layoutB.metrics.rowGapPx
+    }
+    val maxShiftB = firstRowMaxB - layoutB.itemTops[0]
     val shiftB = rawShiftB.coerceAtMost(maxShiftB)
 
     fun screenRectB(flatIdx: Int): Rect {
@@ -267,12 +283,21 @@ internal fun <T> buildPinchPlan(
             commitOffset = 0
         }
     }
+    val headItems = if (headPx > 0f) 1 else 0
+    commitEntry += headItems
+    val headTopB = layoutB.itemTops[0] + shiftB - layoutB.metrics.rowGapPx - headPx
+    if (headItems > 0 && layoutB.itemTops[0] + shiftB > topContentPaddingPx) {
+        // the item over the rows is (partly) on screen: the scroll is told by it
+        commitEntry = 0
+        commitOffset = (topContentPaddingPx - headTopB).roundToInt().coerceAtLeast(0)
+    }
 
     return PinchPlan(
         fromCols = fromCols,
         toCols = toCols,
         tiles = tiles,
         commitTarget = PinchCommitTarget(commitEntry, commitOffset),
+        headShiftPx = if (headItems > 0 && headShown) headTopB - (screenRectA(0).top - layoutA.metrics.rowGapPx - headPx) else 0f,
     )
 }
 

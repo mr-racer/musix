@@ -26,10 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -45,16 +42,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,6 +59,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,7 +93,7 @@ import kotlin.math.abs
 
 /** Flattened row model so LazyColumn handles grouped 2/3/4-column grids and rows cleanly with exact group jump indices. */
 internal sealed interface WallEntry<out T> {
-    data class Heading<T>(val groupIndex: Int, val group: LibraryGroup<T>, val first: Boolean) : WallEntry<T>
+    data class Heading<T>(val groupIndex: Int, val group: LibraryGroup<T>) : WallEntry<T>
     data class GridRow<T>(val groupIndex: Int, val rowIndex: Int, val items: List<T>, val cols: Int) : WallEntry<T>
     data class LineItem<T>(val groupIndex: Int, val item: T) : WallEntry<T>
 }
@@ -113,8 +108,9 @@ internal fun <T> buildWallEntries(
     val showHeadings = groups.size > 1
     groups.forEachIndexed { gi, g ->
         groupOffsets[gi] = entries.size
-        if (showHeadings) {
-            entries.add(WallEntry.Heading(gi, g, first = gi == 0))
+        // the first group's name is the wall's own heading (WallLine)
+        if (showHeadings && gi > 0) {
+            entries.add(WallEntry.Heading(gi, g))
         }
         if (view == CollectionView.Grid) {
             val chunks = g.items.chunked(cols)
@@ -131,108 +127,6 @@ internal fun <T> buildWallEntries(
 }
 
 @Composable
-internal fun <T> QuickJumpChips(
-    groups: List<LibraryGroup<T>>,
-    activeIndex: Int,
-    showCount: Boolean,
-    horizontalPadding: Dp,
-    onJump: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = MusixTheme.colors
-    val dark = MusixTheme.isDark
-    val rowState = rememberLazyListState()
-    LaunchedEffect(activeIndex) {
-        if (activeIndex in groups.indices) {
-            rowState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
-        }
-    }
-    LazyRow(
-        state = rowState,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-            .drawWithContent {
-                drawContent()
-                val fadeW = 20.dp.toPx()
-                if (rowState.canScrollBackward) {
-                    drawRect(
-                        Brush.horizontalGradient(0f to Color.Transparent, 1f to Color.Black, startX = 0f, endX = fadeW),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-                if (rowState.canScrollForward) {
-                    drawRect(
-                        Brush.horizontalGradient(0f to Color.Black, 1f to Color.Transparent, startX = size.width - fadeW, endX = size.width),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-            },
-        contentPadding = PaddingValues(start = horizontalPadding, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(groups, key = { _, g -> g.key }) { i, g ->
-            val on = i == activeIndex
-            val targetBg = when {
-                on -> c.text
-                dark -> Color.White.copy(alpha = 0.12f)
-                else -> Color(0xECFFFFFF)
-            }
-            val targetBorder = when {
-                on -> Color.Transparent
-                dark -> Color.White.copy(alpha = 0.09f)
-                else -> Color.Black.copy(alpha = 0.10f)
-            }
-            val targetFg = when {
-                on -> c.bg
-                dark -> c.text.copy(alpha = 0.84f)
-                else -> c.text.copy(alpha = 0.86f)
-            }
-            val bg by animateColorAsState(targetBg, tween(180), label = "chip_bg")
-            val borderColor by animateColorAsState(targetBorder, tween(180), label = "chip_bd")
-            val fg by animateColorAsState(targetFg, tween(180), label = "chip_fg")
-            Row(
-                Modifier
-                    .height(32.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(bg)
-                    .border(0.75.dp, borderColor, RoundedCornerShape(999.dp))
-                    .pressable(role = Press.Chip) { onJump(i) }
-                    .padding(horizontal = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                val flag = countryFlag(g.countryCode)
-                if (flag.isNotEmpty()) {
-                    Text(flag, fontSize = 13.sp)
-                }
-                Text(
-                    g.name,
-                    style = MusixTheme.text.label.copy(
-                        fontSize = 13.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        color = fg,
-                    ),
-                    maxLines = 1,
-                )
-                if (showCount) {
-                    Text(
-                        "${g.items.size}",
-                        style = MusixTheme.text.number.copy(
-                            fontSize = 11.sp,
-                            color = if (on) c.bg.copy(alpha = 0.72f) else c.textSubtle,
-                        ),
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun <T> CollectionWall(
     groups: List<LibraryGroup<T>>,
     view: CollectionView,
@@ -240,12 +134,12 @@ internal fun <T> CollectionWall(
     loaded: Boolean,
     emptyTitle: String,
     emptyBody: String,
-    listState: LazyListState,
+    frame: WallFrame,
+    lineStop: Dp,
     topContentPadding: Dp,
     bottomContentPadding: Dp,
     horizontalPadding: Dp,
     isArtist: Boolean = false,
-    highlightedGroupKey: String? = null,
     wallTransitionAlpha: () -> Float = { 1f },
     wallTransitionOffsetY: () -> Float = { 0f },
     wallTransitionScale: () -> Float = { 1f },
@@ -254,9 +148,11 @@ internal fun <T> CollectionWall(
     onPullSearch: () -> Unit,
     onPinchActive: (Boolean) -> Unit,
     itemKey: (T) -> String,
+    head: @Composable () -> Unit,
     tileContent: @Composable (T, Int, Int, () -> Float, Modifier) -> Unit,
     rowContent: @Composable (T, Int) -> Unit,
 ) {
+    val listState = frame.list
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
     val density = LocalDensity.current
@@ -271,12 +167,16 @@ internal fun <T> CollectionWall(
 
     val (entries, _) = remember(groups, view, cols) { buildWallEntries(groups, view, cols) }
 
-    // Track active group for top quick-jump chips (right-edge scrubber removed per owner feedback)
-    val activeGroup by remember(entries, groups) {
+    val topPadPx = with(density) { topContentPadding.toPx() }
+    val stopPx = with(density) { lineStop.toPx() }
+    val linePx = with(density) { WallLineHeight.toPx() }
+
+    // the group whose rows are under the wall's heading: it takes the next name as that name goes under it
+    val activeGroup by remember(entries, topPadPx, stopPx) {
         derivedStateOf {
-            val first = listState.firstVisibleItemIndex
-            val e = entries.getOrNull(first)
-            when (e) {
+            val at = stopPx + linePx * 0.5f
+            val under = listState.layoutInfo.visibleItemsInfo.lastOrNull { it.index > 0 && topPadPx + it.offset <= at }
+            when (val e = under?.let { entries.getOrNull(it.index - 1) }) {
                 is WallEntry.Heading -> e.groupIndex
                 is WallEntry.GridRow -> e.groupIndex
                 is WallEntry.LineItem -> e.groupIndex
@@ -297,7 +197,6 @@ internal fun <T> CollectionWall(
     var activePinchPlan by remember { mutableStateOf<PinchPlan<T>?>(null) }
     val pinchProgress = remember { Animatable(0f) }
     var pinchBoundaryScale by remember { mutableFloatStateOf(1f) }
-    val topPadPx = with(density) { topContentPadding.toPx() }
     val horizPadPx = with(density) { horizontalPadding.toPx() }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -305,7 +204,7 @@ internal fun <T> CollectionWall(
         val viewportH = constraints.maxHeight.toFloat()
 
         val pinchModifier = if (view == CollectionView.Grid) {
-            Modifier.pointerInput(viewportW, viewportH, topPadPx, horizPadPx, isArtist) {
+            Modifier.pointerInput(viewportW, viewportH, topPadPx, stopPx, horizPadPx, isArtist) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     var zooming = false
@@ -333,10 +232,11 @@ internal fun <T> CollectionWall(
                                 val contentStartY = -listState.layoutInfo.viewportStartOffset.toFloat()
                                 val curEntries = buildWallEntries(currentGroups, CollectionView.Grid, currentCols).first
                                 for (info in listState.layoutInfo.visibleItemsInfo) {
-                                    val e = curEntries.getOrNull(info.index) as? WallEntry.GridRow ?: continue
+                                    val e = curEntries.getOrNull(info.index - 1) as? WallEntry.GridRow ?: continue
                                     measured[e.groupIndex to e.rowIndex] = contentStartY + info.offset.toFloat()
                                 }
                                 val c0 = currentCols
+                                val headShown = listState.layoutInfo.visibleItemsInfo.any { it.index == 0 }
                                 inPlan = if (c0 < 4) {
                                     buildPinchPlan(
                                         groups = currentGroups,
@@ -352,6 +252,9 @@ internal fun <T> CollectionWall(
                                         centroidX = cx,
                                         centroidY = cy,
                                         itemKey = itemKey,
+                                        headPx = frame.head.toFloat(),
+                                        headShown = headShown,
+                                        lineBottomPx = stopPx + linePx,
                                     )
                                 } else null
                                 outPlan = if (c0 > 2) {
@@ -369,6 +272,9 @@ internal fun <T> CollectionWall(
                                         centroidX = cx,
                                         centroidY = cy,
                                         itemKey = itemKey,
+                                        headPx = frame.head.toFloat(),
+                                        headShown = headShown,
+                                        lineBottomPx = stopPx + linePx,
                                     )
                                 } else null
                             }
@@ -471,6 +377,10 @@ internal fun <T> CollectionWall(
         }
 
         val pinchStageActive = activePinchPlan != null
+        // what stands over the rows travels with them while they morph
+        LaunchedEffect(Unit) {
+            snapshotFlow { (activePinchPlan?.headShiftPx ?: 0f) * pinchProgress.value }.collect { frame.shift = it }
+        }
 
         Box(
             Modifier
@@ -508,7 +418,7 @@ internal fun <T> CollectionWall(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            alpha = if (pinchStageActive) 0f else wallTransitionAlpha()
+                            alpha = wallTransitionAlpha()
                             val s = pinchBoundaryScale * wallTransitionScale()
                             scaleX = s
                             scaleY = s
@@ -517,6 +427,13 @@ internal fun <T> CollectionWall(
                     contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(rowGap),
                 ) {
+                    item(key = "head") {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .onSizeChanged { frame.head = it.height }
+                                .graphicsLayer { translationY = (activePinchPlan?.headShiftPx ?: 0f) * pinchProgress.value },
+                        ) { head() }
+                    }
                     itemsIndexed(
                         items = entries,
                         key = { _, e ->
@@ -531,14 +448,18 @@ internal fun <T> CollectionWall(
                             is WallEntry.Heading -> {
                                 GroupHeadingRow(
                                     group = entry.group,
-                                    first = entry.first,
                                     horizontalPadding = horizontalPadding,
-                                    highlighted = highlightedGroupKey == entry.group.key,
+                                    modifier = Modifier.graphicsLayer {
+                                        // it goes out as it runs under the wall's heading, which takes its name
+                                        val at = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == entryIdx + 1 }
+                                        val y = if (at == null) Float.MAX_VALUE else topPadPx + at.offset
+                                        alpha = if (pinchStageActive) 0f else ((y - stopPx - linePx * 0.25f) / (linePx * 0.6f)).coerceIn(0f, 1f)
+                                    },
                                 )
                             }
                             is WallEntry.GridRow -> {
                                 Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = padH),
+                                    Modifier.fillMaxWidth().graphicsLayer { alpha = if (pinchStageActive) 0f else 1f }.padding(horizontal = padH),
                                     horizontalArrangement = Arrangement.spacedBy(colGap),
                                 ) {
                                     entry.items.forEachIndexed { colIdx, item ->
@@ -723,29 +644,12 @@ private fun PullToSearchPocket(
 }
 
 @Composable
-private fun <T> GroupHeadingRow(
-    group: LibraryGroup<T>,
-    first: Boolean,
-    horizontalPadding: Dp,
-    highlighted: Boolean = false,
-) {
+private fun <T> GroupHeadingRow(group: LibraryGroup<T>, horizontalPadding: Dp, modifier: Modifier = Modifier) {
     val c = MusixTheme.colors
-    val titleColor by animateColorAsState(
-        targetValue = if (highlighted) c.accent else c.text,
-        animationSpec = tween(if (highlighted) 180 else 480),
-        label = "gh_color",
-    )
-    val dividerColor by animateColorAsState(
-        targetValue = if (highlighted) c.accent.copy(alpha = 0.55f) else c.border,
-        animationSpec = tween(if (highlighted) 180 else 480),
-        label = "gh_div",
-    )
-    Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
-        if (!first) {
-            HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), color = dividerColor)
-        }
+    Column(modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
+        HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 10.dp), color = c.border)
         Row(
-            Modifier.fillMaxWidth().padding(top = if (first) 2.dp else 0.dp, bottom = 2.dp),
+            Modifier.fillMaxWidth().padding(bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -755,7 +659,7 @@ private fun <T> GroupHeadingRow(
             }
             Text(
                 group.name,
-                style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = titleColor),
+                style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.text),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),

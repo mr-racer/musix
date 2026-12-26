@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.content.StackItem
+import ru.musixai.app.core.designsystem.content.CoverStack
 import ru.musixai.app.core.designsystem.content.Cover
 import ru.musixai.app.core.designsystem.content.Empty
 import ru.musixai.app.core.designsystem.content.Markdown
@@ -555,6 +557,16 @@ internal fun CoverDemo() {
         Cover(null, ALBUMS[1].first, ALBUMS[1].second, size = 88.dp)
         Cover(null, ALBUMS[4].first, ALBUMS[4].second, size = 88.dp)
         MosaicCover(listOf(null, null, null, null), size = 88.dp)
+    }
+}
+
+@Composable
+internal fun CoverStackDemo() {
+    var at by remember { mutableIntStateOf(1) }
+    val items = ALBUMS.take(5)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CoverStack(items.map { StackItem(null, it.first, null) }, selected = at, onSelect = { at = it }, onPick = { _, _ -> }, size = 104.dp)
+        Swap(at) { Text(items[it].first, style = MusixTheme.text.label.copy(color = MusixTheme.colors.textMuted)) }
     }
 }
 

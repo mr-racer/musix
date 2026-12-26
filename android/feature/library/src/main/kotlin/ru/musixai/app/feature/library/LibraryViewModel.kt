@@ -14,12 +14,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.data.AlbumSort
 import ru.musixai.app.core.data.ArtistSort
 import ru.musixai.app.core.data.CatalogRepository
+import ru.musixai.app.core.data.DevicePrefs
+import ru.musixai.app.core.data.LibraryLook
 import ru.musixai.app.core.data.LibraryRepository
 import ru.musixai.app.core.data.PlaylistRepository
+import ru.musixai.app.core.data.ShelfRepository
 import ru.musixai.app.core.data.buildCatalogSearchResults
 import ru.musixai.app.core.model.AlbumCard
 import ru.musixai.app.core.model.ArtistCard
@@ -49,7 +53,18 @@ private data class LibraryLocalState(
     val searchTrackImages: Map<String, Image> = emptyMap(),
     val offline: Boolean = false,
     val error: String? = null,
-)
+) {
+    val look get() = LibraryLook(
+        albumCols = albumCols,
+        artistCols = artistCols,
+        albumRows = albumView == CollectionView.Rows,
+        artistRows = artistView == CollectionView.Rows,
+        albumSort = albumSort,
+        artistSort = artistSort,
+    )
+}
+
+private fun viewOf(rows: Boolean) = if (rows) CollectionView.Rows else CollectionView.Grid
 
 @Immutable
 data class LibraryUi(
@@ -77,14 +92,49 @@ data class LibraryUi(
     fun isSealed(album: AlbumCard): Boolean = album.plays <= 0 && album.id !in playedAlbumIds
 }
 
+/** What the library page can ask for ([LibraryViewModel]; a stand-in in tests). */
+interface LibraryActions {
+    val look: ShelfLook
+    val shelf: StateFlow<ShelfUi>
+    fun selectTab(tab: LibraryTab) {}
+    fun setAlbumSort(sort: AlbumSort) {}
+    fun setArtistSort(sort: ArtistSort) {}
+    fun setAlbumView(view: CollectionView) {}
+    fun setArtistView(view: CollectionView) {}
+    fun setAlbumCols(cols: Int) {}
+    fun setArtistCols(cols: Int) {}
+    fun openSearch() {}
+    fun closeSearch() {}
+    fun setSearchQuery(q: String) {}
+    fun playTrack(track: Track) {}
+    fun createPlaylist(name: String) {}
+    fun looked(i: Int) {}
+    fun openedFromShelf() {}
+    fun unfoldShelf() {}
+    fun nextShelf(onFail: () -> Unit) {}
+}
+
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val catalog: CatalogRepository,
     private val playlists: PlaylistRepository,
     private val library: LibraryRepository,
     private val player: PlayerController,
-) : ViewModel() {
-    private val local = MutableStateFlow(LibraryLocalState())
+    private val prefs: DevicePrefs,
+    private val shelves: ShelfRepository,
+) : ViewModel(), LibraryActions {
+    private val local = MutableStateFlow(
+        prefs.libraryLook.let {
+            LibraryLocalState(
+                albumSort = it.albumSort,
+                artistSort = it.artistSort,
+                albumView = viewOf(it.albumRows),
+                artistView = viewOf(it.artistRows),
+                albumCols = it.albumCols,
+                artistCols = it.artistCols,
+            )
+        },
+    )
     private var searchJob: Job? = null
 
     private val summaryOrNull = catalog.summary.onStart<LibrarySummary?> { emit(null) }
@@ -140,11 +190,32 @@ class LibraryViewModel @Inject constructor(
             offline = l.offline,
             error = l.error,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryUi())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), local.value.let {
+        LibraryUi(
+            albumSort = it.albumSort,
+            artistSort = it.artistSort,
+            albumView = it.albumView,
+            artistView = it.artistView,
+            albumCols = it.albumCols,
+            artistCols = it.artistCols,
+        )
+    })
+
+    override val look = ShelfLook()
+    private val visits = ShelfVisits(shelves.source(), viewModelScope)
+    override val shelf: StateFlow<ShelfUi> = visits.ui
 
     init {
         refresh()
+        viewModelScope.launch { shelves.shelf.collect(visits::arrived) }
     }
+
+    fun enter() = visits.enter()
+    fun leave() = visits.leave()
+    override fun looked(i: Int) = visits.looked(i)
+    override fun openedFromShelf() = visits.opened()
+    override fun unfoldShelf() = visits.unfold()
+    override fun nextShelf(onFail: () -> Unit) = visits.next(onFail)
 
     fun refresh() {
         viewModelScope.launch {
@@ -155,18 +226,23 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun selectTab(tab: LibraryTab) = local.update { it.copy(tab = tab) }
-    fun setAlbumSort(sort: AlbumSort) = local.update { it.copy(albumSort = sort) }
-    fun setArtistSort(sort: ArtistSort) = local.update { it.copy(artistSort = sort) }
-    fun setAlbumView(view: CollectionView) = local.update { it.copy(albumView = view) }
-    fun setArtistView(view: CollectionView) = local.update { it.copy(artistView = view) }
-    fun setAlbumCols(cols: Int) = local.update { it.copy(albumCols = cols.coerceIn(2, 4)) }
-    fun setArtistCols(cols: Int) = local.update { it.copy(artistCols = cols.coerceIn(2, 4)) }
+    override fun selectTab(tab: LibraryTab) = local.update { it.copy(tab = tab) }
+    /** A change of the walls' look: applied at once and kept on this device for the next start. */
+    private fun relook(change: (LibraryLocalState) -> LibraryLocalState) {
+        prefs.libraryLook = local.updateAndGet(change).look
+    }
+
+    override fun setAlbumSort(sort: AlbumSort) = relook { it.copy(albumSort = sort) }
+    override fun setArtistSort(sort: ArtistSort) = relook { it.copy(artistSort = sort) }
+    override fun setAlbumView(view: CollectionView) = relook { it.copy(albumView = view) }
+    override fun setArtistView(view: CollectionView) = relook { it.copy(artistView = view) }
+    override fun setAlbumCols(cols: Int) = relook { it.copy(albumCols = cols.coerceIn(2, 4)) }
+    override fun setArtistCols(cols: Int) = relook { it.copy(artistCols = cols.coerceIn(2, 4)) }
     fun markAlbumPlayed(albumId: String) = local.update { it.copy(playedAlbumIds = it.playedAlbumIds + albumId) }
 
-    fun openSearch() = local.update { it.copy(searchOpen = true) }
+    override fun openSearch() = local.update { it.copy(searchOpen = true) }
 
-    fun closeSearch() {
+    override fun closeSearch() {
         searchJob?.cancel()
         local.update {
             it.copy(
@@ -181,7 +257,7 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun setSearchQuery(q: String) {
+    override fun setSearchQuery(q: String) {
         searchJob?.cancel()
         val trimmed = q.trim()
         if (trimmed.isEmpty()) {
@@ -225,8 +301,8 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
-    fun playTrack(track: Track) = player.playTracks(listOf(track.id), 0, "library_search")
-    fun createPlaylist(name: String) {
+    override fun playTrack(track: Track) = player.playTracks(listOf(track.id), 0, "library_search")
+    override fun createPlaylist(name: String) {
         val clean = name.trim()
         if (clean.isNotEmpty()) viewModelScope.launch { playlists.create(clean) }
     }

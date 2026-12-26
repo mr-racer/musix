@@ -1,0 +1,63 @@
+/* top.css — the library's top, 2026-12-27: one line of navigation instead of two.
+   .pivot — the sections' names are the large title; .menu1 — one title that opens the list of sections. */
+.lib.new{--head:92px}
+.new .lh{height:92px}
+.new .lh-title,.new .lh-chips,.new .lh-ul,.new #btnMenu{display:none}
+.new .lh-veil{height:106px}
+.new .lh-tabs{top:34px;right:var(--toolsW,108px);-webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fl,0px),#000 calc(100% - 30px),transparent);mask-image:linear-gradient(to right,transparent,#000 var(--fl,0px),#000 calc(100% - 30px),transparent)}
+.new .lh-tabs-in{display:block;padding:0;height:44px}
+.new .lh-tab{position:absolute;left:0;top:0;margin:0;display:block;text-align:left;color:var(--text);transition:none}
+.new .lh-tab:active{transform:none}
+.new .lh-tab>span{position:absolute;left:0;top:0;height:44px;display:flex;align-items:center;transform-origin:0 73%;font:700 calc(31px * var(--fs))/1 var(--sans);letter-spacing:-.035em;white-space:nowrap;will-change:transform}
+.new .lh-tab small{position:absolute;top:calc(17px - 5px * var(--fs));left:0;font-size:calc(12px * var(--fs));color:var(--subtle);overflow:visible}
+.pv-chev{position:absolute;left:0;top:12px;width:22px;height:22px;color:var(--subtle);pointer-events:none;display:none}
+.menu1 .pv-chev{display:block}
+.hbtn{display:none!important}.pivot .hbtn{display:grid!important}
+
+/* the wall's own heading: names the group, opens the list of groups, stays under the title as a glass capsule */
+.gl{position:sticky;top:84px;z-index:6;height:48px;display:flex;align-items:center;justify-content:space-between;padding:0 calc(var(--pad) - 8px) 0 var(--pad);pointer-events:none}
+.gl>*{pointer-events:auto}
+.gl-b{position:relative;height:44px;display:flex;align-items:center;gap:7px;min-width:0;max-width:calc(100% - 56px);transform-origin:0 50%;transition:transform .42s var(--spring)}
+.gl-b .lg{position:absolute;inset:0 -16px;border-radius:22px;opacity:0;transition:opacity .22s}
+.gl-b b{position:relative;font:680 calc(20px * var(--fs))/1.1 var(--sans);letter-spacing:-.026em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gl-b small{position:relative;font:400 calc(12.5px * var(--fs))/1 var(--mono);color:var(--subtle);white-space:nowrap;transform:translateY(2px)}
+.gl-b svg{position:relative;width:17px;height:17px;color:var(--subtle);flex:none;transform:translateY(1px)}
+.gl-b img{position:relative;width:22px;height:16px;border-radius:2px;object-fit:cover}
+.gl .rb{position:relative}.gl .rb .lg{position:absolute;inset:4px;border-radius:50%;opacity:0;transition:opacity .22s}
+.gl .rb svg.ic{position:relative;width:20px;height:20px}
+.gl.stuck .lg{opacity:1}
+.gl.stuck .gl-b{transform:translateX(11px) scale(.84)}
+.gl-b:active{transform:scale(.97)}.gl.stuck .gl-b:active{transform:translateX(11px) scale(.81)}
+.gl.stuck small,.gl.stuck svg{color:var(--glass-ink2,var(--muted))}
+.new .ghead.first{display:none}
+.new .ghead b{font-size:calc(20px * var(--fs));letter-spacing:-.026em}
+.new .ghead::before{display:none}
+/* the list of groups */
+.gm{max-height:min(480px,calc(var(--H) - 200px));overflow-y:auto;scrollbar-width:none}
+.gm .n{font:400 calc(13px * var(--fs))/1 var(--mono);color:var(--glass-ink2,var(--subtle));opacity:1!important}
+.gm img{width:22px;height:16px;border-radius:2px;object-fit:cover}
+.gm .mm-opt[aria-checked=true]{background:rgba(var(--ink),.09)}
+.gm.abc{display:grid;grid-template-columns:repeat(6,1fr);gap:2px}
+.gm.abc .mm-opt{justify-content:center;padding:0;min-height:46px}.gm.abc .t{flex:none}.gm.abc .n{display:none}
+.sm .mm-opt b{font:650 calc(19px * var(--fs))/1.2 var(--sans);letter-spacing:-.022em}
+.sm .mm-opt{min-height:50px}.sm .mm-opt .n{font:400 13px var(--mono);color:var(--glass-ink2,var(--subtle))}
+.sm .mm-opt svg.ic{opacity:.7;transform:none}
+
+/* ---------- the shelf, a third lower: the wall starts on the first screen ---------- */
+.shelf.low{margin-bottom:16px}
+.low .sh-head{padding-top:2px;align-items:center}
+.low .sh-title b{font-size:calc(18px * var(--fs));letter-spacing:-.022em;line-height:1.15}
+.low .sh-title small{margin-top:2px;font-size:calc(13px * var(--fs))}
+.low .sh-head .rb{margin-top:0}
+.low .cstack{height:140px;margin-top:2px}
+.low .cs-card{width:124px;height:124px;top:16px;border-radius:7px}
+.low .sh-words{margin-top:10px;padding-right:62px;cursor:pointer}
+.low .sw h3{margin-top:0;font-size:calc(15.5px * var(--fs));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.low .sw p{margin-top:3px;min-height:calc(39px * var(--fs));font-size:calc(14.5px * var(--fs));line-height:1.35;color:var(--muted)}
+.low .sw .why{margin-bottom:3px;font-size:calc(12.5px * var(--fs))}
+.low .sh-glow{top:-120px;height:470px}
+.pivot .lh-tab small{display:none}
+.low .cstack{height:146px}.low .cs-card{top:18px}
+.low .sh-words{padding-right:0}
+.low .sw .why{display:flex}
+.low .sw p{margin-top:7px}

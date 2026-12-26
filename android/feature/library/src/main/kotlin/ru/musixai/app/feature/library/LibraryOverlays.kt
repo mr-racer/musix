@@ -97,6 +97,7 @@ internal fun SortViewMenu(
     onArtistSort: (ArtistSort) -> Unit,
     onView: (CollectionView) -> Unit,
     onClose: () -> Unit,
+    stuck: Boolean = false,
 ) {
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
@@ -111,10 +112,10 @@ internal fun SortViewMenu(
         tilt = 4f,
         maxWidth = 262.dp,
         from = MorphFrom(
-            glass = GlassTone.Chip,
+            glass = if (stuck) GlassTone.Deep else null,
             face = {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(MusixIcons.Menu, null, Modifier.size(18.dp), tint = c.text)
+                    Icon(MusixIcons.Bars, null, Modifier.size(20.dp), tint = c.text)
                 }
             },
         ),
