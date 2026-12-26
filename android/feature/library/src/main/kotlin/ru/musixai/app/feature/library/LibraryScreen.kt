@@ -622,6 +622,7 @@ fun LibraryScreen(
                         .statusBarsPadding()
                         .padding(start = horizontalPadding, top = LargeTitleHeight + 4.dp)
                         .clip(RoundedCornerShape(999.dp))
+                        .background(c.bg.copy(alpha = 0.9f))  // the covers run under it
                         .background(c.plate)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,

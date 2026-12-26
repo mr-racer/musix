@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +51,12 @@ class HistoryTest {
     @Test fun top360() { page(w = 360, h = 740); shot("history-360") }
     @Test fun top448Light() { page(w = 448, h = 940, dark = false); shot("history-448-light") }
     @Test fun nothingYet() { page(HistoryUi(HistoryPage(emptyList(), null, emptyMap()))); shot("history-empty"); compose.onNodeWithText("Здесь будет всё, что ты слушал").assertIsDisplayed() }
+
+    @Test fun aFailureStandsClearOfTheTitle() {
+        page(HistoryUi(failed = true)); shot("history-failed")
+        val title = compose.onNodeWithText("История").getBoundsInRoot()
+        assertTrue(compose.onNodeWithText("История не загрузилась").getBoundsInRoot().top > title.bottom)
+    }
 
     @Test fun aSittingOpensInPlaceAndPlaysFromItsFirstSong() {
         page(w = 448, h = 1000); shot("history-412")

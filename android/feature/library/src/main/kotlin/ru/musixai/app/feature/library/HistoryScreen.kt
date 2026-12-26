@@ -243,7 +243,9 @@ internal fun HistoryScreen(
                 ui.failed -> ScreenState.Failed("История не загрузилась")
                 else -> ScreenState.Loading
             }
-            StateHost(state, Modifier.fillMaxSize(), onRetry = onRetry, loading = { HistorySkeleton(top, pad) }) { p ->
+            // a word instead of the days stands in the page, clear of the title (the list and its skeleton pad themselves)
+            val words = state is ScreenState.Empty || state is ScreenState.Failed
+            StateHost(state, Modifier.fillMaxSize().padding(top = if (words) top + 120.dp else 0.dp), onRetry = onRetry, loading = { HistorySkeleton(top, pad) }) { p ->
                 LazyColumn(
                     Modifier.fillMaxSize(), state = list,
                     contentPadding = PaddingValues(top = top + 22.dp, bottom = maxOf(160.dp, LocalBottomChromeHeight.current + 36.dp)),
