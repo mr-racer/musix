@@ -4,6 +4,15 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.dp
+
+/**
+ * Live bottom clearance (dp) occupied by the shell's floating bottom monolith (mini-player +
+ * collapsible nav rail + navigation bar inset). Screens fill the full viewport so their backdrops
+ * and scrollable content refract through the monolith's liquid glass, while padding their own
+ * bottom controls or scroll tails by [LocalBottomChromeHeight]. 0.dp outside the shell.
+ */
+val LocalBottomChromeHeight = compositionLocalOf { 0.dp }
 
 /**
  * The stage: the height (px) the shell gives its screens and the mini-player together. It

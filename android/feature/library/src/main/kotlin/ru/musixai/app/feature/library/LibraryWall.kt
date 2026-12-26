@@ -286,84 +286,12 @@ internal fun <T> CollectionWall(
     }
     LaunchedEffect(activeGroup) { onActiveGroupChange(activeGroup) }
 
-    // Strict top-only Pull-to-Search: only eligible when the finger touches down while ALREADY at rest at top.
-    val pullThresholdPx = with(density) { 74.dp.toPx() }
-    val pullMaxPx = with(density) { 108.dp.toPx() }
-    val pullVisual = remember { Animatable(0f) }
-    var rawPullPx by remember { mutableFloatStateOf(0f) }
-    var pullArmed by remember { mutableStateOf(false) }
-    var pullEligible by remember { mutableStateOf(false) }
-
-    val topTouchGate = Modifier.pointerInput(listState) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            pullEligible = listState.firstVisibleItemIndex == 0 &&
-                listState.firstVisibleItemScrollOffset == 0 &&
-                !listState.isScrollInProgress
-            while (true) {
-                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                if (ev.changes.none { it.pressed }) {
-                    pullEligible = false
-                    break
-                }
-            }
-        }
-    }
-
-    val nestedPull = remember(listState, pullThresholdPx, pullMaxPx) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && rawPullPx > 0f && available.y < 0f) {
-                    val nextRaw = (rawPullPx + available.y).coerceAtLeast(0f)
-                    val consumedY = nextRaw - rawPullPx
-                    rawPullPx = nextRaw
-                    val visual = if (nextRaw <= 0f) 0f else rubberBand(nextRaw * 0.72f, pullMaxPx)
-                    scope.launch { pullVisual.snapTo(visual) }
-                    pullArmed = visual >= pullThresholdPx
-                    return Offset(0f, consumedY)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput &&
-                    pullEligible &&
-                    available.y > 0f &&
-                    listState.firstVisibleItemIndex == 0 &&
-                    listState.firstVisibleItemScrollOffset == 0
-                ) {
-                    rawPullPx = (rawPullPx + available.y).coerceAtMost(pullMaxPx * 3.2f)
-                    val visual = rubberBand(rawPullPx * 0.72f, pullMaxPx)
-                    scope.launch { pullVisual.snapTo(visual) }
-                    val armedNow = visual >= pullThresholdPx
-                    if (armedNow && !pullArmed) {
-                        haptics.perform(HapticPattern.Pull, fromUser = true)
-                    }
-                    pullArmed = armedNow
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (rawPullPx > 0f || pullVisual.value > 0.5f) {
-                    val trigger = pullArmed
-                    rawPullPx = 0f
-                    pullArmed = false
-                    pullEligible = false
-                    if (trigger) {
-                        currentOnPullSearch()
-                        pullVisual.snapTo(0f)
-                    } else {
-                        scope.launch {
-                            pullVisual.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                        }
-                    }
-                }
-                return Velocity.Zero
-            }
-        }
-    }
+    // Pull-to-Search: calibrated rubber-band curve (52 dp visual threshold reached at ~101 dp thumb pull,
+    // max asymptote 140 dp so the circle fills smoothly past 100% without hitting an asymptotic ceiling).
+    val pullState = rememberPullToSearchState(
+        isAtTop = { !listState.canScrollBackward },
+        onTrigger = { currentOnPullSearch() },
+    )
 
     // Apple-Photos-style per-tile pinch morph (2 <-> 3 <-> 4 columns)
     var activePinchPlan by remember { mutableStateOf<PinchPlan<T>?>(null) }
@@ -547,8 +475,7 @@ internal fun <T> CollectionWall(
         Box(
             Modifier
                 .fillMaxSize()
-                .then(topTouchGate)
-                .nestedScroll(nestedPull)
+                .pullToSearch(pullState)
                 .then(pinchModifier)
         ) {
             if (!loaded) {
@@ -585,7 +512,7 @@ internal fun <T> CollectionWall(
                             val s = pinchBoundaryScale * wallTransitionScale()
                             scaleX = s
                             scaleY = s
-                            translationY = pullVisual.value + wallTransitionOffsetY()
+                            translationY = pullState.visualPx + wallTransitionOffsetY()
                         },
                     contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(rowGap),
@@ -644,12 +571,12 @@ internal fun <T> CollectionWall(
             }
 
             // Spotlight-style Pull-to-Search pocket nested cleanly in the rubber-band gap above the wall
-            val pullPxNow = pullVisual.value
-            if (pullPxNow > 4f) {
+            val pullPxNow = pullState.visualPx
+            if (pullPxNow > 3f) {
                 PullToSearchPocket(
                     pullPx = pullPxNow,
-                    thresholdPx = pullThresholdPx,
-                    armed = pullArmed,
+                    thresholdPx = pullState.thresholdPx,
+                    armed = pullState.armed,
                     topOffset = topContentPadding,
                 )
             }
@@ -1044,6 +971,151 @@ internal fun ArtistWallRow(artist: ArtistCard, waveDelayMs: Int = 0, onClick: ()
                 if (!artist.countryCode.isNullOrBlank()) add(countryName(artist.countryCode))
             }.joinToString(" · ")
             Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, color = c.textSubtle))
+        }
+    }
+}
+
+private const val PULL_RUBBER_C = 0.82f
+
+/** Pure function exposed for unit tests: maps raw downward finger drag (px) to visual pocket height (px). */
+internal fun pullToSearchVisualPx(rawPullPx: Float, maxVisualPx: Float): Float =
+    if (rawPullPx <= 0f) 0f else rubberBand(rawPullPx, maxVisualPx, c = PULL_RUBBER_C)
+
+internal class PullToSearchState(
+    val thresholdPx: Float,
+    val maxPx: Float,
+    val isAtTop: () -> Boolean,
+    private val onTrigger: () -> Unit,
+    private val onArmHaptic: () -> Unit,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+) {
+    private val visual = Animatable(0f)
+    var rawPullPx by mutableFloatStateOf(0f)
+        private set
+    var armed by mutableStateOf(false)
+        private set
+    var eligible by mutableStateOf(false)
+
+    val visualPx: Float get() = visual.value
+
+    private fun updateRaw(nextRaw: Float, allowHaptic: Boolean) {
+        rawPullPx = nextRaw
+        val v = pullToSearchVisualPx(nextRaw, maxPx)
+        scope.launch { visual.snapTo(v) }
+        val armedNow = v >= thresholdPx
+        if (allowHaptic && armedNow && !armed) {
+            onArmHaptic()
+        }
+        armed = armedNow
+    }
+
+    fun settleOrTrigger() {
+        if (rawPullPx <= 0f && visual.value <= 0.5f) {
+            eligible = false
+            return
+        }
+        val trigger = armed
+        rawPullPx = 0f
+        armed = false
+        eligible = false
+        if (trigger) {
+            onTrigger()
+        }
+        scope.launch {
+            visual.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+        }
+    }
+
+    val nestedScroll = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && rawPullPx > 0f && available.y < 0f) {
+                val nextRaw = (rawPullPx + available.y).coerceAtLeast(0f)
+                val consumedY = nextRaw - rawPullPx
+                updateRaw(nextRaw, allowHaptic = false)
+                return Offset(0f, consumedY)
+            }
+            return Offset.Zero
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && eligible && available.y > 0f && isAtTop()) {
+                val nextRaw = (rawPullPx + available.y).coerceAtMost(maxPx * 6f)
+                updateRaw(nextRaw, allowHaptic = true)
+                return Offset(0f, available.y)
+            }
+            return Offset.Zero
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            settleOrTrigger()
+            return Velocity.Zero
+        }
+    }
+}
+
+@Composable
+internal fun rememberPullToSearchState(
+    isAtTop: () -> Boolean,
+    onTrigger: () -> Unit,
+): PullToSearchState {
+    val density = LocalDensity.current
+    val haptics = LocalMusixHaptics.current
+    val scope = rememberCoroutineScope()
+    val currentAtTop by rememberUpdatedState(isAtTop)
+    val currentOnTrigger by rememberUpdatedState(onTrigger)
+    val thresholdPx = with(density) { 52.dp.toPx() }
+    val maxPx = with(density) { 140.dp.toPx() }
+    return remember(thresholdPx, maxPx, scope, haptics) {
+        PullToSearchState(
+            thresholdPx = thresholdPx,
+            maxPx = maxPx,
+            isAtTop = { currentAtTop() },
+            onTrigger = { currentOnTrigger() },
+            onArmHaptic = { haptics.perform(HapticPattern.Pull, fromUser = true) },
+            scope = scope,
+        )
+    }
+}
+
+internal fun Modifier.pullToSearch(state: PullToSearchState): Modifier = this
+    .pointerInput(state) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            state.eligible = state.isAtTop()
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Final)
+                if (ev.changes.none { it.pressed }) {
+                    if (state.rawPullPx > 0f || state.visualPx > 0.5f) {
+                        state.settleOrTrigger()
+                    } else {
+                        state.eligible = false
+                    }
+                    break
+                }
+            }
+        }
+    }
+    .nestedScroll(state.nestedScroll)
+
+@Composable
+internal fun PullToSearchContainer(
+    isAtTop: () -> Boolean,
+    topOffset: Dp,
+    onPullSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable (pullOffsetPx: () -> Float) -> Unit,
+) {
+    val pullState = rememberPullToSearchState(isAtTop = isAtTop, onTrigger = onPullSearch)
+    Box(modifier.fillMaxSize().pullToSearch(pullState)) {
+        content { pullState.visualPx }
+        val pullPxNow = pullState.visualPx
+        if (pullPxNow > 3f) {
+            PullToSearchPocket(
+                pullPx = pullPxNow,
+                thresholdPx = pullState.thresholdPx,
+                armed = pullState.armed,
+                topOffset = topOffset,
+            )
         }
     }
 }

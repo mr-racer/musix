@@ -12,6 +12,9 @@ data class SoundMoment(val t: Double, val kind: String, val label: String, val s
 /** Where a separated part stands in the mix: pan −1…1, width 0…1. */
 data class StemPlace(val stem: String, val name: SoundTag, val side: SoundTag, val pan: Float, val width: Float)
 
+/** A calibrated live-stage part (`TrackSound.stage`): which stem it reads, its stage name, and internal timbre-entry times (s). */
+data class StagePart(val stem: String, val name: SoundTag, val entries: List<Double> = emptyList())
+
 /** The three absolute 0–100 scales; [space] is null for a mono file. */
 data class SoundRatings(val tech: Int, val space: Int?, val odd: Int, val facets: Map<String, Map<String, Int>>)
 
@@ -41,4 +44,5 @@ data class TrackSound(
     val pace: SoundTag?,
     val ratings: SoundRatings,
     val hasStage: Boolean,
+    val stage: List<StagePart> = emptyList(),
 )

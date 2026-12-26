@@ -42,7 +42,6 @@ class LayerRulesTest {
         "feature/imports/src/main/kotlin/ru/musixai/app/feature/imports/ImportScreen.kt",
         "feature/library/src/main/kotlin/ru/musixai/app/feature/library/Detail.kt",
         "feature/quiz/src/main/kotlin/ru/musixai/app/feature/quiz/QuizScreen.kt",
-        "feature/search/src/main/kotlin/ru/musixai/app/feature/search/SearchScreen.kt",
         "feature/settings/src/main/kotlin/ru/musixai/app/feature/settings/SettingsScreen.kt",
         "feature/upload/src/main/kotlin/ru/musixai/app/feature/upload/UploadScreen.kt",
     )

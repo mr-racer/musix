@@ -361,7 +361,7 @@ fun LibraryScreen(
         }
         val offlinePad = if (ui.offline) 36.dp else 0.dp
         val topPadding = 104.dp + chipsHeight + offlinePad
-        val bottomPadding = 160.dp
+        val bottomPadding = maxOf(160.dp, ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current + 36.dp)
 
         GlassScene(
             modifier = Modifier.fillMaxSize(),
@@ -484,27 +484,41 @@ fun LibraryScreen(
                                 }
 
                                 LibraryTab.Playlists -> {
-                                    PlaylistsPane(
-                                        playlists = ui.playlists,
-                                        gridState = playlistsGridState,
-                                        topContentPadding = topPadding,
-                                        bottomContentPadding = bottomPadding,
-                                        horizontalPadding = horizontalPadding,
-                                        newPlAnchorAlpha = newPlMorph.anchorAlpha,
-                                        onPlaylist = onPlaylist,
-                                        onNewAnchor = { newPlAnchor = it },
-                                        onNewClick = { newPlOpen = true },
-                                    )
+                                    PullToSearchContainer(
+                                        isAtTop = { !playlistsGridState.canScrollBackward },
+                                        topOffset = topPadding,
+                                        onPullSearch = vm::openSearch,
+                                    ) { pullY ->
+                                        PlaylistsPane(
+                                            playlists = ui.playlists,
+                                            gridState = playlistsGridState,
+                                            topContentPadding = topPadding,
+                                            bottomContentPadding = bottomPadding,
+                                            horizontalPadding = horizontalPadding,
+                                            newPlAnchorAlpha = newPlMorph.anchorAlpha,
+                                            pullOffsetPx = pullY,
+                                            onPlaylist = onPlaylist,
+                                            onNewAnchor = { newPlAnchor = it },
+                                            onNewClick = { newPlOpen = true },
+                                        )
+                                    }
                                 }
 
                                 LibraryTab.Stats -> {
-                                    Column(
-                                        Modifier
-                                            .fillMaxSize()
-                                            .verticalScroll(statsScrollState)
-                                            .padding(top = topPadding, bottom = bottomPadding, start = horizontalPadding, end = horizontalPadding),
-                                    ) {
-                                        stats()
+                                    PullToSearchContainer(
+                                        isAtTop = { !statsScrollState.canScrollBackward },
+                                        topOffset = topPadding,
+                                        onPullSearch = vm::openSearch,
+                                    ) { pullY ->
+                                        Column(
+                                            Modifier
+                                                .fillMaxSize()
+                                                .graphicsLayer { translationY = pullY() }
+                                                .verticalScroll(statsScrollState)
+                                                .padding(top = topPadding, bottom = bottomPadding, start = horizontalPadding, end = horizontalPadding),
+                                        ) {
+                                            stats()
+                                        }
                                     }
                                 }
                             }
@@ -718,6 +732,7 @@ private fun PlaylistsPane(
     bottomContentPadding: Dp,
     horizontalPadding: Dp,
     newPlAnchorAlpha: Float,
+    pullOffsetPx: () -> Float = { 0f },
     onPlaylist: (String) -> Unit,
     onNewAnchor: (Rect) -> Unit,
     onNewClick: () -> Unit,
@@ -726,7 +741,7 @@ private fun PlaylistsPane(
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         state = gridState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().graphicsLayer { translationY = pullOffsetPx() },
         contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding, start = horizontalPadding, end = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),

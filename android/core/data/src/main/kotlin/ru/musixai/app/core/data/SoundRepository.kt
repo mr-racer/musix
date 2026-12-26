@@ -16,6 +16,7 @@ import ru.musixai.app.core.model.SoundRatings
 import ru.musixai.app.core.model.SoundSection
 import ru.musixai.app.core.model.SoundTag
 import ru.musixai.app.core.model.StageFrames
+import ru.musixai.app.core.model.StagePart
 import ru.musixai.app.core.model.StemPlace
 import ru.musixai.app.core.model.TrackSound
 import ru.musixai.app.core.network.MusixApi
@@ -43,7 +44,9 @@ class SoundRepository @Inject constructor(private val api: MusixApi) {
         return s
     }
 
-    private val stages = LruCache<String, StageFrames>(6)
+    private val stages = LruCache<String, StageFrames>(16)
+
+    fun cachedStage(trackId: String): StageFrames? = stages.get(trackId)
 
     /** The live stage frames (gzip on the wire, not as a transfer encoding); null when there are none. */
     suspend fun stage(trackId: String): StageFrames? {
@@ -86,6 +89,15 @@ class SoundRepository @Inject constructor(private val api: MusixApi) {
                         (v as? JsonObject).orEmpty().mapValues { (_, n) -> n.jsonPrimitive.intOrNull ?: 0 } },
                 ),
                 hasStage = o["hasStage"]?.jsonPrimitive?.booleanOrNull ?: false,
+                stage = o.list("stage").map {
+                    val x = it.jsonObject
+                    val stem = x.str("stem")
+                    StagePart(
+                        stem = stem,
+                        name = x["name"].tag() ?: SoundTag(stem, stem),
+                        entries = x.list("entries").mapNotNull { e -> e.jsonPrimitive.doubleOrNull },
+                    )
+                },
             )
         }
     }

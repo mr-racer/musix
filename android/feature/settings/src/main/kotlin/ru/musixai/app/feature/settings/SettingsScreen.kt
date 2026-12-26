@@ -47,6 +47,7 @@ import ru.musixai.app.core.data.HapticPreferences
 import ru.musixai.app.core.data.Release
 import ru.musixai.app.core.data.SettingsRepository
 import ru.musixai.app.core.data.ThemePref
+import ru.musixai.app.core.designsystem.LocalBottomChromeHeight
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.legacy.CtaButton
@@ -114,7 +115,8 @@ fun SettingsRoute(onBack: () -> Unit, onImport: () -> Unit, onUpload: () -> Unit
     val haptics by vm.haptics.collectAsStateWithLifecycle()
     val catalog by vm.catalog.collectAsStateWithLifecycle()
     val c = MusixTheme.colors
-    Column(Modifier.fillMaxSize().background(c.bg).verticalScroll(rememberScrollState()).statusBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    val bottomChrome = LocalBottomChromeHeight.current
+    Column(Modifier.fillMaxSize().background(c.bg).verticalScroll(rememberScrollState()).statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp + bottomChrome), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             RoundGlassButton(onBack, size = 40.dp) { Icon(MusixIcons.ChevronLeft, "Назад", Modifier.size(18.dp), tint = c.text) }
             Text("Настройки", Modifier.padding(start = 14.dp), style = MusixTheme.type.title.copy(fontSize = 24.sp, color = c.text))

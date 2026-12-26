@@ -27,8 +27,19 @@ object MusixIcons {
     val List = stroke("list", "M8 6h13", "M8 12h13", "M8 18h13", "M3.5 6h.01", "M3.5 12h.01", "M3.5 18h.01", width = 1.9f)
     val Bars = stroke("bars", "M6 20v-7", "M12 20V5", "M18 20v-10", width = 2f)
     val Home = stroke("home", "M3 11.5 12 4l9 7.5", "M5 10v10h14V10")
+    val MusixLogo = stroke("musixLogo", "M4.5 8.2v7.6", "M8.2 6v12", "M12 4v16", "M15.8 6.8v10.4", "M19.5 8.8v6.4", width = 2.2f)
     val Assistant = stroke("assistant", circle(12f, 12f, 7f), "M8.6 13.4c1.6 1.1 3.4-.7 4.8.4", "M9.2 9.6c1.3.9 2.6-.4 3.9.2", "M19.6 5.2 20 4l.4 1.2 1.2.4-1.2.4-.4 1.2-.4-1.2-1.2-.4z")
-    val Library = stroke("library", ellipse(12f, 5f, 9f, 3f), "M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5", "M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3")
+    // Gatefold album sleeve with peeking vinyl record and groove highlight
+    val Library = stroke(
+        "library",
+        "M2.5 5h12v14h-12z",
+        "M5.2 5.5v13",
+        "M14.5 5.4a6.6 6.6 0 0 1 0 13.2",
+        "M16.8 9.2a3.6 3.6 0 0 1 0 5.6",
+        circle(14.8f, 12f, 1.4f),
+        width = 1.75f,
+        filled = setOf(4),
+    )
     val Star = stroke("star", "M12 2 15 8l6 1-4.5 4.5L18 20l-6-3-6 3 1.5-6.5L3 9l6-1z")
     val Quiz = stroke("quiz", "M21 12a8 8 0 1 1-3.1-6.3", "M9.6 9.4a2.6 2.6 0 1 1 3.3 3.1c-.7.3-1.1.9-1.1 1.7", circle(11.8f, 17.4f, 1f), filled = setOf(2))
     val Search = stroke("search", circle(11f, 11f, 8f), "m21 21-4.35-4.35", width = 2f)

@@ -83,9 +83,10 @@ class PlaylistViewModel @Inject constructor(state: SavedStateHandle, private val
 fun PlaylistRoute(onBack: () -> Unit, vm: PlaylistViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val c = MusixTheme.colors
+    val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
     var editing by remember { mutableStateOf(false) }
     var draft by remember(ui.name) { mutableStateOf(ui.name) }
-    LazyColumn(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+    LazyColumn(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp + bottomChrome),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { RoundGlassButton(onBack, size = 40.dp) { Icon(MusixIcons.ChevronLeft, "Назад", Modifier.size(18.dp), tint = c.text) } }
         item {

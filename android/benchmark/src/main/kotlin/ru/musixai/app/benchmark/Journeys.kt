@@ -47,7 +47,7 @@ fun MacrobenchmarkScope.ensureSignedIn() {
 fun MacrobenchmarkScope.waitHome() { device.wait(Until.hasObject(By.text("ТВОЙ ВАЙБ")), 10_000) }
 
 fun MacrobenchmarkScope.scrollLibrary() {
-    device.findObject(By.text("Библиотека"))?.click()
+    (device.findObject(By.desc("Библиотека")) ?: device.findObject(By.text("Библиотека")))?.click()
     device.wait(Until.hasObject(By.textContains("альбомов")), 10_000)
     val grid = device.findObject(By.scrollable(true)) ?: return
     grid.setGestureMargin(device.displayWidth / 5)

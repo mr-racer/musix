@@ -2,6 +2,7 @@ package ru.musixai.app.feature.assistant
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,9 +29,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -96,9 +101,53 @@ internal fun AssistantDeck(
     val reduced = rememberReducedMotion()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val cardsNow by rememberUpdatedState(cards)
     val onNextNow by rememberUpdatedState(onSwipeNext)
     val onAskNow by rememberUpdatedState(onAsk)
     val enabledNow by rememberUpdatedState(enabled)
+
+    // Gesture & animation state live on the stationary container so graphicsLayer transforms
+    // on the moving card never feed back into pointer coordinates.
+    var deckWidthPx by remember { mutableFloatStateOf(0f) }
+    val dragAnim = remember { Animatable(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+    var liveDragX by remember { mutableFloatStateOf(0f) }
+    var isPressed by remember { mutableStateOf(false) }
+    var animatingOut by remember { mutableStateOf(false) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && !isDragging) 0.985f else 1f,
+        animationSpec = if (reduced) tween(0) else MusixSprings.snap(),
+        label = "deckPress",
+    )
+
+    fun dismissCard(dir: Float, startX: Float? = null, initialVelocity: Float = 0f) {
+        if (animatingOut || cardsNow.size <= 1) return
+        animatingOut = true
+        haptics.perform(HapticPattern.Turn, fromUser = true)
+        val widthPx = deckWidthPx.coerceAtLeast(with(density) { 320.dp.toPx() })
+        val flyOutPx = widthPx * 1.28f
+        scope.launch {
+            try {
+                if (startX != null) dragAnim.snapTo(startX)
+                isDragging = false
+                if (reduced) {
+                    dragAnim.snapTo(dir * flyOutPx)
+                } else {
+                    dragAnim.animateTo(
+                        targetValue = dir * flyOutPx,
+                        animationSpec = spring(dampingRatio = 1f, stiffness = 300f, visibilityThreshold = 4f),
+                        initialVelocity = initialVelocity.coerceIn(-4500f, 4500f),
+                    )
+                }
+                onNextNow()
+                dragAnim.snapTo(0f)
+                liveDragX = 0f
+            } finally {
+                animatingOut = false
+            }
+        }
+    }
 
     Column(modifier.fillMaxWidth()) {
         Row(
@@ -114,9 +163,8 @@ internal fun AssistantDeck(
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .pressable(enabled = enabled, role = Press.Chip) {
-                            haptics.perform(HapticPattern.Turn, fromUser = true)
-                            onSwipeNext()
+                        .pressable(enabled = enabled && !animatingOut, role = Press.Chip) {
+                            dismissCard(dir = -1f)
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -131,90 +179,125 @@ internal fun AssistantDeck(
             }
         }
 
-        // Render bottom-to-top (at most 3 visible layers for crisp depth and zero wasted work)
-        val visible = cards.take(3)
-        Box(Modifier.fillMaxWidth().height(CardHeight + 18.dp)) {
+        // Render up to 4 layers (bottom-to-top); layer 3 starts invisible and fades in smoothly
+        // as the top card is swiped, giving a zero-jump handoff when the deck rotates.
+        val visible = cards.take(4)
+        val swipeGesture = Modifier.pointerInput(Unit) {
+            val minSwipePx = with(density) { 84.dp.toPx() }
+            val flingPx = with(density) { 520.dp.toPx() }
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!enabledNow || animatingOut) return@awaitEachGesture
+                val canSwipe = cardsNow.size > 1
+                val slop = viewConfiguration.touchSlop
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                var dragging = false
+                var yieldedVertical = false
+                var dx = 0f
+                isPressed = true
+
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!ch.pressed) break
+                    val total = ch.position - down.position
+                    if (!dragging) {
+                        if (abs(total.y) > slop && abs(total.y) > abs(total.x)) {
+                            yieldedVertical = true
+                            isPressed = false
+                            break // yield cleanly to parent vertical scroll
+                        }
+                        if (canSwipe && abs(total.x) > slop && abs(total.x) >= abs(total.y)) {
+                            dragging = true
+                            isPressed = false
+                            isDragging = true
+                            scope.launch { dragAnim.stop() }
+                        }
+                    }
+                    if (dragging) {
+                        ch.consume()
+                        dx = total.x
+                        liveDragX = dx
+                        tracker.addPosition(ch.uptimeMillis, ch.position)
+                    }
+                }
+
+                isPressed = false
+                if (dragging) {
+                    val vx = tracker.calculateVelocity().x
+                    val widthPx = deckWidthPx.coerceAtLeast(with(density) { 320.dp.toPx() })
+                    val swipePx = (widthPx * 0.27f).coerceAtLeast(minSwipePx)
+                    val flickForward = abs(vx) > flingPx && (dx == 0f || sign(dx) == sign(vx))
+                    if (abs(dx) > swipePx || flickForward) {
+                        val dir = if (abs(dx) > 10f) sign(dx) else sign(vx).takeIf { it != 0f } ?: -1f
+                        dismissCard(dir = dir, startX = dx, initialVelocity = vx)
+                    } else {
+                        scope.launch {
+                            dragAnim.snapTo(dx)
+                            isDragging = false
+                            dragAnim.animateTo(
+                                targetValue = 0f,
+                                animationSpec = if (reduced) tween(0) else MusixSprings.gesture(),
+                                initialVelocity = vx.coerceIn(-3000f, 3000f),
+                            )
+                        }
+                    }
+                } else if (!yieldedVertical && enabledNow && !animatingOut) {
+                    // Clean tap on the top card
+                    cardsNow.firstOrNull()?.let { top ->
+                        haptics.perform(HapticPattern.Press, fromUser = true)
+                        onAskNow(top)
+                    }
+                }
+            }
+        }
+
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(CardHeight + 18.dp)
+                .onSizeChanged { deckWidthPx = it.width.toFloat() }
+                .then(swipeGesture),
+        ) {
             for (pos in visible.lastIndex downTo 0) {
                 val card = visible[pos]
                 key(card.id) {
                     val isTop = pos == 0
-                    val dragX = remember { Animatable(0f) }
-                    val targetY = pos * 9f
-                    val targetScale = 1f - pos * 0.045f
-                    val targetAlpha = if (pos == 0) 1f else 1f - pos * 0.22f
-                    val animY by animateFloatAsState(targetY, if (reduced) tween(0) else MusixSprings.settle(), label = "cy")
-                    val animScale by animateFloatAsState(targetScale, if (reduced) tween(0) else MusixSprings.settle(), label = "cs")
-                    val animAlpha by animateFloatAsState(targetAlpha, tween(240), label = "ca")
-
-                    val swipeMod = if (isTop && cards.size > 1) {
-                        Modifier.pointerInput(card.id) {
-                            val swipePx = with(density) { 86.dp.toPx() }
-                            val flingPx = with(density) { 460.dp.toPx() }
-                            val flyOutPx = with(density) { 440.dp.toPx() }
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (!enabledNow) return@awaitEachGesture
-                                val slop = viewConfiguration.touchSlop
-                                val tracker = VelocityTracker()
-                                tracker.addPosition(down.uptimeMillis, down.position)
-                                var dragging = false
-                                var dx = 0f
-                                while (true) {
-                                    val ev = awaitPointerEvent(PointerEventPass.Main)
-                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!ch.pressed) break
-                                    val total = ch.position - down.position
-                                    if (!dragging) {
-                                        if (abs(total.y) > slop && abs(total.y) > abs(total.x)) break // yield to vertical scroll
-                                        if (abs(total.x) > slop) dragging = true
-                                    }
-                                    if (dragging) {
-                                        ch.consume()
-                                        dx = total.x
-                                        tracker.addPosition(ch.uptimeMillis, ch.position)
-                                        scope.launch { dragX.snapTo(dx) }
-                                    }
-                                }
-                                if (dragging) {
-                                    val vx = tracker.calculateVelocity().x
-                                    if (abs(dx) > swipePx || abs(vx) > flingPx) {
-                                        val dir = if (abs(dx) > 10f) sign(dx) else sign(vx).takeIf { it != 0f } ?: -1f
-                                        haptics.perform(HapticPattern.Turn, fromUser = true)
-                                        scope.launch {
-                                            dragX.animateTo(dir * flyOutPx, tween(if (reduced) 0 else 220))
-                                            onNextNow()
-                                            dragX.snapTo(0f)
-                                        }
-                                    } else {
-                                        scope.launch { dragX.animateTo(0f, MusixSprings.settle()) }
-                                    }
-                                }
-                            }
-                        }
-                    } else Modifier
-
                     Box(
                         Modifier
                             .fillMaxWidth()
                             .height(CardHeight)
                             .zIndex((10 - pos).toFloat())
                             .graphicsLayer {
-                                val x = if (isTop) dragX.value else 0f
-                                translationX = x
-                                translationY = animY.dp.toPx()
-                                scaleX = animScale
-                                scaleY = animScale
-                                rotationZ = (x / 18f).coerceIn(-12f, 12f)
-                                transformOrigin = TransformOrigin(0.5f, 1f)
-                                alpha = (animAlpha * (1f - (abs(x) / 900f).coerceIn(0f, 0.7f))).coerceIn(0f, 1f)
-                            }
-                            .then(swipeMod)
-                            .then(
-                                if (isTop) Modifier.pressable(enabled = enabled, role = Press.Card) {
-                                    haptics.perform(HapticPattern.Press, fromUser = true)
-                                    onAskNow(card)
-                                } else Modifier
-                            ),
+                                val x = if (isDragging) liveDragX else dragAnim.value
+                                val widthRef = deckWidthPx.coerceAtLeast(320.dp.toPx())
+                                val progress = (abs(x) / (widthRef * 0.52f)).coerceIn(0f, 1f)
+                                if (isTop) {
+                                    translationX = x
+                                    translationY = -abs(x) * 0.03f
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                    rotationZ = ((x / widthRef) * 10.5f).coerceIn(-12f, 12f)
+                                    transformOrigin = TransformOrigin(0.5f, 1.15f)
+                                    val fadeStart = widthRef * 0.48f
+                                    val fadeSpan = widthRef * 0.72f
+                                    alpha = (1f - ((abs(x) - fadeStart) / fadeSpan).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                                } else {
+                                    val effPos = (pos - progress).coerceAtLeast(0f)
+                                    translationX = 0f
+                                    translationY = (effPos * 9f).dp.toPx()
+                                    val s = 1f - effPos * 0.045f
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = if (pos <= 2) {
+                                        (1f - effPos * 0.22f).coerceIn(0f, 1f)
+                                    } else {
+                                        // 4th card fades smoothly into slot 2 as top card leaves
+                                        (progress * (1f - 2f * 0.22f)).coerceIn(0f, 1f)
+                                    }
+                                }
+                            },
                     ) {
                         DeckCardSurface(card, active = isTop)
                     }

@@ -478,7 +478,8 @@ private fun ColumnScope.Ask(ui: PlayerUi, vm: PlayerViewModel, askFor: AskFor, a
         onSend = { val q = text; text = ""; send(q) },
         // stop: an answer still being written is dropped; one already here shows the rest at once
         onStop = { if (busy) vm.stopAsk() else skip++ },
-        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp))
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 16.dp),
+        accent = accent)
 }
 
 /**
@@ -532,29 +533,65 @@ private fun List<ChatEntry>.chunkedTurns(): List<Pair<String, ChatEntry?>> {
 /* ================= «В плейлист»: the button becomes the panel ================= */
 
 @Composable
-internal fun AddMenu(open: Boolean, anchor: Rect?, playlists: List<Playlist>, art: String?, onPick: (Playlist?, String?) -> Unit, onClose: () -> Unit) {
+internal fun AddMenu(
+    open: Boolean,
+    anchor: Rect?,
+    playlists: List<Playlist>,
+    art: String?,
+    onPick: (Playlist?, String?) -> Unit,
+    onClose: () -> Unit,
+    accent: Color = MusixTheme.colors.accent,
+) {
     val c = MusixTheme.colors
     val reduced = rememberReducedMotion()
     val morph = rememberMorph(open, reduced)
     var name by remember { mutableStateOf("") }
+    val listScroll = rememberScrollState()
+    LaunchedEffect(open) { if (open) listScroll.scrollTo(0) }
     MorphMenu(morph, anchor, onClose, radiusFrom = 24.dp, scrim = 0.3f, radiusTo = 20.dp) {
         Column(Modifier.padding(10.dp)) {
-            Text("В ПЛЕЙЛИСТ", Modifier.padding(start = 10.dp, top = 4.dp, bottom = 6.dp), style = MusixTheme.text.cap.copy(fontSize = 11.sp, color = c.textMuted))
-            playlists.take(6).forEachIndexed { i, pl ->
-                val k = remember(open) { Animatable(if (reduced) 1f else 0f) }
-                LaunchedEffect(open) { if (open && !reduced) { delay(110L + i * 30L); k.animateTo(1f, springKcm(260f, 26f)) } }
-                Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp)).pressable(role = Press.Row) { onPick(pl, null) }
-                    .graphicsLayer { alpha = k.value.coerceIn(0f, 1f); translationY = (1f - k.value) * 9.dp.toPx() }.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    ru.musixai.app.core.designsystem.content.Cover(null, pl.name, "", size = 34.dp, radius = 8.dp, shadow = false)
-                    Text(pl.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text))
-                    Text("${pl.itemCount}", style = MusixTheme.text.number.copy(fontSize = 12.sp, color = c.textMuted))
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("В ПЛЕЙЛИСТ", style = MusixTheme.text.cap.copy(fontSize = 11.sp, color = c.textMuted))
+                if (playlists.size > 5) Text("${playlists.size}", style = MusixTheme.text.number.copy(fontSize = 11.sp, color = c.textSubtle))
+            }
+            // 276 dp ≈ 5.5 rows: 1–5 playlists hug their exact height; ≥6 peek half of the 6th row to signal scroll
+            Column(Modifier.fillMaxWidth().heightIn(max = 276.dp).verticalScroll(listScroll)) {
+                playlists.forEachIndexed { i, pl ->
+                    key(pl.id) {
+                        val stagger = !reduced && i < 7
+                        val k = remember(open) { Animatable(if (stagger) 0f else 1f) }
+                        LaunchedEffect(open) {
+                            if (open && stagger) {
+                                delay(110L + i * 26L)
+                                k.animateTo(1f, springKcm(260f, 26f))
+                            }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(12.dp))
+                                .pressable(role = Press.Row) { onPick(pl, null) }
+                                .graphicsLayer {
+                                    alpha = k.value.coerceIn(0f, 1f)
+                                    translationY = (1f - k.value) * 9.dp.toPx()
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ru.musixai.app.core.designsystem.content.Cover(null, pl.name, "", size = 34.dp, radius = 8.dp, shadow = false)
+                            Text(pl.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text))
+                            Text("${pl.itemCount}", style = MusixTheme.text.number.copy(fontSize = 12.sp, color = c.textMuted))
+                        }
+                    }
                 }
             }
             Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(c.border))
             Row(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicTextField(name, { name = it }, Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp)).background(c.plate).padding(horizontal = 12.dp),
-                    singleLine = true, textStyle = MusixTheme.text.body.copy(fontSize = 14.sp, color = c.text), cursorBrush = SolidColor(c.accent),
+                    singleLine = true, textStyle = MusixTheme.text.body.copy(fontSize = 14.sp, color = c.text), cursorBrush = SolidColor(accent),
                     decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxWidth().height(40.dp)) { if (name.isEmpty()) Text("Новый плейлист", style = MusixTheme.text.body.copy(fontSize = 14.sp, color = c.textSubtle)); inner() } })
                 Pill("Создать", { onPick(null, name.trim().ifEmpty { "Новый плейлист" }); name = "" }, style = PillStyle.Soft)
             }

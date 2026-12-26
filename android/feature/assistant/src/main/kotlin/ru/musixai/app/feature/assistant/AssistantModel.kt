@@ -230,39 +230,39 @@ internal fun buildGreeting(
     }
     val moodPhrase = when (hour) {
         in 5..10 -> QuickPhrase(
-            "бодрое на утро",
+            "Бодрое на утро",
             DotOrbState.Listening,
             QuickAction.Ask("Что-нибудь бодрое для утра", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
         in 11..16 -> QuickPhrase(
-            "что-то лёгкое",
+            "Что-то лёгкое на день",
             DotOrbState.Listening,
             QuickAction.Ask("Ровное и лёгкое для дня", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
         in 17..22 -> QuickPhrase(
-            "спокойное на вечер",
+            "Спокойное на вечер",
             DotOrbState.Listening,
             QuickAction.Ask("Что-нибудь спокойное на вечер", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
         else -> QuickPhrase(
-            "тихое и ночное",
+            "Тихое и ночное",
             DotOrbState.Listening,
             QuickAction.Ask("Тихое и ночное", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
     }
     val weatherPhrase = when (weather?.kind?.lowercase()) {
         "snow" -> QuickPhrase(
-            "под снег за окном",
+            "Под снег за окном",
             DotOrbState.Listening,
             QuickAction.Ask("Что-нибудь атмосферное под снег за окном", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
         "rain" -> QuickPhrase(
-            "под дождь",
+            "Под дождь за окном",
             DotOrbState.Listening,
             QuickAction.Ask("Что-нибудь уютное под дождь", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         )
         "clear" -> if (hour in 7..18) QuickPhrase(
-            "под солнце",
+            "Светлое под солнце",
             DotOrbState.Listening,
             QuickAction.Ask("Что-нибудь светлое и солнечное", AsxOptions(intent = "audio_search", hint = AsxHint("mood")), DotOrbState.Listening),
         ) else null
@@ -271,12 +271,12 @@ internal fun buildGreeting(
     val hitsOrbit = home.orbit.firstOrNull { it.hint?.kind == "hits" }
     val hitsPhrase = when {
         hitsOrbit != null -> QuickPhrase(
-            hitsOrbit.q.replaceFirstChar { it.lowercase() },
+            hitsOrbit.q.trim().replaceFirstChar { it.uppercase() },
             DotOrbState.Weaving,
             QuickAction.Ask(hitsOrbit.q, AsxOptions(intent = "playlist", hint = hitsOrbit.hint), DotOrbState.Weaving),
         )
         !topArtistFallback.isNullOrBlank() -> QuickPhrase(
-            "хиты $topArtistFallback",
+            "Хиты $topArtistFallback",
             DotOrbState.Weaving,
             QuickAction.Ask("Хиты $topArtistFallback", AsxOptions(intent = "playlist"), DotOrbState.Weaving),
         )
@@ -285,13 +285,13 @@ internal fun buildGreeting(
     val simOrbit = home.orbit.firstOrNull { it.hint?.kind == "similar" }
     val secondary = weatherPhrase ?: simOrbit?.let {
         QuickPhrase(
-            it.q.replaceFirstChar { ch -> ch.lowercase() }.take(30),
+            it.q.trim().replaceFirstChar { ch -> ch.uppercase() },
             DotOrbState.Listening,
             QuickAction.Ask(it.q, AsxOptions(intent = "audio_search", hint = it.hint), DotOrbState.Listening),
         )
     }
     val list = listOfNotNull(moodPhrase, secondary, hitsPhrase).take(3)
-    return GreetingData("$day, $part. Включить", list)
+    return GreetingData("$day, $part", list)
 }
 
 /**

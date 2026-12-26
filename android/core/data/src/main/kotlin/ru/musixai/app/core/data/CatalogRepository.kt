@@ -11,6 +11,8 @@ import ru.musixai.app.core.database.MusixDatabase
 import ru.musixai.app.core.model.Album
 import ru.musixai.app.core.model.AlbumCard
 import ru.musixai.app.core.model.ArtistCard
+import ru.musixai.app.core.model.CatalogSearchResults
+import ru.musixai.app.core.model.CatalogTrackHit
 import ru.musixai.app.core.model.Counts
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.LibrarySummary
@@ -122,4 +124,54 @@ class CatalogRepository @Inject constructor(private val api: MusixApi, private v
     fun albumTracks(id: String): Flow<List<Track>> = dao.albumTracks(id).map { r -> r.map { it.model() } }
 
     private companion object { const val KEY = "screen.summary" }
+}
+
+/**
+ * Ranks local library artists, albums, and Room-matched tracks for instant non-AI catalog search
+ * (shared by Home and Library). Empty query shows the listener's top-played artists and albums.
+ */
+fun buildCatalogSearchResults(
+    rawQuery: String,
+    artists: List<ArtistCard>,
+    albums: List<AlbumCard>,
+    tracks: List<Track>,
+    trackImages: Map<String, Image>,
+    loading: Boolean = false,
+    ready: Boolean = true,
+): CatalogSearchResults {
+    val q = rawQuery.trim().lowercase()
+    if (q.isEmpty()) {
+        return CatalogSearchResults(
+            query = "",
+            loading = loading,
+            ready = ready,
+            artists = artists.sortedByDescending { it.plays }.take(3),
+            albums = albums.sortedByDescending { it.plays }.take(3),
+            tracks = emptyList(),
+        )
+    }
+    fun rank(text: String): Int {
+        val n = text.lowercase()
+        return when {
+            n.startsWith(q) -> 0
+            n.contains(" $q") -> 1
+            n.contains(q) -> 2
+            else -> -1
+        }
+    }
+    val ar = artists.mapNotNull { a -> rank(a.name).takeIf { it >= 0 }?.let { a to it } }
+        .sortedWith(compareBy<Pair<ArtistCard, Int>> { it.second }.thenByDescending { it.first.plays })
+        .take(3).map { it.first }
+    val al = albums.mapNotNull { a -> rank("${a.title} ${a.artist.orEmpty()}").takeIf { it >= 0 }?.let { a to it } }
+        .sortedWith(compareBy<Pair<AlbumCard, Int>> { it.second }.thenByDescending { it.first.plays })
+        .take(4).map { it.first }
+    val tr = tracks.take(6).map { t -> CatalogTrackHit(t, t.coverImageId?.let { trackImages[it] }) }
+    return CatalogSearchResults(
+        query = rawQuery.trim(),
+        loading = loading,
+        ready = ready,
+        artists = ar,
+        albums = al,
+        tracks = tr,
+    )
 }

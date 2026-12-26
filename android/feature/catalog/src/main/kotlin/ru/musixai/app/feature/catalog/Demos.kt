@@ -1,5 +1,15 @@
 package ru.musixai.app.feature.catalog
 
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import ru.musixai.app.core.designsystem.content.CatalogSearchInput
+import ru.musixai.app.core.designsystem.content.CatalogSearchResultsList
+import ru.musixai.app.core.designsystem.content.SearchSweepLine
+import ru.musixai.app.core.model.AlbumCard
+import ru.musixai.app.core.model.ArtistCard
+import ru.musixai.app.core.model.CatalogSearchResults
+import ru.musixai.app.core.model.CatalogTrackHit
+import ru.musixai.app.core.model.Track
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -595,4 +605,46 @@ internal fun MarkdownDemo() {
             "- медленные гитары\n- шум прибоя в конце\n\nЛучше всего — в наушниках, `24-bit`.",
         style = MusixTheme.text.reading.copy(color = MusixTheme.colors.text),
     )
+}
+
+@Composable
+internal fun CatalogSearchDemo(state: String) {
+    val field = rememberTextFieldState(if (state == "Найдено" || state == "Пусто") "Озеро" else "")
+    val loading = state == "Загрузка"
+    val results = when (state) {
+        "Загрузка" -> CatalogSearchResults(query = "Озеро", loading = true, ready = false)
+        "Пусто" -> CatalogSearchResults(query = "Озеро", loading = false, ready = true)
+        "Найдено" -> CatalogSearchResults(
+            query = "Озеро",
+            loading = false,
+            ready = true,
+            artists = listOf(ArtistCard("a1", "Озеро", null, 14, 2, null, 42, "RU")),
+            albums = listOf(AlbumCard("al1", "Тёплый шум", "Озеро", 2024, 9, 0L, null, 18)),
+            tracks = listOf(
+                CatalogTrackHit(
+                    Track("t1", "Озеро на рассвете", "Озеро", emptyList(), "al1", "Тёплый шум", 2024, null, 214_000L, 1, 1, null, 0L),
+                    null,
+                ),
+            ),
+        )
+        else -> CatalogSearchResults(
+            query = "",
+            loading = false,
+            ready = true,
+            artists = listOf(ArtistCard("a1", "Озеро", null, 14, 2, null, 42, "RU")),
+            albums = listOf(AlbumCard("al1", "Тёплый шум", "Озеро", 2024, 9, 0L, null, 18)),
+        )
+    }
+    Column(Modifier.fillMaxWidth()) {
+        CatalogSearchInput(state = field, loading = loading, modifier = Modifier.padding(horizontal = 4.dp))
+        SearchSweepLine(loading = loading)
+        CatalogSearchResultsList(
+            results = results,
+            onArtist = {},
+            onAlbum = {},
+            onTrack = {},
+            modifier = Modifier.height(220.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
+        )
+    }
 }

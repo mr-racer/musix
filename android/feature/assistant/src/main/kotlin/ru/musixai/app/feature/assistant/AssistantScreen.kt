@@ -1,16 +1,28 @@
 package ru.musixai.app.feature.assistant
 
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.slideInVertically
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalDensity
 import ru.musixai.app.core.data.StatsRepository
 import androidx.compose.animation.AnimatedVisibility
@@ -56,6 +68,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +140,7 @@ import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
 import ru.musixai.app.core.designsystem.motion.DotOrb
+import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.motion.DotOrbState
 import ru.musixai.app.core.designsystem.motion.TextShimmer
 import ru.musixai.app.core.designsystem.surface.BorderBeamPalette
@@ -584,14 +598,17 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
     var revealing by remember { mutableStateOf(false) }
     var skipReveal by remember { mutableIntStateOf(0) }
     val working = ui.busy || revealing
+    val reduced = rememberReducedMotion()
+    val composerActive = !ui.hasThread && inputFocused && !working
 
     val openArtistSlug: (String) -> Unit = { slug ->
         scope.launch { vm.artistId(slug)?.let(onArtist) }
     }
 
-    BackHandler(enabled = ui.hasThread || ui.busy || historyOpen) {
+    BackHandler(enabled = composerActive || ui.hasThread || ui.busy || historyOpen) {
         when {
             historyOpen -> historyOpen = false
+            composerActive -> focusManager.clearFocus()
             ui.busy -> vm.stop()
             else -> vm.reset()
         }
@@ -648,7 +665,15 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
         // Record the scrollable screen content as a glass source for the floating top chrome & bottom bar
         val contentGlass = rememberGlassSource()
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        var rootTopYPx by remember { mutableFloatStateOf(0f) }
+        var inlineInputYPx by remember { mutableFloatStateOf(0f) }
+        var inlineInputMeasured by remember { mutableStateOf(false) }
+
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { rootTopYPx = it.positionInRoot().y },
+        ) {
             val compactWidth = maxWidth <= 368.dp
             val hPad = if (compactWidth) 16.dp else 20.dp
             val heroOrbSize = when {
@@ -685,6 +710,26 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                 else -> 0.84f
             }
             val orbScale by animateFloatAsState(orbScaleTarget, orbSpring, label = "orbScale")
+            val composerProgress by animateFloatAsState(
+                targetValue = if (composerActive) 1f else 0f,
+                animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.88f, stiffness = 320f),
+                label = "composerFocus",
+            )
+            val focusedTopYPx = statusTopPx + with(density) { 56.dp.toPx() }
+
+            // Automatically exit composer focus if the user dismisses the soft keyboard manually
+            val imeBottomPx = WindowInsets.ime.getBottom(density)
+            var hadIme by remember { mutableStateOf(false) }
+            LaunchedEffect(imeBottomPx, composerActive) {
+                if (composerActive && imeBottomPx > 0) {
+                    hadIme = true
+                } else if (hadIme && imeBottomPx == 0) {
+                    hadIme = false
+                    if (composerActive) focusManager.clearFocus()
+                } else if (!composerActive) {
+                    hadIme = false
+                }
+            }
 
             // 1 · Scrollable body (recorded into contentGlass so floating glass buttons & docked input refract it)
             Box(
@@ -693,6 +738,16 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                     .background(c.bg)
                     .glassSource(contentGlass),
             ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            if (composerProgress > 0.005f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val r = 18.dp.toPx() * composerProgress
+                                if (r > 0.5f) renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                            }
+                        },
+                ) {
                 AnimatedContent(
                     targetState = screenStage,
                     transitionSpec = {
@@ -711,13 +766,14 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                         // ==================== IDLE FRONT PAGE ====================
                         // Flow: Hero DotOrb placeholder → Greeting phrases → 3 Adaptive Quick Tiles →
                         // Liquid Glass Input Bar (closer to assistant!) → 5-Card Deck
+                        val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
+                        val dockClearance = maxOf(with(density) { WindowInsets.ime.getBottom(density).toDp() }, bottomChrome)
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scroll)
                                 .statusBarsPadding()
-                                .imePadding()
-                                .padding(start = hPad, end = hPad, top = 46.dp, bottom = 28.dp),
+                                .padding(start = hPad, end = hPad, top = 46.dp, bottom = 28.dp + dockClearance),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             // Hit target & layout spacer for the shared persistent DotOrb above
@@ -786,43 +842,16 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
 
                             Spacer(Modifier.height(18.dp))
 
-                            // Liquid Glass Input Bar with BorderBeam RIGHT BETWEEN Quick Tiles and 5-Card Deck
-                            ModeChipsRow(
-                                visible = inputFocused && !ui.busy,
-                                selected = ui.modeSel,
-                                glassSource = null, // reads GlassScene background cleanly
-                                onSelect = { m ->
-                                    haptics.perform(HapticPattern.Press, fromUser = true)
-                                    vm.selectMode(m)
-                                },
-                            )
-                            GlassInputBar(
-                                value = ui.input,
-                                onValueChange = vm::setInput,
-                                placeholder = when {
-                                    ui.offline -> "Нет сети"
-                                    ui.modeSel != null -> ui.modeSel?.placeholder ?: "Строчка, настроение или вопрос"
-                                    else -> "Строчка, настроение или вопрос"
-                                },
-                                enabled = !ui.offline && !ui.asleep,
-                                working = working,
-                                stageText = ui.stage.ifBlank { "Думаю…" },
-                                beamActive = inputFocused || working,
-                                beamPalette = beamPalette,
-                                pinnedSubject = null,
-                                glassSource = null, // reads GlassScene ambient layer (never itself!)
-                                focusRequester = focusRequester,
-                                onFocusChanged = { inputFocused = it },
-                                onClearSubject = {},
-                                onSend = {
-                                    focusManager.clearFocus()
-                                    haptics.perform(HapticPattern.Absorb, fromUser = true)
-                                    vm.submit()
-                                },
-                                onStop = {
-                                    haptics.perform(HapticPattern.Press, fromUser = true)
-                                    if (ui.busy) vm.stop() else skipReveal++
-                                },
+                            // Measured slot for the Home GlassInputBar (rendered in the unblurred overlay so it
+                            // glides smoothly upward on focus without unmounting or losing keyboard focus)
+                            Spacer(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .onGloballyPositioned { coords ->
+                                        inlineInputYPx = coords.positionInRoot().y - rootTopYPx
+                                        inlineInputMeasured = true
+                                    },
                             )
 
                             // 5-Card Swipeable Deck below the input bar
@@ -856,13 +885,14 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                     } else {
                         // ==================== ANSWER THREAD ====================
                         val singleTurn = ui.thread.size == 1
+                        val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
+                        val dockClearance = maxOf(with(density) { WindowInsets.ime.getBottom(density).toDp() }, bottomChrome)
                         Column(
                             Modifier
                                 .fillMaxSize()
                                 .verticalScroll(scroll)
                                 .statusBarsPadding()
-                                .imePadding()
-                                .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp),
+                                .padding(start = hPad, end = hPad, top = 74.dp, bottom = 104.dp + dockClearance),
                         ) {
                             ui.thread.forEachIndexed { idx, entry ->
                                 key(entry.id) {
@@ -926,6 +956,7 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                         )
                     }
                 }
+                }
             }
 
             // 2 · Floating Top Chrome (outside contentGlass so Kyant Liquid Glass genuinely refracts!)
@@ -946,7 +977,8 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = hPad, vertical = 8.dp),
+                    .padding(horizontal = hPad, vertical = 8.dp)
+                    .graphicsLayer { alpha = (1f - composerProgress).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (ui.hasThread) {
@@ -1012,6 +1044,76 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                 }
             }
 
+            // 2.5 · Focus scrim over the blurred Home background (tap anywhere outside to close)
+            if (!ui.hasThread && composerProgress > 0.005f) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(c.bg.copy(alpha = (if (dark) 0.46f else 0.34f) * composerProgress))
+                        .then(
+                            if (composerActive) {
+                                Modifier.pointerInput(Unit) {
+                                    detectTapGestures { focusManager.clearFocus() }
+                                }
+                            } else Modifier,
+                        ),
+                )
+            }
+
+            // 2.75 · Home Liquid Glass Input Bar + unblurred Mode Chips
+            // Rests 1:1 inside its measured inline slot; on focus glides smoothly upward above the keyboard.
+            if (!ui.hasThread && inlineInputMeasured) {
+                Column(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .offset {
+                            val yPx = inlineInputYPx + (focusedTopYPx - inlineInputYPx) * composerProgress
+                            IntOffset(0, yPx.roundToInt())
+                        }
+                        .padding(horizontal = hPad),
+                ) {
+                    GlassInputBar(
+                        value = ui.input,
+                        onValueChange = vm::setInput,
+                        placeholder = when {
+                            ui.offline -> "Нет сети"
+                            ui.modeSel != null -> ui.modeSel?.placeholder ?: "Строчка, настроение или вопрос"
+                            else -> "Строчка, настроение или вопрос"
+                        },
+                        enabled = !ui.offline && !ui.asleep,
+                        working = working,
+                        stageText = ui.stage.ifBlank { "Думаю…" },
+                        beamActive = inputFocused || working,
+                        beamPalette = beamPalette,
+                        pinnedSubject = null,
+                        glassSource = contentGlass,
+                        focusRequester = focusRequester,
+                        onFocusChanged = { inputFocused = it },
+                        onClearSubject = {},
+                        onSend = {
+                            focusManager.clearFocus()
+                            haptics.perform(HapticPattern.Absorb, fromUser = true)
+                            vm.submit()
+                        },
+                        onStop = {
+                            haptics.perform(HapticPattern.Press, fromUser = true)
+                            if (ui.busy) vm.stop() else skipReveal++
+                        },
+                    )
+                    ModeChipsRow(
+                        visible = composerActive,
+                        selected = ui.modeSel,
+                        glassSource = contentGlass,
+                        modifier = Modifier.padding(top = 10.dp),
+                        onSelect = { m ->
+                            haptics.perform(HapticPattern.Press, fromUser = true)
+                            vm.selectMode(m)
+                        },
+                    )
+                }
+            }
+
             // 3 · Docked Liquid Glass Input Bar at bottom ONLY in Answer / Working mode
             AnimatedVisibility(
                 visible = ui.hasThread,
@@ -1019,12 +1121,18 @@ fun AssistantRoute(onArtist: (String) -> Unit, onAlbum: (String) -> Unit = {}, v
                 enter = fadeIn(tween(260)) + expandVertically(expandFrom = Alignment.Bottom),
                 exit = fadeOut(tween(180)) + shrinkVertically(shrinkTowards = Alignment.Bottom),
             ) {
+                val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
+                val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+                val dockClearance by animateDpAsState(
+                    targetValue = maxOf(imeBottomDp, bottomChrome),
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                    label = "asxDockClearance",
+                )
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to c.bg.copy(alpha = 0.85f), 1f to c.bg))
-                        .imePadding()
-                        .padding(start = hPad, end = hPad, top = 10.dp, bottom = 12.dp),
+                        .padding(start = hPad, end = hPad, top = 10.dp, bottom = 12.dp + dockClearance),
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         ModeChipsRow(
@@ -1106,42 +1214,96 @@ private fun GlassCircleTool(
     }
 }
 
-/** Greeting sentence whose underlined inline phrases launch fast actions directly. */
+/** Greeting header + sleek dark-adapted floating prompt pills with mini DotOrb and subtle radial aura. */
 @Composable
 private fun GreetingBlock(greeting: GreetingData, onPick: (QuickPhrase) -> Unit) {
     val c = MusixTheme.colors
-    val text = remember(greeting, c.text, c.textMuted) {
-        buildAnnotatedString {
-            withStyle(SpanStyle(color = c.textMuted)) { append(greeting.prefix) }
-            if (greeting.phrases.isNotEmpty()) append(" ")
-            greeting.phrases.forEachIndexed { idx, p ->
-                val col = orbColorFor(p.orbState)
-                if (idx > 0) {
-                    withStyle(SpanStyle(color = c.textMuted)) {
-                        append(if (idx == greeting.phrases.lastIndex) " или " else ", ")
+    val dark = MusixTheme.isDark
+    val pillShape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = greeting.prefix,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            style = MusixTheme.text.heading.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = (-0.01).em,
+                color = c.textMuted,
+            ),
+        )
+        if (greeting.phrases.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Column(
+                Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                for (p in greeting.phrases) {
+                    val tint = orbColorFor(p.orbState)
+                    val wash = tint.copy(alpha = if (dark) 0.16f else 0.10f)
+                    val rimBrush = remember(tint, c.border, dark) {
+                        Brush.horizontalGradient(
+                            0f to tint.copy(alpha = if (dark) 0.28f else 0.22f),
+                            0.42f to c.border,
+                            1f to c.border,
+                        )
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(pillShape)
+                            .background(c.plate)
+                            .drawBehind {
+                                val center = Offset(24.dp.toPx(), size.height * 0.5f)
+                                val radius = size.width * 0.48f
+                                drawCircle(
+                                    Brush.radialGradient(
+                                        0f to wash,
+                                        0.65f to wash.copy(alpha = 0.02f),
+                                        1f to Color.Transparent,
+                                        center = center,
+                                        radius = radius,
+                                    ),
+                                    radius = radius,
+                                    center = center,
+                                )
+                            }
+                            .border(0.75.dp, rimBrush, pillShape)
+                            .pressable(role = Press.Chip) { onPick(p) }
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DotOrb(p.orbState, tint, size = 18.dp, paused = true)
+                        Text(
+                            text = p.label,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MusixTheme.text.body.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = (-0.005).em,
+                                color = c.text,
+                            ),
+                        )
+                        Icon(
+                            MusixIcons.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = c.textSubtle,
+                        )
                     }
                 }
-                withStyle(SpanStyle(color = col)) { append("•\u00A0") }
-                val linkStyle = TextLinkStyles(
-                    SpanStyle(
-                        color = c.text,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline,
-                    ),
-                )
-                withLink(LinkAnnotation.Clickable("ph$idx", linkStyle) { onPick(p) }) {
-                    append(p.label)
-                }
             }
-            if (greeting.phrases.isNotEmpty()) withStyle(SpanStyle(color = c.textMuted)) { append("?") }
         }
     }
-    Text(
-        text = text,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-        textAlign = TextAlign.Center,
-        style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.Medium, lineHeight = 1.4.em, letterSpacing = (-0.01).em),
-    )
 }
 
 /** Three adaptive quick-action tiles: song-contextual when music is active, general quick-start when quiet. */
@@ -1213,6 +1375,7 @@ private fun ModeChipsRow(
     visible: Boolean,
     selected: AssistantMode?,
     glassSource: LayerBackdrop?,
+    modifier: Modifier = Modifier.padding(bottom = 8.dp),
     onSelect: (AssistantMode) -> Unit,
 ) {
     AnimatedVisibility(
@@ -1221,10 +1384,9 @@ private fun ModeChipsRow(
         exit = shrinkVertically() + fadeOut(tween(150)),
     ) {
         Row(
-            Modifier
+            modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(bottom = 8.dp),
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             for (m in AssistantMode.entries) {

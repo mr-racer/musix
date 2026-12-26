@@ -1,18 +1,29 @@
 package ru.musixai.app.feature.home
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.musixai.app.core.data.CatalogRepository
 import ru.musixai.app.core.data.HomeRepository
 import ru.musixai.app.core.data.LibraryRepository
+import ru.musixai.app.core.data.buildCatalogSearchResults
+import ru.musixai.app.core.model.AlbumCard
+import ru.musixai.app.core.model.ArtistCard
+import ru.musixai.app.core.model.CatalogSearchResults
 import ru.musixai.app.core.model.Home
+import ru.musixai.app.core.model.Image
+import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.model.Vibe
 import ru.musixai.app.core.model.WavePreset
 import ru.musixai.app.core.player.PlayerController
@@ -22,8 +33,15 @@ import javax.inject.Inject
 
 /** [heard]: songs of the album of the day heard on this phone since the home came (the
  *  server's `heard` catches up on the next fetch). */
-data class HomeUi(val home: Home? = null, val refreshing: Boolean = false, val tracks: Int = 0, val player: PlayerState = PlayerState(), val tune: Tune = Tune(),
-                  val heard: Set<String> = emptySet())
+data class HomeUi(
+    val home: Home? = null,
+    val refreshing: Boolean = false,
+    val tracks: Int = 0,
+    val player: PlayerState = PlayerState(),
+    val tune: Tune = Tune(),
+    val heard: Set<String> = emptySet(),
+    val searchResults: CatalogSearchResults = CatalogSearchResults(ready = true),
+)
 
 /** «Настроить волну»: open or not, the presets (null: loading), the choice, a failed save.
  *  [shown] is the choice just tapped: it holds until the save lands, so a tap never flickers
@@ -33,21 +51,57 @@ data class Tune(
     val error: String? = null, val shown: Pair<String, String?>? = null, val saved: Boolean = false,
 )
 
+private data class HomeSearchLocal(
+    val input: String = "",
+    val committedQuery: String = "",
+    val loading: Boolean = false,
+    val skeletonHold: Boolean = false,
+    val tracks: List<Track> = emptyList(),
+    val trackImages: Map<String, Image> = emptyMap(),
+)
+
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val repo: HomeRepository,
+    private val catalog: CatalogRepository,
     library: LibraryRepository,
     private val player: PlayerController,
 ) : ViewModel() {
     private val refreshing = MutableStateFlow(false)
     private val tune = MutableStateFlow(Tune())
     private val heard = MutableStateFlow<Pair<String, Set<String>>>("" to emptySet())  // (album·day, ids)
+    private val searchLocal = MutableStateFlow(HomeSearchLocal())
+    private var searchJob: Job? = null
+
+    private val searchResultsFlow = combine(
+        searchLocal,
+        catalog.allAlbums.onStart<List<AlbumCard>?> { emit(null) },
+        catalog.allArtists.onStart<List<ArtistCard>?> { emit(null) },
+    ) { s, albums, artists ->
+        if (albums == null || artists == null || s.skeletonHold) {
+            CatalogSearchResults(query = s.input.trim(), loading = true, ready = false)
+        } else {
+            buildCatalogSearchResults(
+                rawQuery = s.committedQuery,
+                artists = artists,
+                albums = albums,
+                tracks = s.tracks,
+                trackImages = s.trackImages,
+                loading = s.loading,
+                ready = true,
+            )
+        }
+    }
+
     val ui: StateFlow<HomeUi> = combine(
-        repo.home, combine(refreshing, library.trackCount, ::Pair), player.state,
-        combine(tune, repo.wave) { t, w -> val v = t.shown ?: w; t.copy(familiarity = v.first, sound = v.second) }, heard,
-    ) { h, (r, n), p, t, s ->
+        repo.home,
+        combine(refreshing, library.trackCount, ::Pair),
+        player.state,
+        combine(tune, repo.wave) { t, w -> val v = t.shown ?: w; t.copy(familiarity = v.first, sound = v.second) },
+        combine(heard, searchResultsFlow, ::Pair),
+    ) { h, (r, n), p, t, (s, sr) ->
         val key = h.dayAlbum?.let { "${it.albumId}·${it.day}" }
-        HomeUi(h, r, n, p, t, if (s.first == key) s.second else emptySet())
+        HomeUi(h, r, n, p, t, if (s.first == key) s.second else emptySet(), sr)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUi())
 
     init {
@@ -64,6 +118,50 @@ class HomeViewModel @Inject constructor(
             }
         }
     }
+
+    fun setSearchQuery(q: String) {
+        searchJob?.cancel()
+        val trimmed = q.trim()
+        if (trimmed.isEmpty()) {
+            searchLocal.update {
+                HomeSearchLocal()
+            }
+            return
+        }
+        val showSkeleton = searchLocal.value.committedQuery.isEmpty() || searchLocal.value.skeletonHold
+        searchLocal.update {
+            it.copy(
+                input = q,
+                loading = true,
+                skeletonHold = showSkeleton,
+            )
+        }
+        searchJob = viewModelScope.launch {
+            val t0 = SystemClock.uptimeMillis()
+            delay(130)
+            val (tracks, imgs) = runCatching { catalog.searchTracks(trimmed, 8) }.getOrDefault(emptyList<Track>() to emptyMap())
+            if (showSkeleton) {
+                val elapsed = SystemClock.uptimeMillis() - t0
+                if (elapsed < 220L) delay(220L - elapsed)
+            }
+            searchLocal.update {
+                it.copy(
+                    committedQuery = trimmed,
+                    loading = false,
+                    skeletonHold = false,
+                    tracks = tracks,
+                    trackImages = imgs,
+                )
+            }
+        }
+    }
+
+    fun clearSearch() {
+        searchJob?.cancel()
+        searchLocal.value = HomeSearchLocal()
+    }
+
+    fun playSearchTrack(track: Track) = player.playTracks(listOf(track.id), 0, "home_search")
 
     /** «Слушать» on the album of the day: from the first song not heard yet (from the top when
      *  it is played through); when this album is the queue already, pause / resume it. */

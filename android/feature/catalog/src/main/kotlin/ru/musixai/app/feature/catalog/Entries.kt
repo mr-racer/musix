@@ -11,7 +11,6 @@ import ru.musixai.app.feature.catalog.Screen.Library
 import ru.musixai.app.feature.catalog.Screen.Player
 import ru.musixai.app.feature.catalog.Screen.Playlist
 import ru.musixai.app.feature.catalog.Screen.Quiz
-import ru.musixai.app.feature.catalog.Screen.Search
 import ru.musixai.app.feature.catalog.Screen.Settings
 import ru.musixai.app.feature.catalog.Screen.Stats
 import ru.musixai.app.feature.catalog.Screen.Upload
@@ -39,7 +38,7 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("swap", "Смена содержимого", Layer.Motion, listOf(Player, Stats, Library, Assistant),
         "Число, подпись, значок меняются на месте: старое растворяется, новое приходит снизу.",
         "кадры только в пути") { SwapDemo() },
-    CatalogEntry("cascade", "Впрыгивание лесенкой", Layer.Motion, listOf(Library, Artist, Playlist, Search, Album),
+    CatalogEntry("cascade", "Впрыгивание лесенкой", Layer.Motion, listOf(Library, Artist, Playlist, Album),
         "Плитки поднимаются по очереди, шаг 30 мс, вся лесенка — не дольше 216 мс. Только при входе на экран.",
         "кадры только в пути") { CascadeDemo() },
     CatalogEntry("pop", "Поп", Layer.Motion, listOf(Assistant, Library, Player, Album),
@@ -51,7 +50,7 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("pageFocus", "Смена страницы фокусом", Layer.Motion, ALL,
         "Как в вебе: ничего не едет через экран — уходящая страница теряет фокус, новая собирается из размытия. Так меняются все экраны приложения.",
         "кадры только в пути") { PageFocusDemo() },
-    CatalogEntry("coverFlight", "Перелёт обложки", Layer.Motion, listOf(Home, Library, Album, Artist, Search),
+    CatalogEntry("coverFlight", "Перелёт обложки", Layer.Motion, listOf(Home, Library, Album, Artist),
         "Обложка, которую запустили, летит в мини-плеер. Живёт в оболочке приложения.",
         "кадры только в полёте") { CoverFlightNote() },
     CatalogEntry("wave", "Волна", Layer.Motion, listOf(Player, Playlist, Home),
@@ -76,7 +75,7 @@ val CATALOG: List<CatalogEntry> = listOf(
         "кадры только под пальцем", haptic = "Threshold · ThresholdOff · Reject") { SwipeDemo() },
 
     // — Поверхности
-    CatalogEntry("glass", "Стекло: прозрачное и матовое", Layer.Surface, listOf(Home, Player, Search, Auth, Import),
+    CatalogEntry("glass", "Стекло: прозрачное и матовое", Layer.Surface, listOf(Home, Library, Player, Auth, Import),
         "Kyant liquid glass, два стекла по назначению. Прозрачное (Chip, Clear) — кнопка или одиночный элемент, читать нечего. Матовое (Label, Deep) — там, где текст: плотнее тело, в светлой теме плотнее, чем в тёмной.",
         STILL) { GlassDemo() },
     CatalogEntry("morphMenu", "Перетекающее меню", Layer.Surface, listOf(Home, Library, Assistant, Player),
@@ -93,7 +92,7 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("roundButton", "Круглая кнопка", Layer.Control, listOf(Player, Home, Album, Artist, Settings),
         "40 dp в зоне 48. Включённая светится акцентом, значок подпрыгивает: 1.45, 8°, 520 мс.",
         STILL, haptic = "ToggleOn / ToggleOff у переключателя") { RoundButtonDemo() },
-    CatalogEntry("pill", "Пилюля", Layer.Control, listOf(Library, Assistant, Artist, Search, Chat),
+    CatalogEntry("pill", "Пилюля", Layer.Control, listOf(Library, Assistant, Artist, Chat),
         "Мягкая, контурная, пунктирная («нет в фонотеке»), акцентная. Слот впереди — точка, значок, обложка.",
         STILL) { PillDemo() },
     CatalogEntry("textLink", "Ссылка", Layer.Control, listOf(Settings, Artist, Album, Assistant),
@@ -105,10 +104,10 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("segments", "Сегменты", Layer.Control, listOf(Settings, Library, Stats, Player),
         "Текучая подсветка идёт за пальцем по ряду, тик на каждом сегменте.",
         "кадры только в пути", haptic = "Tick") { SegmentsDemo() },
-    CatalogEntry("morphIcon", "Перетекающий значок", Layer.Control, listOf(Playlist, Library, Album, Player, Search),
+    CatalogEntry("morphIcon", "Перетекающий значок", Layer.Control, listOf(Playlist, Library, Album, Player),
         "Плюс → галочка → минус → крест: те же два штриха, восемь концов на своих пружинах.",
         "кадры только в пути") { MorphIconDemo() },
-    CatalogEntry("field", "Поле и поиск", Layer.Control, listOf(Search, Assistant, Chat, Library, Auth, Import),
+    CatalogEntry("field", "Поле и поиск", Layer.Control, listOf(Home, Assistant, Chat, Library, Auth, Import),
         "48 dp, акцентная кромка в фокусе, крестик приходит с первой буквой. Состояние держит экран.",
         STILL) { FieldDemo() },
     CatalogEntry("playPause", "Пуск и пауза", Layer.Control, listOf(Player, Home, Album, Playlist),
@@ -125,7 +124,7 @@ val CATALOG: List<CatalogEntry> = listOf(
         "кадры только пока играет", haptic = "Tick на границе раздела") { SongLineDemo() },
 
     // — Содержимое
-    CatalogEntry("cover", "Обложка", Layer.Content, listOf(Home, Library, Album, Artist, Playlist, Search, Player, Quiz),
+    CatalogEntry("cover", "Обложка", Layer.Content, listOf(Home, Library, Album, Artist, Playlist, Player, Quiz),
         "Картинка с blurhash, без неё — свой градиент по названию и инициалы. Мозаика — для плейлистов.",
         STILL) { CoverDemo() },
     CatalogEntry("progressive", "Сначала лёгкая, потом чёткая", Layer.Content, listOf(Player, Album, Artist),
@@ -146,4 +145,7 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("streamText", "Проявка ответа", Layer.Content, listOf(Player, Chat),
         "Ответ, который ещё пишется, проявляется: слова выходят в темпе чтения, каждое — из размытия в резкость, новая строка поднимается на 5 dp. Жирный, курсив, цитата; карточки треков встают на свои места в тексте.",
         "кадры — пока проявляется") { StreamTextDemo() },
+    CatalogEntry("catalogSearch", "Поиск по библиотеке", Layer.Content, listOf(Home, Library),
+        "Мгновенный поиск без ИИ: синхронное поле TextFieldState, световой луч вдоль кромки и силуэты загрузки, проявка строк из размытия с подсветкой совпадений.",
+        "кадры — пока ищет или проявляется", haptic = "Press (песня)", states = listOf("Подсказки", "Загрузка", "Найдено", "Пусто")) { CatalogSearchDemo(it) },
 )

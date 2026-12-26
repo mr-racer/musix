@@ -24,10 +24,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -168,8 +172,10 @@ fun MorphMenu(
         var contentH by remember { mutableIntStateOf(0) }
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = scrim * p.value.coerceIn(0f, 1f))) }
             .pointerInput(Unit) { detectTapGestures { onClose() } })
-        // the panel under the anchor, lifted when it would run off the bottom; compact menus hug their trigger edge
-        val top = minOf(anchor.top, h - contentH - margin).coerceAtLeast(margin / 2)
+        // the panel under the anchor, lifted above system bars / IME when it would run off the bottom
+        val topInset = WindowInsets.statusBars.getTop(density).toFloat()
+        val bottomInset = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density)).toFloat()
+        val top = minOf(anchor.top, h - bottomInset - contentH - margin).coerceAtLeast(topInset + margin / 2)
         val targetW = if (maxWidth != null) minOf(w - margin * 2f, with(density) { maxWidth.toPx() }) else (w - margin * 2f)
         val targetLeft = if (maxWidth != null) {
             if (anchor.center.x >= w / 2f) (anchor.right - targetW).coerceIn(margin, (w - margin - targetW).coerceAtLeast(margin))

@@ -778,7 +778,7 @@ private fun Leaf(
     Box(Modifier.fillMaxWidth().heightIn(min = minHeight)) {
         // the grabber
         Box(Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(34.dp, 4.dp).background(c.text.copy(alpha = 0.18f), RoundedCornerShape(2.dp)))
-        Column(Modifier.fillMaxWidth().padding(start = pad, end = pad, top = 26.dp, bottom = 36.dp).graphicsLayer {
+        Column(Modifier.fillMaxWidth().padding(start = pad, end = pad, top = 26.dp, bottom = 36.dp + ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current).graphicsLayer {
             val k = reveal()
             alpha = k
             translationY = (1f - k) * 18.dp.toPx()

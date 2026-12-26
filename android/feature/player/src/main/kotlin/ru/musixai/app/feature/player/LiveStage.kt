@@ -2,8 +2,10 @@ package ru.musixai.app.feature.player
 
 import androidx.compose.runtime.mutableLongStateOf
 import ru.musixai.app.core.model.StageFrames
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -25,11 +27,15 @@ private const val FADE_OUT = 0.9f
 /** A stem's life over the song: its light per frame, the windows it stands in, its entries, its gate. */
 internal class StemLife(val lit: FloatArray, val wins: List<FloatArray>, val entries: FloatArray, val gate: Float)
 
-/** The web's `life()`: where a stem plays and how bright, from the live frames; null when it barely plays. */
-internal fun life(st: StageFrames, i: Int): StemLife? {
-    val f = st.frames; val fps = st.fps
+/**
+ * Where a stem (or power-summed stem group) plays and how bright, from the live 10 fps dB frames:
+ * - global position inside `p10…p98` preserves section contrast (quiet verse vs full chorus);
+ * - short-term local flux against a ~0.7 s moving baseline carves note/syllable/hit articulation out of
+ *   heavily compressed studio stems without holding peaks across 8th-note gaps.
+ */
+internal fun lifeFromDb(db: FloatArray, fps: Int, extraEntries: List<Double> = emptyList()): StemLife? {
+    val f = db.size
     if (f <= 1) return null
-    val db = FloatArray(f) { st.level(it, i) }
     val over = db.filter { it > GATE }.sorted()
     if (over.size < fps * MIN_ON) return null
     val loud = over[(over.size * 0.9f).toInt().coerceAtMost(over.lastIndex)]
@@ -46,18 +52,27 @@ internal fun life(st: StageFrames, i: Int): StemLife? {
     val levels = ArrayList<Float>()
     for (s in kept) for (x in s[0] until s[1]) if (db[x] > gate) levels += db[x]
     levels.sort()
-    val lo = levels[(levels.size * 0.15f).toInt().coerceAtMost(levels.lastIndex)]
-    val hi = max(lo + 6f, levels[(levels.size * 0.97f).toInt().coerceAtMost(levels.lastIndex)])
+    val lo = levels[(levels.size * 0.10f).toInt().coerceAtMost(levels.lastIndex)]
+    val hi = max(lo + 3.5f, levels[(levels.size * 0.98f).toInt().coerceAtMost(levels.lastIndex)])
+    val span = hi - lo
     val lit = FloatArray(f)
     val wins = ArrayList<FloatArray>()
     val entries = ArrayList<Float>()
     var end = Int.MIN_VALUE / 2
     for (s in kept) {
         val a = s[0]; val b = s[1]
+        var ema = db[a]
         for (x in a until b) {
-            // 0.2 s held, so a beat's gaps do not black it out between hits
-            val d = max(db[x], db[max(0, x - 1)])
-            lit[x] = 0.1f + 0.9f * ((d - lo) / (hi - lo)).coerceIn(0f, 1f).pow(1.3f)
+            val d = db[x]
+            ema += (d - ema) * 0.14f
+            if (d <= gate - 3f) {
+                lit[x] = 0.02f
+                continue
+            }
+            val gNorm = ((d - lo) / span).coerceIn(0f, 1f)
+            val lNorm = ((d - ema + 1.5f) / 5.5f).coerceIn(0f, 1f)
+            val raw = (0.52f * gNorm.pow(1.6f) + 0.48f * gNorm * (0.25f + 0.95f * lNorm.pow(1.4f))).coerceIn(0f, 1f)
+            lit[x] = 0.03f + 0.97f * raw
         }
         if (a - end >= 2 * fps) entries += a.toFloat() / fps
         end = b
@@ -66,7 +81,31 @@ internal fun life(st: StageFrames, i: Int): StemLife? {
         if (w != null && w0 - w[1] < MERGE) w[1] = w1 else wins += floatArrayOf(w0, w1)
     }
     if (wins.isEmpty()) return null
+    for (e in extraEntries) entries += e.toFloat()
+    entries.sort()
     return StemLife(lit, wins, entries.toFloatArray(), gate)
+}
+
+internal fun life(st: StageFrames, i: Int, extraEntries: List<Double> = emptyList()): StemLife? {
+    if (st.frames <= 1) return null
+    val db = FloatArray(st.frames) { st.level(it, i) }
+    return lifeFromDb(db, st.fps, extraEntries)
+}
+
+/**
+ * Combines multiple sub-stems (e.g. DrumSep `kick`, `snare`, `hats`, `toms`) by summing linear acoustic
+ * power before computing [lifeFromDb], so a quiet continuous hi-hat (−25 dB) simmers gently between hits
+ * instead of pinning the whole drum spot at 100 % as `max(kick.lit, hats.lit)` did.
+ */
+private fun lifeComposite(st: StageFrames, indices: IntArray, extraEntries: List<Double>): StemLife? {
+    if (indices.isEmpty() || st.frames <= 1) return null
+    if (indices.size == 1) return life(st, indices[0], extraEntries)
+    val db = FloatArray(st.frames) { frame ->
+        var power = 0.0
+        for (idx in indices) power += 10.0.pow(st.level(frame, idx).toDouble() / 10.0)
+        if (power <= 1e-12) -60f else max(-60f, (10.0 * log10(power)).toFloat())
+    }
+    return lifeFromDb(db, st.fps, extraEntries)
 }
 
 private fun ease(v: Float): Float { val x = v.coerceIn(0f, 1f); return x * x * (3 - 2 * x) }
@@ -93,13 +132,13 @@ internal class Ripple(val part: Int, val t0: Long)
  */
 internal class LiveStage(private val st: StageFrames, parts: List<Part>) {
     private val idx = parts.map { stemsOf(it.stem, st.stems) }
-    private val lives = idx.map { ix -> ix.map { life(st, it) } }
+    private val lives = parts.indices.map { p -> lifeComposite(st, idx[p], parts[p].entries) }
     /** A part moves only when its stem is its own: two parts of one stem would meet in one place. */
     private val moves = idx.map { ix -> ix.size == 1 && idx.count { it.contentEquals(ix) } == 1 }
-    val alive = lives.any { l -> l.any { it != null } }
+    val alive = lives.any { it != null }
 
     val vis = FloatArray(parts.size)
-    val glow = FloatArray(parts.size) { 0.45f }
+    val glow = FloatArray(parts.size) { 0.2f }
     val pan = FloatArray(parts.size) { parts[it].pan }
     private val target = FloatArray(parts.size) { parts[it].pan }
     val ripples = ArrayList<Ripple>()
@@ -116,21 +155,21 @@ internal class LiveStage(private val st: StageFrames, parts: List<Part>) {
         val f = (t * st.fps).coerceIn(0f, st.frames - 1.001f)
         val i0 = floor(f).toInt(); val k = f - i0
         for (p in vis.indices) {
-            val ls = lives[p]
-            var want = 0f; var light = 0f
-            ls.forEach { l -> if (l != null) { want = max(want, shownAt(l.wins, t)); light = max(light, l.lit[i0] * (1 - k) + l.lit[i0 + 1] * k) } }
+            val l = lives[p]
+            val want = if (l != null) shownAt(l.wins, t) else 0f
+            val light = if (l != null) l.lit[i0] * (1 - k) + l.lit[i0 + 1] * k else 0f
             vis[p] += (want - vis[p]) * (1 - exp(-dtMs / 140f))
-            // the light answers at once and lets go slower, so it breathes with the part
-            glow[p] += (light - glow[p]) * (1 - exp(-dtMs / (if (light > glow[p]) 50f else 220f)))
+            // crisp attack (32 ms) and responsive release (135 ms) so beats and syllables visibly breathe
+            glow[p] += (light - glow[p]) * (1 - exp(-dtMs / (if (light > glow[p]) 32f else 135f)))
             if (moves[p] && playing) {
-                val s = idx[p][0]; val l = ls[0]
+                val s = idx[p][0]
                 val level = st.level(i0, s) * (1 - k) + st.level(i0 + 1, s) * k
                 if (l != null && level > l.gate) target[p] = st.pan(i0, s) * (1 - k) + st.pan(i0 + 1, s) * k
             }
             pan[p] += (target[p] - pan[p]) * (1 - exp(-dtMs / 420f))
             // an entry after a pause passed under the playhead (not a seek over it): a ring
-            if (playing && t > lastT && t - lastT < 0.5f && ls.any { l -> l != null && l.entries.any { it > lastT && it <= t } }) ripples += Ripple(p, nowMs)
-            if (kotlin.math.abs(want - vis[p]) > 0.002f || kotlin.math.abs(light - glow[p]) > 0.004f || kotlin.math.abs(target[p] - pan[p]) > 0.004f) moving = true
+            if (playing && t > lastT && t - lastT < 0.5f && l != null && l.entries.any { it > lastT && it <= t }) ripples += Ripple(p, nowMs)
+            if (abs(want - vis[p]) > 0.002f || abs(light - glow[p]) > 0.004f || abs(target[p] - pan[p]) > 0.004f) moving = true
         }
         ripples.removeAll { nowMs - it.t0 > RIPPLE_MS }
         lastT = t

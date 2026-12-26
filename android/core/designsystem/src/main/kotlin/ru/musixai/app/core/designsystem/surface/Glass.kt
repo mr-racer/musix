@@ -13,6 +13,8 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.geometry.Size
@@ -108,13 +110,16 @@ fun Modifier.liquidGlass(
     shadow: Boolean = true,
     source: LayerBackdrop? = null,
     onArt: Boolean = false,
-): Modifier = liquidGlass({ shape }, tone, shadow, source, onArt)
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
+): Modifier = liquidGlass({ shape }, tone, shadow, source, onArt, layerBlock = layerBlock)
 
 /** The same glass with a shape read as it draws — a corner that changes every frame (a morph)
  *  without a recomposition. The lens needs a corner-based shape. [art], when given, is read as it
  *  draws and overrides [onArt]: 0 the page's own glass, 1 the dark glass over artwork, in between a
  *  blend — a button whose ground changes (the cover scrolls away under it) moves between the two
- *  instead of switching in one frame (the owner, 2026-11-24). */
+ *  instead of switching in one frame (the owner, 2026-11-24). [layerBlock] transforms the glass on
+ *  the GPU while inversely transforming its backdrop sampling so moving/stretching glass refracts
+ *  the live world beneath it at sub-pixel precision without relayout or RenderEffect rebuilds. */
 fun Modifier.liquidGlass(
     shape: () -> Shape,
     tone: GlassTone = GlassTone.Chip,
@@ -122,6 +127,7 @@ fun Modifier.liquidGlass(
     source: LayerBackdrop? = null,
     onArt: Boolean = false,
     art: (() -> Float)? = null,
+    layerBlock: (GraphicsLayerScope.() -> Unit)? = null,
 ): Modifier = composed {
     // glass laid over artwork stays dark in both themes (the web's `.lg.on-art`)
     val themeDark = MusixTheme.isDark
@@ -140,7 +146,9 @@ fun Modifier.liquidGlass(
         val live = object : Shape {
             override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) = shape().createOutline(size, layoutDirection, density)
         }
-        this.clip(live).drawBehind { drawOutline(shape().createOutline(size, layoutDirection, this), body()) }
+        this.then(if (layerBlock != null) Modifier.graphicsLayer(layerBlock) else Modifier)
+            .clip(live)
+            .drawBehind { drawOutline(shape().createOutline(size, layoutDirection, this), body()) }
     } else {
         this.drawBackdrop(
             backdrop = from,
@@ -152,6 +160,7 @@ fun Modifier.liquidGlass(
             },
             highlight = { Highlight.Default },
             shadow = if (shadow) ({ Shadow(radius = 24.dp, color = Color.Black.copy(alpha = 0.10f + 0.18f * k())) }) else null,
+            layerBlock = layerBlock,
             onDrawSurface = { drawRect(body()) },
         )
     }

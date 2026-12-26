@@ -2,39 +2,36 @@ package ru.musixai.app.feature.library
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,19 +50,19 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import ru.musixai.app.core.data.AlbumSort
 import ru.musixai.app.core.data.ArtistSort
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
-import ru.musixai.app.core.designsystem.content.Cover
+import ru.musixai.app.core.designsystem.content.CatalogSearchInput
+import ru.musixai.app.core.designsystem.content.CatalogSearchResultsList
+import ru.musixai.app.core.designsystem.content.SearchSweepLine
 import ru.musixai.app.core.designsystem.control.Pill
 import ru.musixai.app.core.designsystem.control.PillStyle
 import ru.musixai.app.core.designsystem.control.RoundButton
@@ -81,6 +79,7 @@ import ru.musixai.app.core.designsystem.surface.MorphFrom
 import ru.musixai.app.core.designsystem.surface.MorphMenu
 import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.text
+import ru.musixai.app.core.model.CatalogSearchResults
 import ru.musixai.app.core.model.Track
 
 private data class SortOption<T>(val value: T, val label: String, val sub: String, val enabled: Boolean = true)
@@ -241,17 +240,27 @@ internal fun NewPlaylistMenu(
 ) {
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
-    var name by remember { mutableStateOf("") }
+    val nameState = rememberTextFieldState()
     val focus = remember { FocusRequester() }
 
     LaunchedEffect(morph.progress > 0.5f) {
         if (morph.progress > 0.5f) runCatching { focus.requestFocus() }
     }
 
+    val submit: () -> Unit = {
+        val clean = nameState.text.toString().trim()
+        if (clean.isNotEmpty()) {
+            haptics.perform(HapticPattern.Create, fromUser = true)
+            onCreate(clean)
+            nameState.clearText()
+            onClose()
+        }
+    }
+
     MorphMenu(
         morph = morph,
         anchor = anchor,
-        onClose = { name = ""; onClose() },
+        onClose = { nameState.clearText(); onClose() },
         radiusFrom = 14.dp,
         scrim = 0.34f,
         radiusTo = 22.dp,
@@ -278,40 +287,25 @@ internal fun NewPlaylistMenu(
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (name.isEmpty()) {
+                if (nameState.text.isEmpty()) {
                     Text("Название плейлиста", style = MusixTheme.text.body.copy(color = c.textSubtle))
                 }
                 BasicTextField(
-                    value = name,
-                    onValueChange = { name = it },
+                    state = nameState,
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MusixTheme.text.body.copy(color = c.text),
                     cursorBrush = SolidColor(c.text),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        if (name.isNotBlank()) {
-                            haptics.perform(HapticPattern.Create, fromUser = true)
-                            onCreate(name.trim())
-                            name = ""
-                            onClose()
-                        }
-                    }),
+                    onKeyboardAction = { submit() },
                 )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Pill("Отмена", onClick = { name = ""; onClose() })
+                Pill("Отмена", onClick = { nameState.clearText(); onClose() })
                 Spacer(Modifier.size(8.dp))
                 Pill(
                     text = "Создать",
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            haptics.perform(HapticPattern.Create, fromUser = true)
-                            onCreate(name.trim())
-                            name = ""
-                            onClose()
-                        }
-                    },
+                    onClick = submit,
                     style = PillStyle.Accent,
                 )
             }
@@ -320,13 +314,13 @@ internal fun NewPlaylistMenu(
 }
 
 /**
- * Instant local search overlay (2026-11-26 library-review): input bar anchored above the keyboard,
- * live Room results above it (artists, albums, tracks with highlighted matches), zero AI latency.
+ * Instant local search overlay: [TextFieldState]-backed input bar anchored above the keyboard,
+ * progressive shimmer & blur-to-sharp Room results above it, zero AI latency and zero cursor jump.
  */
 @Composable
 internal fun LibrarySearchOverlay(
     open: Boolean,
-    results: LocalSearchResults,
+    results: CatalogSearchResults,
     onQuery: (String) -> Unit,
     onAlbum: (String) -> Unit,
     onArtist: (String) -> Unit,
@@ -336,6 +330,7 @@ internal fun LibrarySearchOverlay(
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
     val focus = remember { FocusRequester() }
+    val fieldState = rememberTextFieldState()
 
     var mounted by remember { mutableStateOf(open) }
     var visible by remember { mutableStateOf(false) }
@@ -347,7 +342,15 @@ internal fun LibrarySearchOverlay(
             visible = false
             delay(200)
             mounted = false
+            fieldState.clearText()
         }
+    }
+
+    LaunchedEffect(fieldState, open) {
+        if (!open) return@LaunchedEffect
+        snapshotFlow { fieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { onQuery(it) }
     }
 
     FullscreenOverlay(open = mounted) {
@@ -369,172 +372,58 @@ internal fun LibrarySearchOverlay(
                     .statusBarsPadding()
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)),
             ) {
-            // Results list (reverseLayout so results sit cleanly near the search bar at the bottom)
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-            ) {
-                val q = results.query
-                val emptyAll = q.isNotEmpty() && results.artists.isEmpty() && results.albums.isEmpty() && results.tracks.isEmpty()
-                if (emptyAll) {
-                    item("none") {
-                        Text(
-                            "Ничего по запросу «$q». Поиск идёт по названиям в твоей библиотеке — без ИИ.",
-                            Modifier.padding(vertical = 24.dp),
-                            style = MusixTheme.text.body.copy(color = c.textSubtle),
-                        )
-                    }
-                } else {
-                    if (q.isEmpty()) {
-                        item("cap_top") {
-                            Text("ЧАЩЕ ВСЕГО СЛУШАЕШЬ", Modifier.padding(top = 6.dp, bottom = 2.dp), style = MusixTheme.text.cap.copy(color = c.textSubtle))
-                        }
-                    }
-                    if (results.artists.isNotEmpty()) {
-                        if (q.isNotEmpty()) {
-                            item("cap_ar") {
-                                Text("АРТИСТЫ", Modifier.padding(top = 8.dp, bottom = 2.dp), style = MusixTheme.text.cap.copy(color = c.textSubtle))
-                            }
-                        }
-                        items(results.artists, key = { "ar_${it.id}" }) { ar ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                    onClose(); onArtist(ar.id)
-                                }.padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(Modifier.size(44.dp).clip(CircleShape)) {
-                                    Cover(ar.image, ar.name, "", size = 44.dp, radius = 22.dp, shadow = false)
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(highlightMatch(ar.name, q, c.text, c.accent), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontWeight = FontWeight.SemiBold, color = c.text))
-                                    Text("Артист · ${ar.tracks} ${pluralRu(ar.tracks, "песня", "песни", "песен")}", maxLines = 1, style = MusixTheme.text.caption.copy(color = c.textSubtle))
-                                }
-                            }
-                        }
-                    }
-                    if (results.albums.isNotEmpty()) {
-                        if (q.isNotEmpty()) {
-                            item("cap_al") {
-                                Text("АЛЬБОМЫ", Modifier.padding(top = 8.dp, bottom = 2.dp), style = MusixTheme.text.cap.copy(color = c.textSubtle))
-                            }
-                        }
-                        items(results.albums, key = { "al_${it.id}" }) { al ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                    onClose(); onAlbum(al.id)
-                                }.padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Cover(al.image, al.title, al.artist.orEmpty(), size = 44.dp, radius = 7.dp, shadow = false)
-                                Column(Modifier.weight(1f)) {
-                                    Text(highlightMatch(al.title, q, c.text, c.accent), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontWeight = FontWeight.SemiBold, color = c.text))
-                                    Text(
-                                        listOfNotNull("Альбом", al.artist, al.year?.toString()).joinToString(" · "),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        style = MusixTheme.text.caption.copy(color = c.textSubtle),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (results.tracks.isNotEmpty()) {
-                        item("cap_tr") {
-                            Text("ПЕСНИ", Modifier.padding(top = 8.dp, bottom = 2.dp), style = MusixTheme.text.cap.copy(color = c.textSubtle))
-                        }
-                        items(results.tracks, key = { "tr_${it.id}" }) { tr ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
-                                    haptics.perform(HapticPattern.Press, fromUser = true)
-                                    onTrack(tr)
-                                }.padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Cover(tr.coverImageId?.let { results.images[it] }, tr.album ?: tr.title, tr.artist, size = 44.dp, radius = 7.dp, shadow = false)
-                                Column(Modifier.weight(1f)) {
-                                    Text(highlightMatch(tr.title, q, c.text, c.accent), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontWeight = FontWeight.Medium, color = c.text))
-                                    Text("Песня · ${tr.artist}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(color = c.textSubtle))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+                CatalogSearchResultsList(
+                    results = results,
+                    onArtist = { id -> onClose(); onArtist(id) },
+                    onAlbum = { id -> onClose(); onAlbum(id) },
+                    onTrack = onTrack,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    bottomAligned = true,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                )
 
-            // Input bar above keyboard
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+                SearchSweepLine(
+                    loading = results.loading,
+                    visible = results.loading,
+                    modifier = Modifier.padding(horizontal = 28.dp),
+                )
+
                 Row(
                     Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .liquidGlass(RoundedCornerShape(999.dp), GlassTone.Deep, shadow = false)
-                        .padding(horizontal = 16.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(MusixIcons.Search, null, Modifier.size(18.dp), tint = c.textSubtle)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (results.query.isEmpty()) {
-                            Text("Альбом, артист или песня", style = MusixTheme.text.body.copy(color = c.textSubtle), maxLines = 1)
-                        }
-                        BasicTextField(
-                            value = results.query,
-                            onValueChange = onQuery,
-                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                            singleLine = true,
-                            textStyle = MusixTheme.text.body.copy(color = c.text),
-                            cursorBrush = SolidColor(c.text),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                results.artists.firstOrNull()?.let { onClose(); onArtist(it.id); return@KeyboardActions }
-                                results.albums.firstOrNull()?.let { onClose(); onAlbum(it.id); return@KeyboardActions }
-                                results.tracks.firstOrNull()?.let { haptics.perform(HapticPattern.Press, fromUser = true); onTrack(it) }
-                            }),
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .liquidGlass(RoundedCornerShape(999.dp), GlassTone.Deep, shadow = false)
+                            .padding(start = 16.dp, end = 8.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        CatalogSearchInput(
+                            state = fieldState,
+                            loading = results.loading,
+                            focusRequester = focus,
+                            onSubmit = {
+                                results.artists.firstOrNull()?.let { onClose(); onArtist(it.id); return@CatalogSearchInput }
+                                results.albums.firstOrNull()?.let { onClose(); onAlbum(it.id); return@CatalogSearchInput }
+                                results.tracks.firstOrNull()?.let {
+                                    haptics.perform(HapticCue.Press, fromUser = true)
+                                    onTrack(it.track)
+                                }
+                            },
                         )
                     }
-                    if (results.query.isNotEmpty()) {
-                        Box(
-                            Modifier.size(28.dp).clip(CircleShape).clickable { onQuery("") },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(MusixIcons.Close, "Очистить", Modifier.size(16.dp), tint = c.textMuted)
-                        }
-                    }
+                    RoundButton(
+                        icon = MusixIcons.ChevronDown,
+                        contentDescription = "Закрыть поиск",
+                        onClick = onClose,
+                    )
                 }
-                RoundButton(
-                    icon = MusixIcons.ChevronDown,
-                    contentDescription = "Закрыть поиск",
-                    onClick = onClose,
-                )
             }
         }
-        }
-    }
-}
-
-private fun highlightMatch(text: String, query: String, normal: Color, accent: Color) = buildAnnotatedString {
-    if (query.isEmpty()) {
-        append(text)
-        return@buildAnnotatedString
-    }
-    val idx = text.lowercase().indexOf(query.lowercase())
-    if (idx < 0) {
-        append(text)
-    } else {
-        append(text.substring(0, idx))
-        withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Bold)) {
-            append(text.substring(idx, idx + query.length))
-        }
-        append(text.substring(idx + query.length))
     }
 }

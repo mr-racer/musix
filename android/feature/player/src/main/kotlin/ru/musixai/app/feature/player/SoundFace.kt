@@ -77,7 +77,19 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /** One part of the mix on the stage plot: who, where (pan, width), how loud ([a]), and its row (0 drums … 3 voice). */
-internal data class Part(val key: String, val label: String, val pan: Float, val width: Float, val a: Float, val row: Int, val voice: Boolean, val where: String, val at: Double?, val stem: String = "")
+internal data class Part(
+    val key: String,
+    val label: String,
+    val pan: Float,
+    val width: Float,
+    val a: Float,
+    val row: Int,
+    val voice: Boolean,
+    val where: String,
+    val at: Double?,
+    val stem: String = "",
+    val entries: List<Double> = emptyList(),
+)
 
 private val RARE = setOf("brass", "winds", "sax", "woodwind", "piano", "electric_piano", "organ", "harpsichord", "harp", "sitar", "banjo", "mandolin", "ukulele", "accordion", "harmonica", "bagpipes", "theremin")
 private val ORDER = listOf("strings", "acoustic_guitar", "electric_guitar", "slide_guitar", "guitar", "synthesizer", "synths", "lead", "bass_guitar", "double_bass", "synth_bass", "bass_808")
@@ -100,23 +112,54 @@ internal fun instruments(s: TrackSound, moments: List<SoundMoment>): List<Triple
 internal fun parts(s: TrackSound, moments: List<SoundMoment>): List<Part> {
     val ins = instruments(s, moments)
     fun by(stems: Set<String>) = s.stems.filter { it.stem in stems }
-    data class Raw(val key: String, val label: String, val pan: Float, val width: Float, val share: Float, val row: Int, val voice: Boolean, val stem: String)
+    fun stageOf(stem: String) = s.stage.firstOrNull { it.stem == stem }
+    fun stageEntries(stems: Set<String>) = s.stage.filter { it.stem in stems }.flatMap { it.entries }
+    val hasCalibratedStage = s.stage.isNotEmpty()
+    data class Raw(val key: String, val label: String, val pan: Float, val width: Float, val share: Float, val row: Int, val voice: Boolean, val stem: String, val entries: List<Double>)
     val raw = ArrayList<Raw>()
-    for (v in by(setOf("vocals"))) raw += Raw(v.name.key, s.vocals?.label ?: "голос", v.pan, v.width, SHARE.getValue("vocals"), 3, true, "vocals")
-    for (x in by(setOf("guitar", "piano", "other"))) {
-        val known = s.instruments.firstOrNull { it.key == x.name.key }
-        val l = known?.label ?: x.name.label.ifBlank { mapOf("synth_other" to "синтезаторы", "strings" to "струнные", "guitar" to "гитара", "piano" to "пианино")[x.name.key] ?: x.name.key }
-        raw += Raw(x.name.key, l, x.pan, x.width, SHARE[x.stem] ?: 0.1f, 2, false, x.stem)
+
+    val vocalPlace = by(setOf("vocals")).firstOrNull()
+    val vocalStage = stageOf("vocals")
+    if (if (hasCalibratedStage) vocalStage != null else vocalPlace != null) {
+        val key = vocalStage?.name?.key ?: vocalPlace?.name?.key ?: "voice"
+        val label = vocalStage?.name?.label?.ifBlank { null } ?: s.vocals?.label ?: "голос"
+        raw += Raw(key, label, vocalPlace?.pan ?: 0f, vocalPlace?.width ?: 0.35f, SHARE.getValue("vocals"), 3, true, "vocals", vocalStage?.entries.orEmpty())
     }
-    for (b in by(setOf("bass"))) raw += Raw(b.name.key, s.instruments.firstOrNull { it.key == b.name.key }?.label ?: "бас", b.pan, b.width, SHARE.getValue("bass"), 1, false, "bass")
-    val drums = by(setOf("kick", "snare", "toms", "hh", "cym", "drums"))
-    if (drums.isNotEmpty()) {
-        val lo = drums.minOf { it.pan }; val hi = drums.maxOf { it.pan }
-        raw += Raw(if (s.drums?.key == "machine") "drum_machine" else "drums_live", s.drums?.label ?: "ударные", (lo + hi) / 2, ((hi - lo) / 2 + 0.3f).coerceIn(0.2f, 0.9f), SHARE.getValue("drums"), 0, false, "drums")
+
+    for (stem in listOf("guitar", "piano", "other")) {
+        val place = by(setOf(stem)).firstOrNull()
+        val st = stageOf(stem)
+        if (if (hasCalibratedStage) st == null else place == null) continue
+        val key = st?.name?.key ?: place!!.name.key
+        val known = s.instruments.firstOrNull { it.key == key }
+        val l = st?.name?.label?.ifBlank { null }
+            ?: known?.label
+            ?: place?.name?.label?.ifBlank { null }
+            ?: mapOf("synth_other" to "синтезаторы", "strings" to "струнные", "guitar" to "гитара", "piano" to "пианино")[key]
+            ?: key
+        raw += Raw(key, l, place?.pan ?: 0f, place?.width ?: 0.45f, SHARE[stem] ?: 0.2f, 2, false, stem, st?.entries.orEmpty())
     }
+
+    val bassPlace = by(setOf("bass")).firstOrNull()
+    val bassStage = stageOf("bass")
+    if (if (hasCalibratedStage) bassStage != null else bassPlace != null) {
+        val key = bassStage?.name?.key ?: bassPlace!!.name.key
+        val l = bassStage?.name?.label?.ifBlank { null } ?: s.instruments.firstOrNull { it.key == key }?.label ?: "бас"
+        raw += Raw(key, l, bassPlace?.pan ?: 0f, bassPlace?.width ?: 0.3f, SHARE.getValue("bass"), 1, false, "bass", bassStage?.entries.orEmpty())
+    }
+
+    val drumStems = setOf("kick", "snare", "toms", "hats", "hh", "cym", "drums")
+    val drums = by(drumStems)
+    val drumStages = s.stage.filter { it.stem in drumStems }
+    if (if (hasCalibratedStage) drumStages.isNotEmpty() else drums.isNotEmpty()) {
+        val lo = drums.minOfOrNull { it.pan } ?: -0.15f
+        val hi = drums.maxOfOrNull { it.pan } ?: 0.15f
+        raw += Raw(if (s.drums?.key == "machine") "drum_machine" else "drums_live", s.drums?.label ?: "ударные", (lo + hi) / 2, ((hi - lo) / 2 + 0.3f).coerceIn(0.2f, 0.9f), SHARE.getValue("drums"), 0, false, "drums", stageEntries(drumStems))
+    }
+
     val top = max(raw.maxOfOrNull { it.share } ?: 0.01f, 0.01f)
     fun side(pan: Float) = if (pan < -0.2f) "слева" else if (pan > 0.2f) "справа" else "по центру"
-    return raw.map { r -> Part(r.key, r.label, r.pan, r.width, 0.34f + 0.66f * sqrt(r.share / top), r.row, r.voice, side(r.pan), ins.firstOrNull { it.second == r.label }?.third, r.stem) }
+    return raw.map { r -> Part(r.key, r.label, r.pan, r.width, 0.34f + 0.66f * sqrt(r.share / top), r.row, r.voice, side(r.pan), ins.firstOrNull { it.second == r.label }?.third, r.stem, r.entries) }
 }
 
 private val SHOW = mapOf("tech" to (25f to 70f), "space" to (10f to 90f), "odd" to (0f to 70f))
@@ -244,22 +287,51 @@ internal fun SoundFace(
                     contentAlignment = Alignment.Center,
                 ) {
                     // the light breathes with the part's level: only the layer changes, the blur is not redrawn
+                    val core = lerp(light, Color.White, 0.55f)
+                    val poolAlpha = if (live != null) 1f else p.a
                     Canvas(
                         Modifier.fillMaxSize()
                             .graphicsLayer {
                                 val l = live ?: return@graphicsLayer
                                 l.tick.longValue
-                                val g = l.glow[i]
-                                alpha = 0.3f + 0.7f * g; val sc = 0.9f + 0.16f * g; scaleX = sc; scaleY = sc
+                                val g = l.glow[i].coerceIn(0f, 1f)
+                                alpha = 0.07f + 0.93f * g * g
+                                val sc = 0.72f + 0.42f * g
+                                scaleX = sc; scaleY = sc
                             }
                             .blur((soft * d).dp, BlurredEdgeTreatment.Unbounded),
                     ) {
                         val r = size.minDimension / 2
                         scale(size.width / size.minDimension, size.height / size.minDimension) {
-                            drawCircle(Brush.radialGradient(0f to light, 0.42f to light.copy(alpha = 0.62f), 0.74f to light.copy(alpha = 0.18f), 1f to Color.Transparent, center = center, radius = r), r, alpha = p.a)
+                            drawCircle(
+                                Brush.radialGradient(
+                                    0f to core,
+                                    0.24f to light,
+                                    0.54f to light.copy(alpha = 0.56f),
+                                    0.80f to light.copy(alpha = 0.16f),
+                                    1f to Color.Transparent,
+                                    center = center,
+                                    radius = r,
+                                ),
+                                r,
+                                alpha = poolAlpha,
+                            )
                         }
                     }
-                    Glyph(p.key, Color.White, Modifier.size(22.dp).graphicsLayer { scaleX = glyphS; scaleY = glyphS; translationY = (glyphS - 1f) * -8.dp.toPx() }, shadow = true)
+                    Glyph(
+                        p.key,
+                        Color.White,
+                        Modifier.size(22.dp).graphicsLayer {
+                            live?.tick?.longValue
+                            val g = if (moves) live!!.glow[i].coerceIn(0f, 1f) else 1f
+                            val pulse = if (moves) 0.90f + 0.16f * g else 1f
+                            alpha = if (moves) 0.40f + 0.60f * g else 1f
+                            scaleX = glyphS * pulse
+                            scaleY = glyphS * pulse
+                            translationY = (glyphS - 1f) * -8.dp.toPx()
+                        },
+                        shadow = true,
+                    )
                 }
             }
             Glyph("listener", Color.White.copy(alpha = 0.55f), Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).size(18.dp))

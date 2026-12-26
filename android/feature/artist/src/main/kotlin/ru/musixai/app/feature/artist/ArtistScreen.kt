@@ -244,7 +244,7 @@ fun ArtistRoute(onBack: () -> Unit, onAlbum: (String) -> Unit, vm: ArtistViewMod
                     DiscoAxis(u, w) { onAlbum(it.id) }
                     // «Путь фаната» grows out of the strip (drawn over the page below); the strip melts under it
                     YouStrip(u, onOpen = { co -> pathAnchor = local(co); pathOpen = true }, Modifier.padding(start = pad, end = pad, top = 26.dp), alpha = { pathMorph.anchorAlpha })
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(40.dp + ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current))
                 }
             }
         }

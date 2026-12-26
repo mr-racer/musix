@@ -15,7 +15,7 @@ enum class Layer(val title: String, val rule: String) {
 /** The screens of the migration plan (§8) — who takes a component. */
 enum class Screen(val title: String) {
     Home("Главная"), Library("Библиотека"), Stats("Статистика"), Album("Разворот"), Assistant("Ассистент"),
-    Chat("Чат по треку"), Player("Плеер"), Artist("Артист"), Playlist("Плейлист"), Search("Поиск"),
+    Chat("Чат по треку"), Player("Плеер"), Artist("Артист"), Playlist("Плейлист"),
     Settings("Настройки"), Upload("Загрузка"), Import("Импорт"), Quiz("Игра"), Auth("Вход"),
 }
 

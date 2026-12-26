@@ -1345,3 +1345,15 @@ Compose, без HTML.**
 - Голосовой ввод — нет. Все типы ответов (плейлист, по звуку, по тексту, ответ с «Копнуть глубже») — плавные, через `StreamText`, `TrackRow`, `GlassPlayButton`, `MosaicCover`.
 
 Сделано (2.7.0 / 27): `DotOrb` (порт движка `thinking-orbs` 0.3.2, MIT, `core/designsystem/motion`), `BorderBeam` (`core/designsystem/surface`), паттерн `HapticPattern.Absorb`; `PlayerState.hasActiveSong()` (активна или на паузе ≤ 30 мин после воспроизведения); `AssistantTurns.home()` + `sampleHooks()` + `hint` для быстрых путей + `StreamTail`; переписан `feature/assistant` (`AssistantModel`, `AssistantDeck`, `AssistantAnswers`, `AssistantScreen`), удалены старые `AiOrb.kt` и `AssistantCards.kt`.
+
+## 2026-12-15 — нижний Liquid Glass монолит навигации и мини-плеера Android
+
+Слова владельца:
+- Сайдбар снизу — парящий **Liquid Glass** монолит: общий корпус из слегка матового стекла **`GlassTone.Deep`**, песня лежит прямо на нём **без вложенного блока-рамки вокруг плеера**, а по нижней дорожке выбора режимов ездит настоящий компонент **`liquidGlass` (`GlassTone.Chip`)** на двух пружинах `FluidHighlight`.
+- Подписи под иконками убрать, чтобы сделать сайдбар максимально тонким и эстетичным.
+- Режим **«Игра»** (`QuizDest`) убрать из выбора вкладок, но сам экран и маршрут в приложении оставить для будущего рефакторинга.
+- Новые иконки 3 вкладок: **Главная** — 5 штрихов логотипа `MusiX`; **Ассистент** — живой 3D-шар с вращением (`DotOrbState.Searching`) + переход в 3D-орбиты (`Working`), когда ИИ думает в фоне (и индикатор готовности, чтобы понять, когда можно вернуться на вкладку), без лишнего расхода батареи в покое; **Фонотека** — конверт пластинки + выезжающий виниловый диск.
+- Мини-плеер всегда остаётся активным на экранах (с кнопками `Play/Pause` и `Next`, лучом прогресса, без цифр оставшегося времени песни), сохраняя перелёт обложки `CoverFlight` в мини-плеер и бесшовное раскрытие свайпом вверх `PlayerFold` в полный плеер.
+- При скролле вниз на прокручиваемых экранах нижняя навигационная дорожка плавно убирается внутрь монолита (освобождая площадь экрана), при движении чуть вверх — возвращается; на Главной всегда открыта.
+
+Сделано: `BottomMonolith` (`app/ui/BottomTabBar.kt`), `MiniPlayerMonolithCore` (`feature/player/MiniPlayer.kt`), оболочка `GlassScene` + `LocalBottomChromeHeight` + `NestedScrollConnection` + presence-gated `DotOrb` в `MusixApp.kt`, фоновый статус `busy`/`completedSeq` в `AssistantTurns.kt`, иконка винила в `MusixIcons.Library`.

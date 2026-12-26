@@ -1,5 +1,6 @@
 package ru.musixai.app.feature.player
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
@@ -74,6 +75,7 @@ import ru.musixai.app.core.designsystem.gesture.HapticCue
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
+import ru.musixai.app.core.designsystem.coverAccent
 import ru.musixai.app.core.designsystem.hexColor
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.text
@@ -109,9 +111,10 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val reduced = rememberReducedMotion()
-    val palette = ctx?.image?.palette
-    val accent = hexColor(if (dark) palette?.accentDark ?: palette?.vibrant else palette?.accentLight ?: palette?.dominant) ?: c.accent
-    val accent2 = hexColor(palette?.muted) ?: c.accent
+    val palette = ui.palette ?: ctx?.image?.palette
+    val targetAccent = coverAccent(palette, dark, c.accent)
+    val accent by animateColorAsState(targetAccent, tween(600), label = "accent")
+    val accent2 by animateColorAsState(hexColor(palette?.muted) ?: targetAccent, tween(600), label = "accent2")
     val sound = ui.sound
     val blocked = p.trackId == null
 
@@ -241,7 +244,7 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
     QueueSheet(sheet == PlayerSheet.Queue, ui, vm, accent, onClose = { sheet = null })
     AskSheet(sheet == PlayerSheet.Ask, ui, vm, askFor, accent, onClose = { sheet = null })
     val playlists by vm.allPlaylists.collectAsStateWithLifecycle(emptyList())
-    AddMenu(adding, addAnchor, playlists, p.artUri, onPick = { pl, name ->
+    AddMenu(adding, addAnchor, playlists, p.artUri, accent = accent, onPick = { pl, name ->
         adding = false
         vm.addTo(pl, name)
         val title = pl?.name ?: name.orEmpty()

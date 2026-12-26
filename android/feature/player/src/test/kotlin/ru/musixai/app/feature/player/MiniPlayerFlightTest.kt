@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -95,5 +96,36 @@ class MiniPlayerFlightTest {
         val copy = compose.onNodeWithTag(CoverFlightTag).getBoundsInRoot()
         near((c.left.value + c.right.value) / 2, (copy.left.value + copy.right.value) / 2, "x")
         near((c.top.value + c.bottom.value) / 2, (copy.top.value + copy.bottom.value) / 2, "y")
+    }
+
+    @Test fun theMonolithDockGuessMatchesTheNestedPlayerCover() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MusixTheme(true) {
+                CompositionLocalProvider(LocalCoverFlight provides flight) {
+                    Box(Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier
+                                .align(androidx.compose.ui.Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("monolith")
+                                .padding(5.dp),
+                        ) {
+                            MiniPlayerMonolithSlot(PlayerState(trackId = "t1", title = "Песня", artist = "Артист"), {}, {}, {}, reduced = true)
+                            Box(Modifier.fillMaxWidth().height(40.dp))
+                        }
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(200)
+        val mono = compose.onNodeWithTag("monolith").getBoundsInRoot()
+        val guess = monolithCoverDock(mono.left.value, mono.bottom.value, bezelPx = 5f, navReservePx = 40f, density = Density(1f))
+        val c = cover()
+        near(c.left.value, guess.left, "monolith-left")
+        near(c.top.value, guess.top, "monolith-top")
+        near(c.right.value, guess.right, "monolith-right")
+        near(c.bottom.value, guess.bottom, "monolith-bottom")
     }
 }

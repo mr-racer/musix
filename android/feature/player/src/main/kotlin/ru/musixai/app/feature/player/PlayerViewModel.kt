@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -18,8 +19,11 @@ import ru.musixai.app.core.data.PlayerRepository
 import ru.musixai.app.core.data.AssistantRepository
 import ru.musixai.app.core.data.PlaylistRepository
 import ru.musixai.app.core.model.Image
+import ru.musixai.app.core.model.Palette
 import ru.musixai.app.core.model.Playlist
+import ru.musixai.app.core.model.StageFrames
 import ru.musixai.app.core.model.Track
+import ru.musixai.app.core.model.TrackSound
 import kotlinx.coroutines.launch
 import androidx.lifecycle.viewModelScope
 import ru.musixai.app.core.model.PlayerContext
@@ -44,9 +48,10 @@ internal fun unmarked(text: String): String =
 data class PlayerUi(
     val player: PlayerState = PlayerState(),
     val context: PlayerContext? = null,
+    val palette: Palette? = null,
     val envelope: ByteArray? = null,
-    val sound: ru.musixai.app.core.model.TrackSound? = null,   // the form, the moments and the parts of the mix
-    val stage: ru.musixai.app.core.model.StageFrames? = null,  // the live frames of the «Звук» side
+    val sound: TrackSound? = null,   // the form, the moments and the parts of the mix
+    val stage: StageFrames? = null,  // the live frames of the «Звук» side
     val lyricsOpen: Boolean = false,
     val queueOpen: Boolean = false,
     val burst: Pair<String, Long>? = null,  // (fire|water, nonce): the combustion replays per tap
@@ -75,14 +80,75 @@ class PlayerViewModel @Inject constructor(
 ) : ViewModel() {
     val allPlaylists = playlists.playlists
 
+    private data class TrackAbout(
+        val trackId: String? = null,
+        val context: PlayerContext? = null,
+        val sound: TrackSound? = null,
+        val stage: StageFrames? = null,
+        val palette: Palette? = null,
+    )
+
     private val local = MutableStateFlow(PlayerUi())
     private val current = player.state.map { it.trackId }.distinctUntilChanged()
 
-    private val context = current.flatMapLatest { id ->
-        flow { emit(id?.let(repo::cached)); if (id != null) emit(runCatching { repo.context(id) }.getOrNull()) }
+    // The prefetcher has usually warmed context, sound (sections/moments) and stage before the track starts.
+    // All three load concurrently here and tag every emission with [id], while [ui] also checks the LruCaches
+    // synchronously so a swipe transitions atomically on frame 0 without flashing null or stale sections.
+    private val about = current.flatMapLatest { id ->
+        channelFlow {
+            if (id == null) {
+                send(TrackAbout())
+                return@channelFlow
+            }
+            var ctx = repo.cached(id)
+            var snd = sounds.cached(id)
+            var st = sounds.cachedStage(id)
+            var pal = ctx?.image?.palette
+            send(TrackAbout(id, ctx, snd, st, pal))
+
+            val lock = Any()
+            suspend fun push() {
+                val snap = synchronized(lock) { TrackAbout(id, ctx, snd, st, pal ?: ctx?.image?.palette) }
+                send(snap)
+            }
+
+            if (pal == null) launch {
+                val mirrorPal = runCatching {
+                    library.track(id)?.coverImageId?.let { cid -> library.images(listOf(cid))[cid]?.palette }
+                }.getOrNull()
+                if (mirrorPal != null) {
+                    val changed = synchronized(lock) { if (pal == null) { pal = mirrorPal; true } else false }
+                    if (changed) push()
+                }
+            }
+            if (ctx == null) launch {
+                val loaded = runCatching { repo.context(id) }.getOrNull()
+                if (loaded != null) {
+                    synchronized(lock) {
+                        ctx = loaded
+                        loaded.image?.palette?.let { pal = it }
+                    }
+                    push()
+                }
+            }
+            launch {
+                val loadedSound = snd ?: sounds.sound(id)
+                if (loadedSound != null && snd == null) {
+                    synchronized(lock) { snd = loadedSound }
+                    push()
+                }
+                if (loadedSound?.hasStage == true && st == null) {
+                    val loadedStage = sounds.stage(id)
+                    if (loadedStage != null) {
+                        synchronized(lock) { st = loadedStage }
+                        push()
+                    }
+                }
+            }
+        }
     }
-    // The prefetcher has usually fetched it before the track starts, so the scrubber's wave
-    // comes with the song. A 404 means "computing now" (the server queues it): ask again soon.
+
+    // A 404 means "computing now" (the server queues it): ask again soon.
     private val envelope = current.flatMapLatest { id ->
         flow {
             val hit = id?.let(repo::cachedEnvelope)
@@ -95,33 +161,26 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    private val sound = current.flatMapLatest { id ->
-        flow { emit(id?.let(sounds::cached)); if (id != null) emit(sounds.sound(id)) }
-    }
-    // the live stage frames, only for a track whose profile has them (the «Звук» side moves with them)
-    private val stage = current.flatMapLatest { id ->
-        flow {
-            emit(null)
-            if (id != null && sounds.sound(id)?.hasStage == true) emit(sounds.stage(id))
-        }
-    }
-    private val about = combine(context, sound, stage) { c, s, st -> Triple(c, s, st) }
-
     /** The play position alone. It ticks 4 times a second, so the screens read it through here — in a
      *  clock or a draw — and [ui] carries none of it: a tick there recomposed the whole player and the bar. */
     val position: StateFlow<Long> = player.state.map { it.positionMs }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), player.state.value.positionMs)
     private val still = player.state.map { it.copy(positionMs = 0L) }.distinctUntilChanged()
 
-    val ui: StateFlow<PlayerUi> = combine(still, about, envelope, local, handoff.remote) { p, cs, env, l, remote ->
-        val (ctx, snd, st) = cs
-        l.copy(player = p, context = ctx?.takeIf { it.track.id == p.trackId }, envelope = env, sound = snd, stage = st,
+    val ui: StateFlow<PlayerUi> = combine(still, about, envelope, local, handoff.remote) { p, ab, env, l, remote ->
+        val id = p.trackId
+        val matched = ab.takeIf { it.trackId == id }
+        val ctx = matched?.context ?: id?.let(repo::cached)
+        val snd = matched?.sound ?: id?.let(sounds::cached)
+        val st = matched?.stage ?: id?.let(sounds::cachedStage)
+        val pal = ctx?.image?.palette ?: matched?.palette
+        l.copy(player = p, context = ctx, palette = pal, envelope = env, sound = snd, stage = st,
             remote = remote?.takeIf { it.playing },
             // the conversation is about one song: another song shows none of it, nor its «Думаю…»
-            chat = if (l.chatFor == p.trackId) l.chat else emptyList(),
-            chatStage = l.chatStage.takeIf { l.chatFor == p.trackId },
-            chatStream = l.chatStream.takeIf { l.chatFor == p.trackId },
-            chatPicks = if (l.chatFor == p.trackId) l.chatPicks else emptyList())
+            chat = if (l.chatFor == id) l.chat else emptyList(),
+            chatStage = l.chatStage.takeIf { l.chatFor == id },
+            chatStream = l.chatStream.takeIf { l.chatFor == id },
+            chatPicks = if (l.chatFor == id) l.chatPicks else emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 
     /** The stage's sharp cover (the 1024 px variant the prefetcher warms); the media item's art is 256 px. */

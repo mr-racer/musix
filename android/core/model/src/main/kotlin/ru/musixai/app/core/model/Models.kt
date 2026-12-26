@@ -244,3 +244,17 @@ data class AlbumPage(
     val lastPlayedAt: Long?,
     val images: Map<String, Image>,
 )
+
+data class CatalogTrackHit(
+    val track: Track,
+    val image: Image?,
+)
+
+data class CatalogSearchResults(
+    val query: String = "",
+    val loading: Boolean = false,
+    val ready: Boolean = false,
+    val artists: List<ArtistCard> = emptyList(),
+    val albums: List<AlbumCard> = emptyList(),
+    val tracks: List<CatalogTrackHit> = emptyList(),
+)

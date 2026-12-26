@@ -2,6 +2,9 @@ package ru.musixai.app.core.data
 
 import app.musix.api.models.ImageData
 import app.musix.api.models.TrackOut
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -140,36 +143,52 @@ data class AsxSampleCard(val prompt: String, val intent: String?, val trackId: S
 
 @Singleton
 class AssistantTurns @Inject constructor(private val api: MusixApi, private val realtime: Realtime, private val assistant: AssistantRepository) {
+    private val activeCount = MutableStateFlow(0)
+    private val _busy = MutableStateFlow(false)
+    /** True while an assistant turn is actively executing (used by the shell's bottom DotOrb). */
+    val busy: StateFlow<Boolean> = _busy
+    private val _completedSeq = MutableStateFlow(0)
+    /** Increments whenever an assistant turn finishes without cancellation. */
+    val completedSeq: StateFlow<Int> = _completedSeq
 
     suspend fun send(message: String, opts: AsxOptions, history: List<Pair<String, String>>, slots: JsonObject?, nowPlaying: String?, onFrame: (AsxFrame) -> Unit): AsxTurn {
-        val body = buildJsonObject {
-            put("message", message); put("lang", "ru"); put("limit", 20)
-            put("history", JsonArray(history.map { (r, c) -> buildJsonObject { put("role", r); put("content", c) } }))
-            slots?.let { put("slots", it) }
-            opts.intent?.let { put("intent", it) }
-            opts.subjectTrackId?.let { put("subjectTrackId", it) }
-            opts.subjectArtistSlug?.let { put("subjectArtistSlug", it) }
-            opts.focusFact?.let { put("focusFact", it.take(600)) }
-            opts.focusKind?.let { put("focusKind", it) }
-            opts.contextId?.let { put("contextId", it) }
-            opts.allowWeb?.let { put("allowWeb", it) }
-            opts.hint?.let { h ->
-                put("hint", buildJsonObject {
-                    put("kind", h.kind)
-                    h.artistSlug?.let { put("artistSlug", it) }
-                    h.trackId?.let { put("trackId", it) }
-                    h.name?.let { put("name", it) }
-                })
+        activeCount.update { it + 1 }
+        _busy.value = true
+        try {
+            val body = buildJsonObject {
+                put("message", message); put("lang", "ru"); put("limit", 20)
+                put("history", JsonArray(history.map { (r, c) -> buildJsonObject { put("role", r); put("content", c) } }))
+                slots?.let { put("slots", it) }
+                opts.intent?.let { put("intent", it) }
+                opts.subjectTrackId?.let { put("subjectTrackId", it) }
+                opts.subjectArtistSlug?.let { put("subjectArtistSlug", it) }
+                opts.focusFact?.let { put("focusFact", it.take(600)) }
+                opts.focusKind?.let { put("focusKind", it) }
+                opts.contextId?.let { put("contextId", it) }
+                opts.allowWeb?.let { put("allowWeb", it) }
+                opts.hint?.let { h ->
+                    put("hint", buildJsonObject {
+                        put("kind", h.kind)
+                        h.artistSlug?.let { put("artistSlug", it) }
+                        h.trackId?.let { put("trackId", it) }
+                        h.name?.let { put("name", it) }
+                    })
+                }
+                nowPlaying?.let { put("nowPlayingTrackId", it) }
             }
-            nowPlaying?.let { put("nowPlayingTrackId", it) }
+            val turn = ApiJson.parseToJsonElement(api.postJson("/api/v2/assistant/turns", body.toString())).jsonObject["turnId"]!!.jsonPrimitive.content
+            val tail = StreamTail()
+            val parsed = parse(assistant.awaitTurn(turn) { f ->
+                val stage = f.str("stage")
+                val text = if (stage == "answer_delta") tail.join((f["text"] as? JsonPrimitive)?.content.orEmpty()) else null
+                onFrame(AsxFrame(stage, f.str("human"), f.str("intent"), text))
+            })
+            _completedSeq.update { it + 1 }
+            return parsed
+        } finally {
+            activeCount.update { (it - 1).coerceAtLeast(0) }
+            _busy.value = activeCount.value > 0
         }
-        val turn = ApiJson.parseToJsonElement(api.postJson("/api/v2/assistant/turns", body.toString())).jsonObject["turnId"]!!.jsonPrimitive.content
-        val tail = StreamTail()
-        return parse(assistant.awaitTurn(turn) { f ->
-            val stage = f.str("stage")
-            val text = if (stage == "answer_delta") tail.join((f["text"] as? JsonPrimitive)?.content.orEmpty()) else null
-            onFrame(AsxFrame(stage, f.str("human"), f.str("intent"), text))
-        })
     }
 
     /** Frees the pages a turn read (v1 resetTurn): a no-op server-side, fire and forget. */

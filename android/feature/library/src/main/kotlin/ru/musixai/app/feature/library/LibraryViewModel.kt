@@ -1,5 +1,6 @@
 package ru.musixai.app.feature.library
 
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,23 +20,16 @@ import ru.musixai.app.core.data.ArtistSort
 import ru.musixai.app.core.data.CatalogRepository
 import ru.musixai.app.core.data.LibraryRepository
 import ru.musixai.app.core.data.PlaylistRepository
+import ru.musixai.app.core.data.buildCatalogSearchResults
 import ru.musixai.app.core.model.AlbumCard
 import ru.musixai.app.core.model.ArtistCard
+import ru.musixai.app.core.model.CatalogSearchResults
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.LibrarySummary
 import ru.musixai.app.core.model.Playlist
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.player.PlayerController
 import javax.inject.Inject
-
-@Immutable
-data class LocalSearchResults(
-    val query: String = "",
-    val artists: List<ArtistCard> = emptyList(),
-    val albums: List<AlbumCard> = emptyList(),
-    val tracks: List<Track> = emptyList(),
-    val images: Map<String, Image> = emptyMap(),
-)
 
 private data class LibraryLocalState(
     val tab: LibraryTab = LibraryTab.Albums,
@@ -47,7 +41,10 @@ private data class LibraryLocalState(
     val artistCols: Int = 2,
     val playedAlbumIds: Set<String> = emptySet(),
     val searchOpen: Boolean = false,
-    val searchQuery: String = "",
+    val searchInput: String = "",
+    val committedQuery: String = "",
+    val searchLoading: Boolean = false,
+    val searchSkeletonHold: Boolean = false,
     val searchTracks: List<Track> = emptyList(),
     val searchTrackImages: Map<String, Image> = emptyMap(),
     val offline: Boolean = false,
@@ -72,7 +69,7 @@ data class LibraryUi(
     val clusters: Map<Int, String> = emptyMap(),
     val playedAlbumIds: Set<String> = emptySet(),
     val searchOpen: Boolean = false,
-    val searchResults: LocalSearchResults = LocalSearchResults(),
+    val searchResults: CatalogSearchResults = CatalogSearchResults(),
     val loaded: Boolean = false,
     val offline: Boolean = false,
     val error: String? = null,
@@ -108,7 +105,19 @@ class LibraryViewModel @Inject constructor(
         val clusters = s?.clusters.orEmpty()
         val aGroups = groupAlbums(albums, l.albumSort, clusters)
         val arGroups = groupArtists(artists, l.artistSort)
-        val sr = buildSearchResults(l.searchQuery, artists, albums, l.searchTracks, l.searchTrackImages)
+        val sr = if (l.searchSkeletonHold) {
+            CatalogSearchResults(query = l.searchInput.trim(), loading = true, ready = false)
+        } else {
+            buildCatalogSearchResults(
+                rawQuery = l.committedQuery,
+                artists = artists,
+                albums = albums,
+                tracks = l.searchTracks,
+                trackImages = l.searchTrackImages,
+                loading = l.searchLoading,
+                ready = true,
+            )
+        }
         LibraryUi(
             tab = l.tab,
             summary = s,
@@ -156,20 +165,63 @@ class LibraryViewModel @Inject constructor(
     fun markAlbumPlayed(albumId: String) = local.update { it.copy(playedAlbumIds = it.playedAlbumIds + albumId) }
 
     fun openSearch() = local.update { it.copy(searchOpen = true) }
-    fun closeSearch() = local.update { it.copy(searchOpen = false, searchQuery = "", searchTracks = emptyList(), searchTrackImages = emptyMap()) }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        local.update {
+            it.copy(
+                searchOpen = false,
+                searchInput = "",
+                committedQuery = "",
+                searchLoading = false,
+                searchSkeletonHold = false,
+                searchTracks = emptyList(),
+                searchTrackImages = emptyMap(),
+            )
+        }
+    }
 
     fun setSearchQuery(q: String) {
-        local.update { it.copy(searchQuery = q) }
         searchJob?.cancel()
         val trimmed = q.trim()
         if (trimmed.isEmpty()) {
-            local.update { it.copy(searchTracks = emptyList(), searchTrackImages = emptyMap()) }
+            local.update {
+                it.copy(
+                    searchInput = "",
+                    committedQuery = "",
+                    searchLoading = false,
+                    searchSkeletonHold = false,
+                    searchTracks = emptyList(),
+                    searchTrackImages = emptyMap(),
+                )
+            }
             return
         }
+        val showSkeleton = local.value.committedQuery.isEmpty() || local.value.searchSkeletonHold
+        local.update {
+            it.copy(
+                searchInput = q,
+                searchLoading = true,
+                searchSkeletonHold = showSkeleton,
+            )
+        }
         searchJob = viewModelScope.launch {
-            delay(90)
+            val t0 = SystemClock.uptimeMillis()
+            delay(130)
             val (tracks, imgs) = runCatching { catalog.searchTracks(trimmed, 8) }.getOrDefault(emptyList<Track>() to emptyMap())
-            local.update { it.copy(searchTracks = tracks, searchTrackImages = imgs) }
+            if (showSkeleton) {
+                val elapsed = SystemClock.uptimeMillis() - t0
+                if (elapsed < 220L) delay(220L - elapsed)
+            }
+            local.update {
+                it.copy(
+                    committedQuery = trimmed,
+                    searchLoading = false,
+                    searchSkeletonHold = false,
+                    searchTracks = tracks,
+                    searchTrackImages = imgs,
+                )
+            }
         }
     }
 
@@ -177,41 +229,5 @@ class LibraryViewModel @Inject constructor(
     fun createPlaylist(name: String) {
         val clean = name.trim()
         if (clean.isNotEmpty()) viewModelScope.launch { playlists.create(clean) }
-    }
-
-    private fun buildSearchResults(
-        raw: String,
-        artists: List<ArtistCard>,
-        albums: List<AlbumCard>,
-        tracks: List<Track>,
-        trackImages: Map<String, Image>,
-    ): LocalSearchResults {
-        val q = raw.trim().lowercase()
-        if (q.isEmpty()) {
-            return LocalSearchResults(
-                query = "",
-                artists = artists.sortedByDescending { it.plays }.take(3),
-                albums = albums.sortedByDescending { it.plays }.take(3),
-                tracks = emptyList(),
-                images = emptyMap(),
-            )
-        }
-        fun rank(text: String): Int {
-            val n = text.lowercase()
-            return when {
-                n.startsWith(q) -> 0
-                n.contains(" $q") -> 1
-                n.contains(q) -> 2
-                else -> -1
-            }
-        }
-        val ar = artists.mapNotNull { a -> rank(a.name).takeIf { it >= 0 }?.let { a to it } }
-            .sortedWith(compareBy<Pair<ArtistCard, Int>> { it.second }.thenByDescending { it.first.plays })
-            .take(3).map { it.first }
-        val al = albums.mapNotNull { a -> rank("${a.title} ${a.artist.orEmpty()}").takeIf { it >= 0 }?.let { a to it } }
-            .sortedWith(compareBy<Pair<AlbumCard, Int>> { it.second }.thenByDescending { it.first.plays })
-            .take(4).map { it.first }
-        val tr = tracks.take(6)
-        return LocalSearchResults(query = raw.trim(), artists = ar, albums = al, tracks = tr, images = trackImages)
     }
 }

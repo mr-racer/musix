@@ -1,17 +1,22 @@
 package ru.musixai.app.feature.home
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,9 +25,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,24 +37,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -58,61 +58,95 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import ru.musixai.app.core.designsystem.LocalStageHeight
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.bleed
+import ru.musixai.app.core.designsystem.content.CatalogSearchInput
+import ru.musixai.app.core.designsystem.content.CatalogSearchResultsList
 import ru.musixai.app.core.designsystem.content.Cover
-import ru.musixai.app.core.designsystem.surface.GlassScene
-import ru.musixai.app.core.designsystem.surface.GlassTone
-import ru.musixai.app.core.designsystem.surface.liquidGlass
-import ru.musixai.app.core.designsystem.motion.LocalCoverFlight
-import ru.musixai.app.core.designsystem.LocalStageHeight
-import ru.musixai.app.core.designsystem.motion.coverSource
-import ru.musixai.app.core.designsystem.motion.rememberCoverSource
-import ru.musixai.app.core.designsystem.stageTall
-import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
+import ru.musixai.app.core.designsystem.content.SearchSweepLine
 import ru.musixai.app.core.designsystem.content.Skel
+import ru.musixai.app.core.designsystem.gesture.HapticCue
+import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.pressable
 import ru.musixai.app.core.designsystem.hexColor
+import ru.musixai.app.core.designsystem.motion.LocalCoverFlight
+import ru.musixai.app.core.designsystem.motion.coverSource
+import ru.musixai.app.core.designsystem.motion.rememberCoverSource
+import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.oklch
+import ru.musixai.app.core.designsystem.stageTall
+import ru.musixai.app.core.designsystem.surface.GlassScene
+import ru.musixai.app.core.designsystem.surface.GlassTone
+import ru.musixai.app.core.designsystem.surface.MorphFrom
+import ru.musixai.app.core.designsystem.surface.MorphMenu
+import ru.musixai.app.core.designsystem.surface.liquidGlass
+import ru.musixai.app.core.designsystem.surface.rememberMorph
+import ru.musixai.app.core.model.CatalogSearchResults
 import ru.musixai.app.core.model.Home
+import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.model.Vibe
 import ru.musixai.app.core.model.WavePreset
 import ru.musixai.app.core.model.Weather
 import ru.musixai.app.core.player.QueueMode
 import kotlin.math.roundToInt
-import ru.musixai.app.core.designsystem.bleed
-import ru.musixai.app.core.designsystem.surface.MorphFrom
-import ru.musixai.app.core.designsystem.surface.MorphMenu
-import ru.musixai.app.core.designsystem.surface.rememberMorph
 
 @Composable
-fun HomeRoute(onSearch: (String?) -> Unit, onSettings: () -> Unit, onLibrary: () -> Unit, onAlbum: (String) -> Unit = {}, vm: HomeViewModel = hiltViewModel()) {
+fun HomeRoute(
+    onSettings: () -> Unit,
+    onLibrary: () -> Unit,
+    onArtist: (String) -> Unit = {},
+    onAlbum: (String) -> Unit = {},
+    vm: HomeViewModel = hiltViewModel(),
+) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     HomeScreen(ui, HomeActions(
-        orb = vm::orb, vibe = vm::playVibe, search = onSearch, settings = onSettings, library = onLibrary, album = onAlbum,
-        listen = vm::albumDay, tune = vm::toggleTune, closeTune = vm::closeTune, pick = { vm.pick(it) }, reset = vm::resetTune,
+        orb = vm::orb,
+        vibe = vm::playVibe,
+        settings = onSettings,
+        library = onLibrary,
+        artist = onArtist,
+        album = onAlbum,
+        searchQuery = vm::setSearchQuery,
+        clearSearch = vm::clearSearch,
+        playTrack = vm::playSearchTrack,
+        listen = vm::albumDay,
+        tune = vm::toggleTune,
+        closeTune = vm::closeTune,
+        pick = { vm.pick(it) },
+        reset = vm::resetTune,
     ))
 }
 
 /** What the home's controls do (the route wires them to the view model and the navigation). */
 @Immutable
 class HomeActions(
-    val orb: () -> Unit = {}, val vibe: (Vibe) -> Unit = {}, val search: (String?) -> Unit = {}, val settings: () -> Unit = {},
-    val library: () -> Unit = {}, val album: (String) -> Unit = {}, val listen: () -> Unit = {}, val tune: () -> Unit = {},
-    val closeTune: () -> Unit = {}, val pick: (WavePreset) -> Unit = {}, val reset: () -> Unit = {},
+    val orb: () -> Unit = {},
+    val vibe: (Vibe) -> Unit = {},
+    val settings: () -> Unit = {},
+    val library: () -> Unit = {},
+    val artist: (String) -> Unit = {},
+    val album: (String) -> Unit = {},
+    val searchQuery: (String) -> Unit = {},
+    val clearSearch: () -> Unit = {},
+    val playTrack: (Track) -> Unit = {},
+    val listen: () -> Unit = {},
+    val tune: () -> Unit = {},
+    val closeTune: () -> Unit = {},
+    val pick: (WavePreset) -> Unit = {},
+    val reset: () -> Unit = {},
 )
 
 private val BRAND_BLOBS = listOf(Color(0xFF7C5BFF), Color(0xFFFF78C8), Color(0xFFE0B341), Color(0xFFB06BFF))
@@ -135,14 +169,39 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
         if (cs.size >= 2) (cs + BRAND_BLOBS).take(4) else BRAND_BLOBS
     }
     val wave = remember { SkyWave() }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    val density = LocalDensity.current
+    val viewHeightPx = LocalView.current.height
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    var sceneBounds by remember { mutableStateOf(Rect.Zero) }
+    val origin = sceneBounds.topLeft
     var capsule by remember { mutableStateOf<Rect?>(null) }
     var searchAt by remember { mutableStateOf<Rect?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val searchFieldState = rememberTextFieldState()
     val tuneMorph = rememberMorph(ui.tune.open, reduced)
     val searchMorph = rememberMorph(searchOpen, reduced)
-    GlassScene(Modifier.fillMaxSize().onGloballyPositioned { origin = it.boundsInRoot().topLeft }, background = { Sky(blobs, wave, reduced, Modifier.stageTall(LocalStageHeight.current)) }) {
-        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding()) {
+
+    LaunchedEffect(searchFieldState, searchOpen) {
+        if (!searchOpen) return@LaunchedEffect
+        snapshotFlow { searchFieldState.text.toString() }
+            .distinctUntilChanged()
+            .collect { a.searchQuery(it) }
+    }
+    // Reset query only after the morph panel has melted all the way back into the button
+    LaunchedEffect(searchOpen, searchMorph.progress <= 0.005f) {
+        if (!searchOpen && searchMorph.progress <= 0.005f) {
+            if (searchFieldState.text.isNotEmpty()) searchFieldState.clearText()
+            a.clearSearch()
+        }
+    }
+
+    val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
+
+    GlassScene(
+        Modifier.fillMaxSize().onGloballyPositioned { sceneBounds = it.boundsInRoot() },
+        background = { Sky(blobs, wave, reduced, Modifier.stageTall(LocalStageHeight.current)) },
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = bottomChrome)) {
             val spec = heroSpec(maxHeight.value)
             val gap = when (spec.form) { HeroForm.Compact -> 6.dp; HeroForm.Row -> 10.dp; HeroForm.Column -> 12.dp }
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
@@ -167,8 +226,38 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
             from = MorphFrom(glass = GlassTone.Chip, shadow = true, face = { CapsuleFace(ui.tune) })) {
             TunerPanel(ui.tune, a.pick, a.reset, a.closeTune)
         }
-        MorphMenu(searchMorph, searchAt?.translate(-origin), { searchOpen = false }, radiusFrom = 20.dp, scrim = 0.4f) {
-            SearchPanel(onSubmit = { q -> searchOpen = false; a.search(q) }, onAll = { searchOpen = false; a.search(null) })
+        val anchorRootTop = searchAt?.top ?: origin.y
+        val anchorLocalTop = (anchorRootTop - origin.y).coerceAtLeast(0f)
+        val marginPx = with(density) { 18.dp.toPx() }
+        val bottomChromePx = with(density) { bottomChrome.toPx() }
+        val maxInScenePx = if (sceneBounds.height > 0f) (sceneBounds.height - anchorLocalTop - marginPx - bottomChromePx) else Float.MAX_VALUE
+        val maxAboveImePx = if (viewHeightPx > 0 && imeBottomPx > 0) {
+            (viewHeightPx - imeBottomPx - anchorRootTop - with(density) { 12.dp.toPx() })
+        } else {
+            Float.MAX_VALUE
+        }
+        val maxPanelDp = with(density) { minOf(maxInScenePx, maxAboveImePx).toDp() }
+        val maxResultsHeight = (maxPanelDp - 60.dp).coerceIn(148.dp, 400.dp)
+
+        MorphMenu(
+            morph = searchMorph,
+            anchor = searchAt?.translate(-origin),
+            onClose = { searchOpen = false },
+            radiusFrom = 20.dp,
+            radiusTo = 24.dp,
+            scrim = 0.38f,
+            glass = GlassTone.Deep,
+        ) {
+            HomeSearchPanel(
+                open = searchOpen,
+                fieldState = searchFieldState,
+                results = ui.searchResults,
+                maxResultsHeight = maxResultsHeight,
+                reduced = reduced,
+                onArtist = { id -> searchOpen = false; a.artist(id) },
+                onAlbum = { id -> searchOpen = false; a.album(id) },
+                onTrack = a.playTrack,
+            )
         }
     }
 }
@@ -347,29 +436,76 @@ private fun VibeChip(v: Vibe, home: Home, play: (Vibe) -> Unit) {
     }
 }
 
-/** The search the round button flows into: a line, «Найти», the way to the full search. */
+/**
+ * The library search panel the round button morphs into: synchronous [TextFieldState] input on top,
+ * a luminous optical sweep hairline, and progressive results smoothly unfolding below without AI
+ * clutter or navigation to a legacy search page.
+ */
 @Composable
-private fun SearchPanel(onSubmit: (String) -> Unit, onAll: () -> Unit) {
-    val c = MusixTheme.colors
-    var q by rememberSaveable { mutableStateOf("") }
+private fun HomeSearchPanel(
+    open: Boolean,
+    fieldState: androidx.compose.foundation.text.input.TextFieldState,
+    results: CatalogSearchResults,
+    maxResultsHeight: Dp,
+    reduced: Boolean,
+    onArtist: (String) -> Unit,
+    onAlbum: (String) -> Unit,
+    onTrack: (Track) -> Unit,
+) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { delay(140); runCatching { focus.requestFocus() } }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 10.dp)) {
-        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(MusixIcons.Search, null, Modifier.size(18.dp), tint = c.accentLight)
-            BasicTextField(q, { q = it }, Modifier.weight(1f).padding(start = 12.dp).focusRequester(focus), singleLine = true,
-                textStyle = MusixTheme.type.body.copy(fontSize = 15.sp, color = c.text), cursorBrush = SolidColor(c.accentLight),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { if (q.isNotBlank()) onSubmit(q.trim()) }),
-                decorationBox = { inner -> Box { if (q.isEmpty()) Text("Песня, артист или строчка…", style = MusixTheme.type.body.copy(fontSize = 15.sp, color = c.textSubtle)); inner() } })
-            if (q.isNotBlank()) Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).pressable { onSubmit(q.trim()) }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                Text("Найти", style = MusixTheme.type.body.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = c.accentLight))
-            }
+    val haptics = LocalMusixHaptics.current
+    LaunchedEffect(open) {
+        if (open) {
+            delay(130)
+            runCatching { focus.requestFocus() }
         }
-        Text("Помнишь строчку, а не название? ИИ найдёт песню по словам", Modifier.padding(top = 2.dp, end = 8.dp),
-            style = MusixTheme.type.body.copy(fontSize = 13.sp, lineHeight = 1.35.em, color = c.textMuted))
-        Box(Modifier.heightIn(min = 48.dp).pressable(onClick = onAll), contentAlignment = Alignment.CenterStart) {
-            Text("Весь поиск →", style = MusixTheme.type.body.copy(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = c.accentLight))
+    }
+    val hasDrawerContent = !results.ready || results.loading || results.query.isNotEmpty() ||
+        results.artists.isNotEmpty() || results.albums.isNotEmpty() || results.tracks.isNotEmpty()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (open && !reduced) {
+                    Modifier.animateContentSize(spring(dampingRatio = 0.96f, stiffness = 360f))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(top = 4.dp, bottom = if (hasDrawerContent) 6.dp else 4.dp),
+    ) {
+        CatalogSearchInput(
+            state = fieldState,
+            loading = results.loading,
+            focusRequester = focus,
+            modifier = Modifier.padding(start = 16.dp, end = 10.dp),
+            onSubmit = {
+                results.artists.firstOrNull()?.let { onArtist(it.id); return@CatalogSearchInput }
+                results.albums.firstOrNull()?.let { onAlbum(it.id); return@CatalogSearchInput }
+                results.tracks.firstOrNull()?.let {
+                    haptics.perform(HapticCue.Press, fromUser = true)
+                    onTrack(it.track)
+                }
+            },
+        )
+        if (hasDrawerContent) {
+            SearchSweepLine(
+                loading = results.loading,
+                visible = true,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            CatalogSearchResultsList(
+                results = results,
+                onArtist = onArtist,
+                onAlbum = onAlbum,
+                onTrack = onTrack,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = maxResultsHeight),
+                bottomAligned = false,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            )
         }
     }
 }

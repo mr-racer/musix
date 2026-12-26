@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
@@ -63,6 +64,7 @@ fun FoldingComposer(
     onSend: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    accent: Color = MusixTheme.colors.accent,
 ) {
     val c = MusixTheme.colors
     val reduced = rememberReducedMotion()
@@ -90,7 +92,7 @@ fun FoldingComposer(
                 enabled = !folded,
                 singleLine = true,
                 textStyle = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text),
-                cursorBrush = SolidColor(c.accent),
+                cursorBrush = SolidColor(accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (value.isNotBlank()) { focus.clearFocus(); onSend() } }),
                 decorationBox = { inner ->
