@@ -5562,7 +5562,7 @@
         "type": "object"
       },
       "SoundMoment": {
-        "description": "A moment worth hearing (≤ 8 a song), in its section.",
+        "description": "A moment worth hearing (≤ 3 a song, often none): the beat cuts out or lands.",
         "properties": {
           "kind": {
             "title": "Kind",

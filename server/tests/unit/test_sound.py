@@ -4,6 +4,7 @@ GPU lease policy (spec sound-engine §4, §8, §14)."""
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from musix.contexts.sound import derive as D
@@ -23,30 +24,46 @@ def test_derive_says_what_the_prototype_said(name: str) -> None:
     assert f["tempo"]["words"] == exp["tempo"]
     assert f["traits"] == exp["traits"]
     assert f["names"] == exp["names"]
-    assert [[m["t"], D.moment_ru(m)] for m in f["moments"]] == exp["moments"]
     assert [[s["start"], s["label"]] for s in f["sections"]] == exp["sections"]
 
     row = D.profile(f, fx["measures"])
     assert len(row["feat"]) == len(D.FEAT_NAMES)
     assert all(0 <= x <= 1 for x in row["feat"])
-    # the stored keys render back to the prototype's sentences
-    assert [D.moment_text(m, row["sections"]) for m in row["moments"]] == [
-        t for _, t in exp["moments"]
-    ]
     json.dumps(row)  # the row is plain JSON
 
 
 def test_power_keeps_the_owners_rulings() -> None:
     """Power (2026-10-18 marks): brisk and driving, not «неспешный»; its strings are a claim,
-    its 1:15 / 2:40 voice samples are not named as instruments."""
+    its 1:15 / 2:40 voice samples are no moments."""
     fx = json.loads((FIX / "power.json").read_text())
     row = D.derive(fx["measures"], D.Genius(**fx["genius"]))
     assert (row["pace"], row["feel"]) == ("brisk", "driving")
     assert "strings" in row["instruments"]
     assert row["drums"] == "machine"
-    at_2_40 = next(m for m in row["moments"] if m["t"] == 160.0)
-    assert at_2_40["kind"] == "part_in"
-    assert "name" not in at_2_40
+    assert [(m["t"], m["kind"]) for m in row["moments"]] == [(199.5, "beat_cuts")]
+
+
+def _turns(
+    drums: list[tuple[int, float]], loud: list[tuple[int, float]]
+) -> list[tuple[float, str]]:
+    """Moments of a made-up song: (seconds, dB) stretches of the drums and of the whole mix."""
+    d, x = (np.concatenate([np.full(s * 2, db) for s, db in p]) for p in (drums, loud))
+    ms = D.moments(dict(loud=x.tolist(), sections=[]), {}, d)
+    return [(m["t"], m["kind"]) for m in ms]
+
+
+def test_moments_are_turns_of_the_whole_mix() -> None:
+    """The owner, 2026-12-26: a mark only for what is heard without being told."""
+    late = [(60, -80.0), (120, -20.0)]
+    assert _turns(late, [(60, -14.0), (120, -4.0)]) == [(60.0, "beat_first")]
+    assert _turns(late, [(180, -4.0)]) == []  # the drums came in, the mix did not move
+    # the same break three times: one mark, at the strongest
+    brk = [(40, -20.0), (10, -80.0)] * 3 + [(60, -20.0)]
+    mix = [(40, -4.0), (10, -12.0), (40, -4.0), (10, -20.0), (40, -4.0), (10, -12.0), (60, -4.0)]
+    assert _turns(brk, mix) in ([(90.0, "beat_cuts")], [(100.0, "beat_lands")])
+    # quiet drums are still a beat
+    quiet = [(60, -20.0), (20, -38.0), (60, -20.0)]
+    assert _turns(quiet, [(60, -4.0), (20, -14.0), (60, -4.0)]) == []
 
 
 def test_stage_names_only_what_the_evidence_says() -> None:

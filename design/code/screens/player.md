@@ -67,7 +67,8 @@ absent. Code: `web/src/player/{sound.ts,SoundRing,Instruments,Timeline,SoundWind
   shade brighter, the played part filling block by block and keeping the gaps. The current
   section's name hangs under the line from a tick at its block's start and glides to the next
   block; under the pointer it names the block pointed at. Moments are dots over the line
-  («бит / бас возвращается», the bass coming in and a nameless «новая партия» are left out);
+  (since 2026-12-26 only turns of the whole mix: the beat comes in, cuts out or returns and the
+  loudness turns with it; no instrument entries, most songs have none);
   a dot swells twice a few seconds before its moment and says what it is on glass.
 - **The sound window**: liquid glass v2, on the right edge full height like the assistant's
   window, sliding in and back out the same way (the owner, 2026-10-25: grown out of the ring it

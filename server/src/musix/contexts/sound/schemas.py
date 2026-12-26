@@ -31,7 +31,7 @@ class SoundSection(Model):
 
 
 class SoundMoment(Model):
-    """A moment worth hearing (≤ 8 a song), in its section."""
+    """A moment worth hearing (≤ 3 a song, often none): the beat cuts out or lands."""
 
     t: float
     kind: str

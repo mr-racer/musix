@@ -24,7 +24,9 @@ import numpy as np
 
 from musix.contexts.sound import words as W
 
-DERIVE_VER = 2  # v2: the stage's names (owner's per-stem review, 2026-10-25), bass rules, no vocal gender
+# v2: the stage's names (owner's per-stem review, 2026-10-25), bass rules, no vocal gender
+# v3: moments are the turns of the whole mix, no instrument entries (2026-12-26)
+DERIVE_VER = 3
 
 
 @dataclass(frozen=True)
@@ -421,10 +423,6 @@ def _lane_mask(segs: list[list[float]], dur: float, fps: int = 2) -> np.ndarray:
     return m
 
 
-def mmss(t: float) -> str:
-    return f"{int(t // 60)}:{int(t % 60):02d}"
-
-
 def _clean(
     segs: list[list[float]], gap: float = 4.0, min_len: float = 4.0
 ) -> list[tuple[float, float]]:
@@ -534,31 +532,6 @@ class WindowTags:
             return 0.0
         return float(self.z[stem][group][w].max())
 
-    def name_at(self, stem: str, t: float, n: dict[str, Any], vocal_samples: bool) -> str | None:
-        """The part that comes in on `stem` at `t`, from the windows around it. The song-level
-        name is not enough: Power's "other" stem is «струнные» for the song, yet keys and synths
-        at 3:19 (owner). With vocal samples a guitar-stem entry is not named (Power 2:40 was
-        Greg Lake's voice) and strings must be very clear."""
-        t0, t1 = t - 5.0, t + 2.5
-        g = self.ev(stem, "guitar", t0, t1)
-        pi = self.ev(stem, "piano", t0, t1)
-        kb = self.ev(stem, "kb", t0, t1)
-        sy = self.ev(stem, "synth", t0, t1)
-        st = self.ev(stem, "strings", t0, t1)
-        br = self.ev(stem, "brass", t0, t1)
-        cands = []
-        if stem == "guitar" and not vocal_samples and n.get("guitar") and g >= 0.35:
-            cands.append((g, "гитара"))
-        if "струнные" in (n.get("other") or "") and st >= (0.5 if vocal_samples else 0.25):
-            cands.append((st, "струнные"))
-        if "духовые" in (n.get("other") or "") and br >= 0.35:
-            cands.append((br, "духовые"))
-        if pi >= 0.25:
-            cands.append((pi, "пианино"))
-        elif sy >= 0.2 or kb >= 0.25:
-            cands.append((max(sy, kb), "синты" if sy >= kb * 0.8 else "клавишные"))
-        return max(cands)[1] if cands else None
-
 
 ORCH_RU = {"strings": "струнные", "brass": "духовые"}
 
@@ -584,10 +557,6 @@ def orchestral_peaks(
             dict(t=inside[0] if inside else t0 + 5, ru=ORCH_RU[fam], p=round(float(col.max()), 2))
         )
     return out[:2]
-
-
-def side(pan: float) -> str:
-    return "слева" if pan < -0.25 else "справа" if pan > 0.25 else "по центру"
 
 
 def _attack_rate(counts: list[int] | None, mask: np.ndarray, fps: int = 2) -> float:
@@ -877,177 +846,105 @@ def unusualness(
     return round(100 * total), {k: round(100 * v) for k, v in facets.items()}, why, odd
 
 
-# ── features5: moments «вслушайся», traits ───────────────────────────────────
+# ── moments: the turns of the whole mix, traits ─────────────────────────────
 
-
-def comes_in(name: str) -> str:
-    """Russian verb agreement: «вступает гитара», «вступают струнные»."""
-    plural = name.endswith(("ые", "ы", "и")) or " и " in name
-    return "вступают" if plural else "вступает"
+# v3 (the owner, 2026-12-26: «зачастую бесполезные … понять не можешь, что там вылезло»): no
+# instrument entries any more. A stem lane starts where the separation leaks or a part played
+# since the intro crosses its gate (Karma Police: «вступает пианино» at 1:24, it plays from 0:00).
+# What stays is what is heard without being told: the beat cuts out, or lands, and the loudness
+# of the whole mix turns with it. Most songs have none, and that is the right answer.
+MOMENT_KINDS = ("beat_first", "beat_lands", "beat_cuts")
+# the mix, 8 s after against 8 s before. At 5 dB a tenth of 76 marks checked on the files moved it
+# by under 3 dB, all of them 5.1-6.6 here
+TURN_DB = 6.5
+GAP_S, HELD_S = 6.0, 12.0  # no drums for this long; the beat holds this long after
+FIRST_S = 15.0  # a beat that is there sooner is just the start of the song,
+EARLY_S, EARLY_DB = 30.0, 9.0  # and one before 0:30 must really land
 
 
 def moment_ru(m: dict[str, Any]) -> str:
-    """The prototype's sentence for a moment (the read API renders the same from the keys)."""
-    k = m["kind"]
-    if k == "part_in":
-        nm = m.get("name")
-        return f"{m['side']} {comes_in(nm)} {nm}" if nm else f"{m['side']} вступает новая партия"
-    if k == "keys_in":
-        return f"{m['side']} вступают клавишные"
-    if k == "beat_out":
-        left = m.get("left") or []
-        stay = (
-            ""
-            if not left
-            else f", остаются {' и '.join(left)}"
-            if len(left) > 1
-            else f", остаётся {left[0]}"
-        )
-        return "бит пропадает" + stay
-    if k == "beat_back":
+    """The sentence of a moment (the read API renders the same from the keys)."""
+    if m["kind"] == "beat_first":
+        return "вступает бит"
+    if m["kind"] == "beat_lands":
         return "бит возвращается"
-    if k == "bass_in":
-        return "вступает бас"
-    if k == "bass_back":
-        return "бас возвращается"
-    if k == "build":
-        return f"нарастание к припеву ({mmss(m['to'])})"
-    if k == "voice_echo":
-        return f"{m['label']}: голос уходит в эхо"
-    if k == "colour_in":
-        return f"{comes_in(m['name'])} {m['name']}"
-    if k == "odd_sound":
-        return f"необычный звук: {m['name']}"
-    raise ValueError(k)
+    if m["kind"] == "beat_cuts":
+        return "бит обрывается" + (", остаётся один голос" if m.get("left") == ["voice"] else "")
+    raise ValueError(m["kind"])
+
+
+def _runs(x: np.ndarray) -> list[tuple[int, int]]:
+    e = np.flatnonzero(np.diff(np.r_[0, x.astype(int), 0]))
+    return [(int(a), int(b)) for a, b in zip(e[::2], e[1::2], strict=True)]
 
 
 def moments(
-    o: dict[str, Any],
-    lanes: dict[str, Any],
-    dur: float,
-    odd: list[dict[str, Any]],
-    orch: list[dict[str, Any]],
-    wt: WindowTags,
-    drums_db: np.ndarray | None,
-    vocal_samples: bool,
+    o: dict[str, Any], lanes: dict[str, Any], drums_db: np.ndarray | None
 ) -> list[dict[str, Any]]:
-    """Only events with clear evidence in the sound, each once: a riff is one entry, not ten."""
-    out: list[dict[str, Any]] = []
-    stems = {s["stem"]: s for s in o["stems"]}
-
-    # a rare part (plays under half the song) comes in: its first entry, again only after 45+ s away
-    for s in MELODIC:
-        segs = _clean(lanes.get(s, []))
-        cover = sum(b - a for a, b in segs) / dur
-        if not segs or cover >= 0.5:
-            continue
-        pan = stems.get(s, {}).get("pan", 0.0)
-        last_end, n = -99.0, 0
-        for a, b in segs:
-            if a > 3 and a - last_end >= 45 and n < 2:
-                nm = wt.name_at(s, a, o["names"], vocal_samples)
-                out.append(dict(t=a, kind="part_in", stem=s, side=side(pan), name=nm, prio=1))
-                n += 1
-            last_end = b
-    # keys that SW put on another stem (Exits 1:05): the keys tags rise from under 0.1 for 20 s
-    # to 0.3+ on two windows in a row; once per song
-    hosts = [s for s in MELODIC if s in wt.z and "keys" in wt.z[s]]
-    if hosts:
-        ev = np.max([wt.z[s]["keys"] for s in hosts], 0)
-        for i in range(8, len(ev) - 1):
-            if (
-                ev[i] >= 0.3
-                and ev[i + 1] >= 0.2
-                and ev[i - 8 : i].max() < 0.1
-                and wt.starts[i] > 10
-            ):
-                host = max(MELODIC, key=lambda s: float(wt.z[s]["keys"][i]) if s in hosts else 0)
-                out.append(
-                    dict(
-                        t=float(wt.starts[i]) + 5.0,
-                        kind="keys_in",
-                        stem=host,
-                        side=side(stems.get(host, {}).get("pan", 0.0)),
-                        prio=1,
-                    )
-                )
-                break
-    # the beat drops out (after 15+ s of beat) for 6+ s and comes back: two at most
-    drums = _clean([seg for s in DRUM_LANES for seg in lanes.get(s, [])], gap=2.0, min_len=2.0)
-    drops = 0
-    for (a1, b1), (a2, _) in itertools.pairwise(drums):
-        # the drums stem itself must fall 15+ dB in the gap: DrumSep lanes flicker on busy
-        # outros (Exits 5:30-5:44 kept the beat at -18 dB; its real drop at 3:56 is -54 dB)
-        if drums_db is not None and drops < 2:
-            gap = drums_db[int(b1 * 2) + 1 : int(a2 * 2)]
-            before = drums_db[max(0, int((b1 - 15) * 2)) : int(b1 * 2)]
-            if len(gap) and len(before) and np.median(gap) > np.median(before) - 15:
-                continue
-        if drops < 2 and a2 - b1 >= 6 and b1 - a1 >= 15 and b1 > 10 and a2 < dur - 10:
-            left = [
-                n
-                for n, st in (("голос", "vocals"), ("бас", "bass"))
-                if any(x <= b1 + 1 and y >= a2 - 1 for x, y in _clean(lanes.get(st, [])))
-            ]
-            out.append(dict(t=b1, kind="beat_out", left=left, prio=2))
-            out.append(dict(t=a2, kind="beat_back", prio=1))
-            drops += 1
-    # the bass comes in late, or back after 10+ s away (after 15+ s of playing); two at most
-    bsegs = _clean(lanes.get("bass", []))
-    if bsegs and 6 < bsegs[0][0] < dur - 20:
-        out.append(dict(t=bsegs[0][0], kind="bass_in", prio=1))
-    back = 0
-    for (a1, b1), (a2, _) in itertools.pairwise(bsegs):
-        if back < 2 and a2 - b1 >= 10 and b1 - a1 >= 15 and a2 < dur - 15:
-            out.append(dict(t=a2, kind="bass_back", prio=2))
-            back += 1
-    # build-up: loudness climbs 6+ dB over 4-12 s straight into a chorus
+    """The strongest turn of each kind, in time order; of a cut and the landing that ends it,
+    only the stronger one."""
+    if drums_db is None:
+        return []
+    fps = 2
     loud = np.array(o["loud"], float)
-    for s in o["sections"]:
-        if s["kind"] != "chorus" or s["start"] < 8:
-            continue
-        i = int(s["start"] * 2)
-        for span in (8, 16, 24):
-            if i - span >= 0 and i < len(loud):
-                seg = loud[i - span : i + 1]
-                if seg[-3:].mean() - seg[:3].mean() >= 6 and np.all(
-                    np.diff(np.convolve(seg, np.ones(3) / 3, "valid")) > -1.5
-                ):
-                    out.append(dict(t=s["start"] - span / 2, kind="build", to=s["start"], prio=1))
-                    break
-    # the voice goes into a big echo in a section where it was dry before
-    ps = o["per_section"]
-    for a, b in itertools.pairwise(ps):
-        if (
-            b.get("wet") is not None
-            and a.get("wet") is not None
-            and b["wet"] >= 0.6
-            and a["wet"] <= 0.35
-        ):
-            sec = next((s for s in o["sections"] if s["label"] == b["label"]), None)
-            if sec and sec["end"] - sec["start"] >= 8:
-                out.append(dict(t=sec["start"], kind="voice_echo", label=b["label"], prio=2))
-    # orchestral colours heard on the full mix in places (Frozen's strings have no stem)
-    for h in orch:
-        out.append(dict(t=h["t"], kind="colour_in", name=h["ru"], prio=1))
-    for h in odd[:2]:
-        out.append(dict(t=h["t"], kind="odd_sound", cls=h["cls"], name=h["ru"], prio=1))
+    n = min(len(loud), len(drums_db))
+    loud, drums = loud[:n], drums_db[:n].astype(float)
+    if n < 60 * fps:
+        return []
+    ref = float(np.percentile(drums, 90))
+    on = drums > ref - 15
+    for a, b in _runs(~on):  # a pause under 2 s is not a gap
+        if b - a < 2 * fps:
+            on[a:b] = True
+    for a, b in _runs(on):  # a fill under 3 s is not a beat
+        if b - a < 3 * fps:
+            on[a:b] = False
+    beat = _runs(on)
+    if not beat:
+        return []
 
-    out.sort(key=lambda m: (m["t"], m["prio"]))
+    def level(db: np.ndarray, a: int, b: int) -> float:
+        return float(10 * np.log10(np.mean(10 ** (db[max(0, a) : min(n, b)] / 10)) + 1e-12))
+
+    w, held = 8 * fps, int(HELD_S * fps)
+    out: list[dict[str, Any]] = []
+    prev = (0, 0)
+    for gap, (start, end) in enumerate(beat):
+        a, b = prev[1], start
+        # quiet drums are still a beat: in a gap they must be gone
+        if b - a >= GAP_S * fps and np.median(drums[a:b]) <= ref - 24:
+            if a > 0 and a - prev[0] >= held and n - a > 30 * fps:
+                fall = level(loud, a - w, a) - level(loud, a + 1, min(b, a + 1 + w))
+                if fall >= TURN_DB:
+                    mask = {s: _lane_mask(segs, n / fps)[a:b].mean() for s, segs in lanes.items()}
+                    alone = mask.get("vocals", 0) >= 0.6 and all(
+                        mask.get(s, 0) < 0.2 for s in ("bass", *MELODIC)
+                    )
+                    out.append(
+                        dict(t=a / fps, kind="beat_cuts", db=fall, gap=gap)
+                        | (dict(left=["voice"]) if alone else {})
+                    )
+            if b >= FIRST_S * fps and end - start >= held:
+                rise = level(loud, b, b + w) - level(loud, max(a, b - w), b)
+                if rise >= (EARLY_DB if not a and b < EARLY_S * fps else TURN_DB):
+                    kind = "beat_lands" if a else "beat_first"
+                    out.append(dict(t=b / fps, kind=kind, db=rise, gap=gap))
+        prev = (start, end)
+
     kept: list[dict[str, Any]] = []
-    for m in out:
-        if kept and m["t"] - kept[-1]["t"] < 12:
-            if m["prio"] < kept[-1]["prio"]:
-                kept[-1] = m
-            continue
-        kept.append(m)
+    seen: set[str] = set()
+    for m in sorted(out, key=lambda m: -m["db"]):
+        # a weaker repeat never takes the place of a strongest one left out for its gap
+        if m["kind"] not in seen and all(m["gap"] != k["gap"] for k in kept):
+            kept.append(m)
+        seen.add(m["kind"])
+    kept.sort(key=lambda m: m["t"])
     for m in kept:
         sec = next((s for s in o["sections"] if s["start"] <= m["t"] < s["end"]), None)
-        m["section"] = sec["label"] if sec else ""
         m["section_i"] = o["sections"].index(sec) if sec else None
-        m["t"] = round(float(m["t"]), 1)
-        m.pop("prio")
-    return kept[:8]
+        m["t"], m["db"] = round(float(m["t"]), 1), round(m["db"], 1)
+        m.pop("gap")
+    return kept
 
 
 def traits(
@@ -1102,7 +999,7 @@ def features(measures: dict[str, Any], g: Genius) -> dict[str, Any]:
     te, te_f, te_raw, mean_layers = technicality(o, extra, lanes, dur, g)
     un, un_f, un_why, odd = unusualness(o, extra, mean_layers, lanes, dur, g)
     ddb = _f32(extra["drums_db"]) if extra.get("drums_db") else None
-    moms = moments(o, lanes, dur, odd, orch, wt, ddb, vocal_samples)
+    moms = moments(o, lanes, ddb)
     return dict(
         dur=dur,
         tempo=o["tempo"],
@@ -1327,41 +1224,6 @@ def _sections(secs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def _moment(m: dict[str, Any]) -> dict[str, Any]:
-    """A moment with its words as keys; `moment_ru` of it renders the prototype's sentence."""
-    out: dict[str, Any] = dict(t=m["t"], kind=m["kind"], section_i=m["section_i"])
-    if "side" in m:
-        out["side"] = W.key("sides", m["side"])
-    if m.get("stem"):
-        out["stem"] = m["stem"]
-    if m["kind"] in ("part_in", "colour_in") and m.get("name"):
-        out["name"] = W.name_keys(m["name"])[0]
-    if m["kind"] == "odd_sound":
-        out["cls"] = m["cls"]
-    if m["kind"] == "beat_out":
-        out["left"] = ["voice" if x == "голос" else "bass" for x in m["left"]]
-    if m["kind"] == "build":
-        out["to"] = m["to"]
-    return out
-
-
-def moment_text(m: dict[str, Any], sections: list[dict[str, Any]]) -> str:
-    """A stored moment back to its sentence (the read API's ru label)."""
-    ru = dict(m)
-    if "side" in m:
-        ru["side"] = W.SIDES[m["side"]]
-    if "name" in m:
-        ru["name"] = W.NAMES[m["name"]]
-    if m["kind"] == "odd_sound":
-        ru["name"] = ODD_RU.get(m["cls"], m["cls"])
-    if m["kind"] == "beat_out":
-        ru["left"] = ["голос" if x == "voice" else "бас" for x in m["left"]]
-    if m["kind"] == "voice_echo":
-        s = sections[m["section_i"]]
-        ru["label"] = W.section_label(s["kind"], s["n"], s["last"])
-    return moment_ru(ru)
-
-
 def _traits(f: dict[str, Any]) -> list[str]:
     out = []
     for t in f["traits"]:
@@ -1482,7 +1344,7 @@ def profile(f: dict[str, Any], measures: dict[str, Any]) -> dict[str, Any]:
         traits=_traits(f),
         feat=[round(float(vals.get(n, 0.0)), 4) for n in FEAT_NAMES],
         sections=_sections(f["sections"]),
-        moments=[_moment(m) for m in f["moments"]],
+        moments=f["moments"],
     )
 
 

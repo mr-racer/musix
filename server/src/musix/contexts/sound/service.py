@@ -50,7 +50,7 @@ def _render(p: Any, signature: str | None) -> S.TrackSound:
             S.SoundMoment(
                 t=m["t"],
                 kind=m["kind"],
-                label=D.moment_text(m, secs),
+                label=D.moment_ru(m),
                 section=W.section_label(
                     **{k: secs[m["section_i"]][k] for k in ("kind", "n", "last")}
                 )
@@ -58,6 +58,7 @@ def _render(p: Any, signature: str | None) -> S.TrackSound:
                 else "",
             )
             for m in p.moments
+            if m["kind"] in D.MOMENT_KINDS  # a row not re-derived yet holds the old kinds
         ],
         stems=[
             S.StemPlace(
