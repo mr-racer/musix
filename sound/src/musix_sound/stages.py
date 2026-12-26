@@ -65,10 +65,11 @@ KEEP = [
 # peak VRAM of the whole process per stage, CUDA context included (nvidia-smi over a 3-track GPU
 # batch, 2026-10-24; the 2026-10-17/18 figures counted tensors only and were ~2/3 of this)
 PEAK_MB = {"sep": 2400, "drums": 1350, "dereverb": 3150, "beats": 1000, "tags": 750, "struct": 7500}
-# what the NVML check before each load wants free: the peak + 512 MB, except SongFormer, whose
-# 240 s window peaks at 7.5 GB of the ~7.8 GB a lent card leaves; it starts on 6 GB and its OOM
-# fallback narrows the window. Either way a card ml still holds (~2 GB free) is refused.
-START_MB = {k: v + 512 for k, v in PEAK_MB.items()} | {"struct": 6000}
+# what the NVML check wants free: the peak + 512 MB, except SongFormer, whose 240 s window peaks
+# at 7.5 GB; its OOM fallback narrows the window. It asked for 6 GB until the LLM grew and a lent
+# card left 5.3 (2026-12-26: nine songs were refused at this last stage, their GPU work thrown
+# away). A card ml still holds (~2 GB free) is refused either way, and before any work: batch.py.
+START_MB = {k: v + 512 for k, v in PEAK_MB.items()} | {"struct": 4500}
 ORDER = ("sep", "drums", "dereverb", "beats", "tags", "struct")
 
 

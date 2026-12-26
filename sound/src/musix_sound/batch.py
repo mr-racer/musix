@@ -171,6 +171,14 @@ class Runner:
         def on_item(stage: str, it: Item, s: float) -> None:
             b.gpu_ms[it.id] = b.gpu_ms.get(it.id, 0) + int(1000 * s)
 
+        # a card too full for the hungriest stage is refused now, not after minutes of the others
+        need = max(ORDER, key=lambda x: START_MB[x])
+        free = G.gpu_free_mb()
+        if self.device == "cuda" and free is not None and free < START_MB[need]:
+            for it in items:
+                b.fail(it.id, f"vram: {free} MB free, {need} needs {START_MB[need]}", True)
+            return []
+
         st = Stages(self.models, self.scratch, self.device, lambda: self.guard.wait("gpu"), on_item, on_fail)
         for stage in ORDER:
             todo = [it for it in items if it.id not in dead]

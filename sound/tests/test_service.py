@@ -55,3 +55,16 @@ def test_one_batch_at_a_time_and_paths_stay_in_the_media_roots() -> None:
     assert [d["id"] for d in v["done"]] == ["0a1b"]
     assert c.get(f"/v1/batches/{bid}", params={"since": 1}).json()["done"] == []
     assert c.get("/v1/batches/nope").status_code == 404
+
+
+def test_a_full_card_is_refused_before_any_work(tmp_path, monkeypatch) -> None:
+    """2026-12-26: separation ran for eight minutes, then the last stage had no room."""
+    from musix_sound import batch as B
+
+    monkeypatch.setattr(B.G, "nvml_ok", lambda: True)
+    monkeypatch.setattr(B.G, "gpu_free_mb", lambda: 4000)
+    monkeypatch.setattr(B, "Stages", lambda *a, **k: (_ for _ in ()).throw(AssertionError("work started")))
+    r = B.Runner(str(tmp_path), str(tmp_path / "s"), str(tmp_path / "e"), "cuda")
+    b = B.Batch([B.BatchItem(id="a", path="/a.flac")])
+    assert r._gpu_phase(b) == []
+    assert b.failed[0]["retryable"] and b.failed[0]["error"].startswith("vram: 4000 MB free, struct")
