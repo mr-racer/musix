@@ -50,7 +50,8 @@ Gone from v1's home: the taste anchors (their stack is a component now, `compone
   below slide down. Inside: what to play, one of four on a track with a springing thumb
   (the groove clips its overshoot, so from one end to the other it bumps the wall, never
   leaves the groove; the same for the search switch);
-  the sound, two switches. Saved to the server and remembered on the device.
+  the sound, two switches. Saved to the account and read from its synced
+  settings, so every device shows the same choice.
 - **Вайбики**: piles of three covers; the pile spreads under the pointer. A click plays
   the vibe; its top cover flies into the mini player's cover.
 - **Search** (`ui/QuickSearch.tsx`): the switch «Библиотека / ИИ» in the field; the

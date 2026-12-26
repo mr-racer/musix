@@ -224,6 +224,8 @@ class HomeViewModel @Inject constructor(
             tune.update { if (it.shown != fam to sound) it else if (ok) it.copy(saved = true) else it.copy(shown = null, error = "Не сохранилось — нет связи с сервером") }
             if (!ok) return@launch
             kotlinx.coroutines.delay(600)
+            // the mirror has it by now: let go, so a change made on another device shows here
+            tune.update { if (it.shown == fam to sound) it.copy(shown = null) else it }
             val s = player.state.value
             if (s.mode == QueueMode.STREAM && s.trackId != null) player.startStream()
         }
