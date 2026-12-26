@@ -35,16 +35,19 @@ STRING_ROLES = (
     "Conductor",
     "Cello Arranger",
 )
-BRASS_ROLES = (
-    "Trumpet",
-    "Trombone",
-    "French Horn",
-    "Brass",
-    "Horns Arranger",
-    "Saxophone",
-    "Woodwind",
-    "Flute",
+# the wind players by name: «трубы, валторны» was said of every sax (The Working Hour, 2026-12-26)
+WINDS_RU = (
+    ("sax", "саксофон"),
+    ("trumpet", "труба"),
+    ("trombone", "тромбон"),
+    ("french horn", "валторна"),
+    ("tuba", "туба"),
+    ("flugelhorn", "флюгельгорн"),
+    ("flute", "флейта"),
+    ("clarinet", "кларнет"),
+    ("oboe", "гобой"),
 )
+WIND_ROLES = re.compile(r"brass|horn|woodwind|" + "|".join(k for k, _ in WINDS_RU))
 CROWD = re.compile(r"толпа|крики толпы|аплодисменты")
 GENRE_WORDS = {
     "хип-хоп": {"rap", "hip-hop", "hip", "trap"},
@@ -203,12 +206,16 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
                 txt + (rare(("хип-хоп", "рок")) if arr else ""),
             )
         )
-    if any(cp.get(r) for r in BRASS_ROLES):
+    winds = [r.lower() for r, v in cp.items() if v and WIND_ROLES.search(r.lower())]
+    if winds:
+        named = [ru for k, ru in WINDS_RU if any(k in r for r in winds)]
         out.append(
             (
                 8 if gen in ("хип-хоп", "рок") else 6,
                 "состав записи",
-                "живые духовые (трубы, валторны)" + rare(("хип-хоп", "рок")),
+                "живые духовые"
+                + (f": {', '.join(named)}" if named else "")
+                + rare(("хип-хоп", "рок")),
             )
         )
     backing = {n for r in ("Additional Vocals", "Background Vocals") for n in (cp.get(r) or [])}

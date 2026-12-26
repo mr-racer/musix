@@ -68,3 +68,27 @@ def test_a_full_card_is_refused_before_any_work(tmp_path, monkeypatch) -> None:
     b = B.Batch([B.BatchItem(id="a", path="/a.flac")])
     assert r._gpu_phase(b) == []
     assert b.failed[0]["retryable"] and b.failed[0]["error"].startswith("vram: 4000 MB free, struct")
+
+
+def _threads() -> int:
+    import numpy as np
+
+    np.ones((600, 600)) @ np.ones((600, 600))
+    with open("/proc/self/status") as f:
+        return next(int(ln.split()[1]) for ln in f if ln.startswith("Threads:"))
+
+
+def test_a_measuring_worker_has_one_thread(monkeypatch, tmp_path) -> None:
+    """Four workers with a BLAS pool each spent their time spinning (2026-12-26)."""
+    import multiprocessing
+    import os
+    from concurrent.futures import ProcessPoolExecutor
+
+    from musix_sound import batch as B
+
+    monkeypatch.setenv("NUMBA_CACHE_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+    ctx = multiprocessing.get_context("spawn")
+    with B._one_thread(), ProcessPoolExecutor(1, mp_context=ctx, initializer=B._pool_init) as ex:
+        assert ex.submit(_threads).result() == 1
+    assert "OPENBLAS_NUM_THREADS" not in os.environ

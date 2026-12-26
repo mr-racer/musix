@@ -6,6 +6,7 @@ the owner's one-off export for items flagged `keep_stems` (§6.6)."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import logging
 import multiprocessing
 import os
@@ -13,6 +14,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -98,11 +100,30 @@ def _numba_slot() -> None:
     os.environ["NUMBA_CACHE_DIR"] = os.path.join(base, f"pid{os.getpid()}")  # >64 workers
 
 
+ONE_THREAD = {v: "1" for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")}
+
+
+@contextlib.contextmanager
+def _one_thread() -> Iterator[None]:
+    """The environment a spawned worker starts with: one BLAS thread each (the pool is the
+    parallelism). Set in the parent: numpy reads it when it loads, and a worker loads numpy with
+    this very module, before its initializer runs. Until 2026-12-26 the initializer set it, too
+    late, and four workers spun 12 threads each."""
+    was = {v: os.environ.get(v) for v in ONE_THREAD}
+    os.environ.update(ONE_THREAD)
+    try:
+        yield
+    finally:
+        for v, x in was.items():
+            if x is None:
+                os.environ.pop(v, None)
+            else:
+                os.environ[v] = x
+
+
 def _pool_init() -> None:
-    """A spawned worker: one BLAS thread each (the pool is the parallelism), lowest priority,
-    its own numba cache (set before numba is first imported: measure is imported lazily)."""
-    for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
-        os.environ[v] = "1"
+    """A spawned worker: lowest priority, its own numba cache (set before numba is first
+    imported: measure is imported lazily)."""
     _numba_slot()
     os.nice(19)
 
@@ -214,7 +235,7 @@ class Runner:
         cap = int(os.environ.get("SOUND_CPU_WORKERS", "4"))
         workers = max(1, min(cap, (os.cpu_count() or 4) - 2))
         ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(workers, mp_context=ctx, initializer=_pool_init) as ex:
+        with _one_thread(), ProcessPoolExecutor(workers, mp_context=ctx, initializer=_pool_init) as ex:
             futs: dict[Future[Any], Item] = {}
             for it in items:
                 self.guard.wait("cpu")
