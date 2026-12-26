@@ -8,7 +8,7 @@ import { BRAND_BLOBS, dusty } from "../lib/color";
 import { hoursMinutes, hoursMinutesWide, num, plural } from "../lib/format";
 import { image } from "../lib/images";
 import { useLive } from "../lib/live";
-import { readSettings } from "../api/settings";
+import { readSettings, setWave, type Wave } from "../api/settings";
 import { fromTrack, player, usePlayer } from "../player/engine";
 import { flyToMini } from "../player/MiniPlayer";
 import { PlaybackError } from "../player/PlaybackError";
@@ -245,17 +245,18 @@ function Vibe({ vibe }: { vibe: Schemas["VibeOut"] }) {
 
 /** «Настроить волну» opens in place under the caption; the rows below slide down with it.
  *  Inside: what to play, one of four on a track with a springing thumb; the sound, two
- *  switches. The choice is sent to the server and recolours nothing here: the orb's drops
+ *  switches. The choice belongs to the account (the synced settings), so every device shows
+ *  the same one; a tap shows at once and holds until its save lands. It recolours nothing here: the orb's drops
  *  answer to the sound setting's pace. */
-const KEY = "mx-wave-settings";
+const PLAIN: Wave = { familiarity: "mix", sound: null };
 function WaveSettings({ onPace }: { onPace: (p: number) => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const seg = useRef<HTMLDivElement>(null);
   const presets = useQuery({ queryKey: ["presets"], queryFn: () => ok(api.GET("/api/v2/stream/presets")), staleTime: Infinity }).data ?? [];
-  const [sel, setSel] = useState<{ familiarity: string; sound: string | null }>(() => {
-    try { return JSON.parse(localStorage.getItem(KEY) ?? "") as { familiarity: string; sound: string | null }; } catch { return { familiarity: "mix", sound: null }; }
-  });
+  const saved = useLive(readSettings, [], undefined)?.stream;
+  const [tapped, setTapped] = useState<Wave | null>(null);
+  const sel = tapped ?? { ...PLAIN, ...saved };
   useEffect(() => { onPace(sel.sound === "calm" ? 0.7 : sel.sound === "energetic" ? 1.5 : 1); }, [sel.sound, onPace]);
   const fam = presets.filter((p) => p.row === "familiarity"), snd = presets.filter((p) => p.row === "sound");
 
@@ -269,9 +270,16 @@ function WaveSettings({ onPace }: { onPace: (p: number) => void }) {
 
   async function pick(p: Schemas["PresetOut"]) {
     const next = p.row === "sound" ? { ...sel, sound: sel.sound === p.id ? null : p.id } : { ...sel, familiarity: p.id };
-    setSel(next);
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* a private window: the choice lives for the session */ }
-    await ok(api.PUT("/api/v2/stream/settings", { body: next }));
+    const release = () => setTapped((t) => (t === next ? null : t));
+    setTapped(next);
+    try {
+      await setWave(next);
+    } catch {
+      release();
+      toast("Не сохранилось — нет связи с сервером");
+      return;
+    }
+    setTimeout(release, 600); // the mirror's live query has caught up by then
     if (usePlayer.getState().mode === "stream" && usePlayer.getState().index >= 0) void player.startStream();
   }
   function toggle() {

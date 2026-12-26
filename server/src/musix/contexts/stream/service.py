@@ -89,6 +89,7 @@ async def next_chunk(
     rng = rng or np.random.default_rng()
     now = dt.datetime.now(dt.UTC)
     async with c.sm() as s:
+        session_id = await state.wave_session(s, c.account_id, session_id, now)
         snap = await state.load(s, c.account_id, session_id, now, tz_offset_min)
         cat = await presets(s)
         shares, band, fam, sound = _shares(snap.settings, cat)
@@ -327,9 +328,7 @@ async def put_settings(
         raise Invalid("unknown familiarity preset")
     if body.sound is not None and (body.sound not in cat or cat[body.sound]["row"] != "sound"):
         raise Invalid("unknown sound preset")
-    value = await identity.get_settings(s, account)
-    value["stream"] = body.model_dump(mode="json")
-    await identity.put_settings(s, account, value)
+    await identity.put_stream_settings(s, account, body.model_dump(mode="json"))
     return body
 
 
@@ -343,13 +342,14 @@ async def feedback(s: AsyncSession, account: uuid.UUID, body: S.FeedbackIn) -> N
     ).first()
     if row is None:
         raise NotFound("track")
+    session_id = await state.wave_session(s, account, body.session_id, dt.datetime.now(dt.UTC))
     await s.execute(
         sa.text("""
         INSERT INTO stream_feedback (account_id, session_id, kind, artist_id, genre)
         VALUES (:a, :s, :k, :ar, :g)"""),
         {
             "a": account,
-            "s": body.session_id,
+            "s": session_id,
             "k": body.kind,
             "ar": row.primary_artist_id,
             "g": row.genre or "Other",

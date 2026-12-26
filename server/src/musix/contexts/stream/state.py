@@ -3,8 +3,9 @@
 - the account's totals and genre counts (account_genre_stats — a few dozen rows);
 - the current listening session: the last ≤ 50 listens, cut at the 30-min gap
   (musix.recsys.session), each weighted by musix.recsys.outcome with its «огонёк»;
-- this client session's served log (stream_decisions): the preset window, the queue the
-  listener has not heard yet, the genres already travelled to;
+- the account's «Поток» session, shared by its devices (`wave_session`), and its served
+  log (stream_decisions): the preset window, the queue the listener has not heard yet, the
+  genres already travelled to;
 - today's heard and served tracks (no same-day repeats, spec §6);
 - the profile, the genre centroids, the «Меньше такого» of this session;
 - per candidate (one query): track / artist stats, signals, sound axes, «Поток» serves;
@@ -80,6 +81,27 @@ class CandRow:
 
 async def _rows(s: AsyncSession, sql: str, **params: Any) -> list[Any]:
     return list((await s.execute(sa.text(sql), params)).all())
+
+
+async def wave_session(
+    s: AsyncSession, account: uuid.UUID, client_session: str, now: dt.datetime
+) -> str:
+    """The account's «Поток» session: one for all its devices. A device counts its own
+    session id, so the phone and the web each had their own knob positions, compass and
+    «Меньше такого». While the account's latest «Поток» session is alive (served, or anything
+    heard, within the 30-min gap) every device continues it; after that the asking device's
+    id starts the next one."""
+    r = (
+        await s.execute(
+            sa.text("""
+        SELECT d.session_id, greatest(d.served_at,
+               (SELECT max(e.started_at) FROM listen_events e WHERE e.account_id = :a)) AS at
+        FROM stream_decisions d WHERE d.account_id = :a AND d.served_at > :since
+        ORDER BY d.served_at DESC, d.id DESC LIMIT 1"""),
+            {"a": account, "since": now - dt.timedelta(days=1)},
+        )
+    ).first()
+    return str(r.session_id) if r is not None and now - r.at <= GAP else client_session
 
 
 async def load(

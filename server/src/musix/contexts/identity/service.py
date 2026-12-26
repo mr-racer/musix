@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import re
 import secrets as pysecrets
 import uuid
 from typing import Any
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from musix.contexts.identity import pow as pow_guard
@@ -357,16 +357,47 @@ async def get_settings(s: AsyncSession, account_id: uuid.UUID) -> dict[str, Any]
 async def put_settings(
     s: AsyncSession, account_id: uuid.UUID, value: dict[str, Any]
 ) -> dict[str, Any]:
-    await s.execute(
-        pg_insert(account_settings)
-        .values(account_id=account_id, value=value, updated_at=now())
-        .on_conflict_do_update(
-            index_elements=["account_id"], set_={"value": value, "updated_at": now()}
-        )
+    """Replaces the account's settings, all but `stream`: a client sends back the whole value
+    it last saw, and an old copy must not undo the wave tuned on another device. The wave
+    has its own write, `put_stream_settings`."""
+    rest = {k: v for k, v in value.items() if k != "stream"}
+    return await _write_settings(
+        s,
+        account_id,
+        """
+        INSERT INTO account_settings AS a (account_id, value, updated_at)
+        VALUES (:a, CAST(:v AS jsonb), now())
+        ON CONFLICT (account_id) DO UPDATE SET updated_at = now(), value = excluded.value ||
+            CASE WHEN a.value ? 'stream' THEN jsonb_build_object('stream', a.value -> 'stream')
+                 ELSE '{}'::jsonb END
+        RETURNING value""",
+        rest,
     )
+
+
+async def put_stream_settings(
+    s: AsyncSession, account_id: uuid.UUID, stream: dict[str, Any]
+) -> dict[str, Any]:
+    """Writes `stream` alone, in one statement: the other settings stay as they are."""
+    return await _write_settings(
+        s,
+        account_id,
+        """
+        INSERT INTO account_settings AS a (account_id, value, updated_at)
+        VALUES (:a, CAST(:v AS jsonb), now())
+        ON CONFLICT (account_id) DO UPDATE SET updated_at = now(), value = a.value || excluded.value
+        RETURNING value""",
+        {"stream": stream},
+    )
+
+
+async def _write_settings(
+    s: AsyncSession, account_id: uuid.UUID, sql: str, value: dict[str, Any]
+) -> dict[str, Any]:
+    out = await s.scalar(sa.text(sql), {"a": account_id, "v": json.dumps(value)})
     await record_change(s, account_id, "settings", account_id)
     await s.commit()
-    return value
+    return dict(out or {})
 
 
 def require_owner(role: str) -> None:
