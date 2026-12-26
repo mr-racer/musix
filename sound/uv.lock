@@ -607,6 +607,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "scipy" },
 ]
 models = [
     { name = "audio-separator", extra = ["cpu"] },
@@ -647,6 +648,7 @@ dev = [
     { name = "mypy", specifier = ">=2.3,<2.4" },
     { name = "pytest", specifier = ">=9.1,<10" },
     { name = "ruff", specifier = "==0.16.9" },
+    { name = "scipy", specifier = "==1.17.1" },
 ]
 models = [
     { name = "audio-separator", extras = ["cpu"], specifier = "==0.47.0" },

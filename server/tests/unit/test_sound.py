@@ -106,6 +106,7 @@ def _w(**kw: object) -> World:
         (_w(uploads=3), ["to_sound"]),
         (_w(uploads=3, ingest_busy=True), []),  # the upload's CPU work first
         (_w(uploads=3, sound_up=False), []),
+        (_w(uploads=3, vram_short=True), []),  # the card was full: ml-sound rests half an hour
         (_w(backfill=500, gpu_waiting=2), []),  # new songs' text vectors first
         (_w(backfill=500, gpu_waiting=2, ml_gpu=None), ["to_sound"]),  # ml off: they'd wait forever
         (_w(ml_gpu="lent"), ["acquire_ml"]),  # a swap back died halfway

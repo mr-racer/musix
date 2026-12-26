@@ -26,6 +26,7 @@ class World:
     backfill: int  # pending backfill rows whose file is ready
     ingest_busy: bool  # media / ml queue jobs running: an upload's CPU work isn't done
     gpu_waiting: int  # jobs waiting on queue gpu (text vectors that need ml)
+    vram_short: bool = False  # the last lease ended on a full card, under VRAM_BACKOFF ago
 
 
 def decide(w: World) -> list[Action]:
@@ -35,7 +36,7 @@ def decide(w: World) -> list[Action]:
         if w.ml_gpu == "lent":  # a swap back died halfway
             return ["acquire_ml"]
         work = w.uploads > 0 or (w.backfill > 0 and not gpu_wait)
-        if work and w.sound_up and not w.ingest_busy:
+        if work and w.sound_up and not w.ingest_busy and not w.vram_short:
             return ["to_sound"]
         return []
     acts: list[Action] = []

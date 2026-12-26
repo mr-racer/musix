@@ -55,6 +55,12 @@ const ROOM: Record<string, number> = { dry: 1.15, little: 1.7, noticeable: 2.5, 
 export const ROOM_WORD: Record<string, string> = { dry: "близко к уху", little: "небольшая комната", noticeable: "просторная комната", hall: "зал" };
 
 const GATE = -38; // dB under the loudest stem frame: below it, silence or another part's bleed
+/** The level is plain energy, and the ear is keener up high: K-weighted, the cymbals of nine songs
+ *  sit 3–6 dB closer to the loudest part (2026-12-26), so their gate is that much lower. */
+const GATE_OF: Record<string, number> = { hats: -43 };
+/** A part's place follows its sound: at 420 ms a sound that alternates between the ears showed half
+ *  of its real swing (the median of 600 songs, 2026-12-26). */
+const PAN_MS = 70;
 const MIN_ON = 6; // s a part plays in the whole song to stand on the stage: 4–5 s blips were bleed
 const HOLD = 2.5, MERGE = 4; // s
 const FADE_IN = 0.35, FADE_OUT = 0.9; // s: up with the entry itself
@@ -80,17 +86,18 @@ const ease = (v: number) => { const x = Math.min(1, Math.max(0, v)); return x * 
  *  - an entry is a start after two seconds or more of silence: only it sends a ring across the
  *    floor (rings on every hit ran all the time, his word). */
 function life(st: Stage, i: number): Life | null {
+  const floor = GATE_OF[st.stems[i]!] ?? GATE;
   const n = st.stems.length, F = st.frames, fps = st.fps;
   const db = new Float32Array(F), over: number[] = [];
   let ps = 0, pn = 0;
   for (let f = 0; f < F; f++) {
     const o = (f * n + i) * 2, d = st.data[o]! / 2;
     db[f] = d;
-    if (d > GATE) { over.push(d); ps += st.data[o + 1]! / 100; pn++; }
+    if (d > floor) { over.push(d); ps += st.data[o + 1]! / 100; pn++; }
   }
   if (over.length < fps * MIN_ON) return null;
   over.sort((a, b) => a - b);
-  const loud = over[Math.floor(over.length * 0.9)]!, gate = Math.max(GATE, loud - 24);
+  const loud = over[Math.floor(over.length * 0.9)]!, gate = Math.max(floor, loud - 24);
   const segs: [number, number][] = [];
   for (let f = 0; f < F; f++) {
     if (db[f]! <= gate) continue;
@@ -386,7 +393,7 @@ export function StageScene({ trackId, s, active }: { trackId: string; s: TrackSo
         src.glow += (target - src.glow) * (1 - Math.exp(-dt / (target > src.glow ? 50 : 220)));
         const si = st.stems.indexOf(src.stem), o0 = (i0 * n + si) * 2, o1 = ((i0 + 1) * n + si) * 2;
         if (playing && (st.data[o0]! * (1 - k) + st.data[o1]! * k) / 2 > lf.gate) src.pan = (st.data[o0 + 1]! * (1 - k) + st.data[o1 + 1]! * k) / 100;
-        src.x += (src.pan - src.x) * (1 - Math.exp(-dt / 420));
+        src.x += (src.pan - src.x) * (1 - Math.exp(-dt / PAN_MS));
         // an entry after a pause passed under the playhead (not a seek over it): a ring
         if (playing && t > lastT && t - lastT < 0.5 && lf.entries.some((e) => e > lastT && e <= t)) ripples.push({ x: src.x, z: src.z, t0: now, k: 1, rgb: src.rgb });
         if (Math.abs(want - src.vis) > 0.002 || Math.abs(target - src.glow) > 0.004 || Math.abs(src.pan - src.x) > 0.004) moving = true;

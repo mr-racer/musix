@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from musix_sound import field
 from musix_sound.proto import analyse as A
 from musix_sound.proto import stage
 
@@ -29,7 +30,8 @@ STAGE_STEMS = ["vocals", "kick", "snare", "hats", "toms", "bass", "guitar", "pia
 STAGE_SRC = {"kick": ["dr_kick"], "snare": ["dr_snare"], "hats": ["dr_hh", "dr_crash", "dr_ride"], "toms": ["dr_toms"]}
 # v2: 808 tails moved from the kick into the bass, stage parts, voice tags on the melodic
 # stems, bass harmonics, stage-on segments and part entries inside a stem
-VERSION = 2  # sound_analysis.extractor_ver: bump when the measures change shape or meaning
+# v3: + the sound field (field.py); the stage stays for clients that do not know the field
+VERSION = 3  # sound_analysis.extractor_ver: bump when the measures change shape or meaning
 
 # calib.py FAM: family -> (tag classes, where they count)
 FAM = {
@@ -456,8 +458,8 @@ def _jsonable(x: Any) -> Any:
 
 def measure(
     mix_path: str, work: str, lrc: str | None = None, tagall: str | None = None
-) -> tuple[dict[str, Any], bytes]:
-    """→ (measures, gzip stage frames). `work` holds the GPU stages' outputs for this track;
+) -> tuple[dict[str, Any], bytes, bytes]:
+    """→ (measures, gzip stage frames, the packed sound field). `work` holds the GPU stages' outputs for this track;
     `tagall` the 527-class mix tags (default `work`/tagall.npz)."""
     b808 = move_808(work)
     an = A.analyse(mix_path, work, lrc)
@@ -490,4 +492,4 @@ def measure(
     frames = stage_frames(work, dur)
     extra["stage_on"] = stage_on(frames)
     extra["part_entries"] = part_entries(work, extra["stage_on"])
-    return dict(v=VERSION, an=_jsonable(an), extra=_jsonable(extra)), frames
+    return dict(v=VERSION, an=_jsonable(an), extra=_jsonable(extra)), frames, field.sound_field(work, dur)

@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { create } from "zustand";
 import { authed, type Schemas } from "../api/client";
+import { readField, type SoundField } from "./field";
 
 /** The sound of a track in the player (design/code/screens/player.md, «Звук»): the server's
  *  profile (`/tracks/{id}/sound`, the sound engine) turned into what the screen shows. */
@@ -38,6 +39,22 @@ export const stageQuery = (trackId: string) =>
       const raw = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
       const data = new Int8Array(raw);
       return { fps, stems, frames: Math.floor(data.length / (stems.length * 2)), data };
+    },
+    staleTime: Infinity,
+    gcTime: 10 * 60_000,
+    retry: false,
+  });
+
+/** The sound field, which stands in the stage's place for tracks measured since it exists. */
+export const fieldQuery = (trackId: string) =>
+  queryOptions({
+    queryKey: ["sound-field", trackId],
+    queryFn: async (): Promise<SoundField | null> => {
+      const r = await authed(new Request(`/api/v2/tracks/${trackId}/sound/field`));
+      if (r.status === 404 || !r.body) return null;
+      if (!r.ok) throw new Error(`field ${r.status}`);
+      const raw = await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+      return readField(new Uint8Array(raw));
     },
     staleTime: Infinity,
     gcTime: 10 * 60_000,

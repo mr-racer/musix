@@ -5,6 +5,7 @@ from fastapi import APIRouter, Request, Response
 
 from musix.api import etag
 from musix.api.deps import Auth, Owner, Session
+from musix.contexts.sound import field as F
 from musix.contexts.sound import schemas as S
 from musix.contexts.sound import service
 from musix.contexts.sound.client import SoundClient
@@ -13,7 +14,10 @@ from musix.errors import NotFound
 router = APIRouter(tags=["sound"])
 STAGE_FPS = 10
 # the frames' stems by extractor version: v2 stands the drums as their DrumSep parts
-STAGE_STEMS = {1: "vocals,drums,bass,guitar,piano,other", 2: "vocals,kick,snare,hats,toms,bass,guitar,piano,other"}
+STAGE_STEMS = {
+    1: "vocals,drums,bass,guitar,piano,other",
+    2: "vocals,kick,snare,hats,toms,bass,guitar,piano,other",
+}
 
 
 @router.get(
@@ -70,6 +74,41 @@ async def get_track_stage(track_id: uuid.UUID, p: Auth, s: Session, request: Req
     }
     if etag.matches(request, tag):
         return Response(status_code=304, headers=headers)
+    return Response(blob, media_type="application/octet-stream", headers=headers)
+
+
+@router.get(
+    "/tracks/{track_id}/sound/field",
+    response_class=Response,
+    responses={
+        200: {
+            "content": {"application/octet-stream": {}},
+            "description": "gzip(one line of JSON, a line feed, uint8[parts][6][n]). The JSON: "
+            "fps, n and the parts low to high as they are named, each with y (pitch 0..1), sure "
+            "(false: heard but only described), zones, since (s), lanes [from, to] (s) and the "
+            "drums' hits [t, force]. The bytes: per part and frame its light, then its five "
+            "zones from the left ear to the right, 0..255",
+        },
+        **etag.NOT_MODIFIED,
+    },
+)
+async def get_track_field(
+    track_id: uuid.UUID, p: Auth, s: Session, request: Request, cast: F.Cast = "wide"
+) -> Response:
+    """The sound field: which parts are heard, where between the ears and how loud, 20 times a
+    second. `cast=compact` folds it to at most seven rows for a phone."""
+    mf = await service.media_file_of(s, p.account_id, track_id)
+    ver = await service.field_version(s, mf) if mf else None
+    if mf is None or ver is None:
+        raise NotFound("no sound field for this track yet")
+    tag = etag.make("field", mf, *ver, F.VIEW_VER, cast)
+    headers = {
+        "ETag": tag,
+        "Cache-Control": "private, max-age=3600",
+    }  # names can change: revalidate
+    if etag.matches(request, tag):
+        return Response(status_code=304, headers=headers)
+    blob = await service.field(s, mf, cast)
     return Response(blob, media_type="application/octet-stream", headers=headers)
 
 

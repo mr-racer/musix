@@ -42,7 +42,12 @@ BATCH_SIZE = 16  # ~15-20 min a batch: model loads stay ~5 % of it, and it bound
 MAX_ATTEMPTS = 3
 BACKFILL_TOP = 99
 POLL_S = 10
-EXTRACTOR_VER = 2  # musix_sound.measure.VERSION the rows were measured with
+# something else fills the card (llama-server grew from 15.3 to 16.9 GB): the lease goes back to ml
+# and waits this long. Three refusals within minutes used to fail a track for good: 1540 of them
+# by 2026-12-26
+VRAM_SHORT = "not enough free VRAM"
+VRAM_BACKOFF_MIN = 30
+EXTRACTOR_VER = 3  # musix_sound.measure.VERSION the rows were measured with
 READY = sa.and_(SA.state == "pending", M.state == "media_done", M.intel_state == "indexed")
 
 
@@ -57,7 +62,18 @@ def _client() -> SoundClient | None:
 async def _snapshot(c: SoundClient) -> World:
     health = await c.sound_health()
     async with sessionmaker()() as s:
-        holder = await s.scalar(sa.select(gpu_lease.c.holder).where(gpu_lease.c.id == 1))
+        lease = (
+            await s.execute(
+                sa.select(
+                    gpu_lease.c.holder,
+                    sa.and_(
+                        gpu_lease.c.reason == VRAM_SHORT,
+                        gpu_lease.c.changed_at
+                        > sa.func.now() - sa.func.make_interval(0, 0, 0, 0, 0, VRAM_BACKOFF_MIN),
+                    ).label("short"),
+                ).where(gpu_lease.c.id == 1)
+            )
+        ).first()
         up, bf = (
             await s.execute(
                 sa.select(
@@ -79,7 +95,8 @@ async def _snapshot(c: SoundClient) -> World:
             )
         ).one()
     return World(
-        holder=holder or "ml",
+        holder=lease.holder if lease else "ml",
+        vram_short=bool(lease and lease.short),
         ml_gpu=await c.ml_gpu(),
         sound_up=health is not None,
         sound_batch=(health or {}).get("batch"),
@@ -542,6 +559,8 @@ async def _write_done(d: dict[str, Any]) -> None:
                     extractor_ver=d["measures"].get("v", EXTRACTOR_VER),
                     measures=d["measures"],
                     stage_frames=base64.b64decode(d["stage_frames_b64"]),
+                    # an ml-sound older than v3 sends none: the player keeps to the stage
+                    field=base64.b64decode(d["field_b64"]) if d.get("field_b64") else None,
                     gpu_ms=d["gpu_ms"],
                     cpu_ms=d["cpu_ms"],
                     analysed_at=sa.func.now(),
@@ -561,15 +580,24 @@ async def _write_done(d: dict[str, Any]) -> None:
         await s.commit()
 
 
+def _vram(f: dict[str, Any]) -> bool:
+    return bool(f["retryable"]) and str(f["error"]).startswith("vram:")
+
+
 async def _write_failed(f: dict[str, Any]) -> None:
     mf = uuid.UUID(f["id"])
     async with sessionmaker()() as s:
         att = await s.scalar(sa.select(SA.attempts).where(SA.media_file_id == mf))
-        give_up = not f["retryable"] or (att or 0) >= MAX_ATTEMPTS
+        full_card = _vram(f)  # says nothing about the track: the attempt does not count
+        give_up = not full_card and (not f["retryable"] or (att or 0) >= MAX_ATTEMPTS)
         await s.execute(
             sa.update(sound_analysis)
             .where(SA.media_file_id == mf, SA.state == "running")
-            .values(state="failed" if give_up else "pending", error=f["error"])
+            .values(
+                state="failed" if give_up else "pending",
+                error=f["error"],
+                attempts=sa.func.greatest(SA.attempts - 1, 0) if full_card else SA.attempts,
+            )
         )
         await s.commit()
 
@@ -587,7 +615,7 @@ async def run_batch(batch_id: str) -> int:
 
 
 async def _follow(c: SoundClient, batch_id: str) -> int:
-    since, written, seen_failed = 0, 0, set()
+    since, written, seen_failed, full_card = 0, 0, set(), False
     while True:
         b = await c.batch(batch_id, since)
         if b is None:  # ml-sound restarted and lost it: the rows go back to the queue
@@ -600,6 +628,7 @@ async def _follow(c: SoundClient, batch_id: str) -> int:
             if f["id"] not in seen_failed:
                 seen_failed.add(f["id"])
                 await _write_failed(f)
+                full_card = full_card or _vram(f)
         if b["state"] == "done":
             break
         await asyncio.sleep(POLL_S)
@@ -609,6 +638,8 @@ async def _follow(c: SoundClient, batch_id: str) -> int:
         )
         await s.commit()
     log.info("sound batch %s: %d written, %d failed", batch_id, written, len(seen_failed))
+    if full_card:  # another batch now would be refused too
+        await _swap_back(c, VRAM_SHORT)
     from musix.workers.app import app
 
     # the next batch or the swap back without a minute's wait; 5 s on, once this job is no
@@ -704,6 +735,24 @@ async def remeasure(only: list[str] | None = None, priority: int | None = None) 
     return n
 
 
+async def retry_vram() -> int:
+    """The tracks a full card failed for good go back to the queue, each with its priority.
+    `procrastinate defer sound:retry_vram '{}'`."""
+    async with sessionmaker()() as s:
+        n = len(
+            (
+                await s.execute(
+                    sa.update(sound_analysis)
+                    .where(SA.state == "failed", SA.error.like("vram:%"))
+                    .values(state="pending", attempts=0, queued_at=sa.func.now())
+                    .returning(SA.media_file_id)
+                )
+            ).all()
+        )
+        await s.commit()
+    return n
+
+
 async def derive_song(song_id: str) -> int:
     """Re-derive the measured files of a song whose Genius page just landed (style tags,
     credits and samples move unusualness and technicality)."""
@@ -775,6 +824,7 @@ def register(app: procrastinate.App) -> None:
     app.task(name="sound:derive_backfill", queue="default")(derive_backfill)
     app.task(name="sound:derive_song", queue="default")(derive_song)
     app.task(name="sound:remeasure", queue="default")(remeasure)
+    app.task(name="sound:retry_vram", queue="default")(retry_vram)
     app.task(name="sound:export_stems", queue="default")(export_stems)
     # an unreachable LLM: wait for it like the other enrichment on the ai queue
     app.task(

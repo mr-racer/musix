@@ -26,6 +26,7 @@ sound_analysis = sa.Table(
     sa.Column("extractor_ver", sa.SmallInteger),
     sa.Column("measures", JSONB),
     sa.Column("stage_frames", BYTEA),
+    sa.Column("field", BYTEA),  # the sound field as measured (field.py makes the view)
     sa.Column("gpu_ms", sa.Integer),
     sa.Column("cpu_ms", sa.Integer),
     sa.Column("queued_at", TS, nullable=False, server_default=sa.func.now()),

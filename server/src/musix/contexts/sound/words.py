@@ -65,6 +65,15 @@ NAMES = {
     "hihat": "хай-хэт",
     "cymbals": "тарелки",
 }
+# a part of the sound field that is heard but not named (never a guess: field.py)
+HEARD = {
+    "high": "высокий звук",
+    "mid": "средний звук",
+    "low": "низкий звук",
+    "perc": "перкуссия",
+    "perc_high": "звонкая перкуссия",
+    "drums": "ударные",
+}
 SIDES = {"left": "слева", "right": "справа", "center": "по центру"}
 ECHO = {
     "dry": "почти без эха",

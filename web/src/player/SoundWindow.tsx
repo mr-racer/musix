@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../ui/icons";
 import { character, NAME, PLAIN, SCALES, shown, strongest, useSoundUi, type TrackSound } from "./sound";
 import { SoundRing } from "./SoundRing";
-import { StageScene } from "./StageScene";
+import { SoundScene } from "./SoundScene";
 import css from "./SoundWindow.module.css";
 
 const reduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -76,7 +76,7 @@ export function SoundWindow({ trackId, s, open, from, accent, onClose }: {
           );
         })}
       </div>
-      <StageScene trackId={trackId} s={s} active={open} />
+      <SoundScene trackId={trackId} s={s} active={open} />
     </aside>
     </div>,
     document.body,

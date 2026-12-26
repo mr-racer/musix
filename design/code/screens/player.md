@@ -46,9 +46,10 @@ reports "not playing" for a moment: that is not a pause, and the paused look mus
 
 ## Sound (desktop, 2026-10-25)
 
-From the sound engine's profile (`/tracks/{id}/sound`, live frames `/tracks/{id}/sound/stage`).
+From the sound engine's profile (`/tracks/{id}/sound`), the sound field (`…/sound/field`) or, for a
+track not measured since 2026-12-26, the live frames (`…/sound/stage`).
 A song without a profile shows none of it: the line stays plain, the ring and «Звучат» are
-absent. Code: `web/src/player/{sound.ts,SoundRing,Instruments,Timeline,SoundWindow,StageScene}`.
+absent. Code: `web/src/player/{sound.ts,SoundRing,Instruments,Timeline,SoundWindow,SoundScene,field.ts,StageScene}`.
 
 - **The ring** by the title, a score by a title as in a review. Three arcs clockwise from the
   top in three fixed hues (`--mx-sound-tech/space/odd`): техничность, простор, необычность. The
@@ -78,7 +79,21 @@ absent. Code: `web/src/player/{sound.ts,SoundRing,Instruments,Timeline,SoundWind
   pulse and room in two plain sentences, key words lit (no pills); the изюминка when there is
   one; the stage. A scale under the pointer puts its plain meaning («для тех, кто не
   разбирается в музыке») in the place of the sentences: the window never changes height.
-- **The stage**: a floor seen from the listener's seat, the band in rows (voice in front, drums
+- **The sound field** (2026-12-26, mock and rounds in `design/proposals/sound-2026-12-26/`; it
+  replaces the stage below for every track measured since). Left to right is what each ear hears,
+  up is pitch; there is no depth, the profile cannot measure it. Each part has a lane: a still
+  name on the left and a rank of fine strokes, each as tall as the sound is loud at that very
+  place, so a wide sound is an even light rank and a narrow one a gathered accent. Rules the owner
+  settled by eye, song by song:
+  - never a false name: an unsure part is «высокий звук» or «перкуссия», in grey;
+  - a lane stands exactly while its part plays; leaks of the separation are not shown at all;
+  - the names never flicker or jump; the group stays round the middle, a few parts are drawn larger;
+  - accents (a drum's hit, a voice's jump) grow and whiten; quiet is pale, loud is the full hue;
+  - on light glass the hues are taken down and made fuller, and an accent deepens instead.
+  The rules that choose and name the parts are the server's (`contexts/sound/field.py`), the
+  measuring is `sound/src/musix_sound/field.py`, the drawing `web/src/player/field.ts`.
+  Reduced motion: a still picture of the second under the playhead.
+- **The stage** (tracks without a field): a floor seen from the listener's seat, the band in rows (voice in front, drums
   at the back: a stage plot, the profile cannot tell near from far), each part a strip of light
   whose middle is where it sits now (live frames, 10 a second) and whose length is its stereo
   width. The room is the echo: dry, the back wall right behind the drums; «как в зале», a long

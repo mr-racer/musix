@@ -34,6 +34,17 @@ POWER = json.loads((Path(__file__).parents[1] / "fixtures" / "sound" / "power.js
 SA = sound_analysis.c
 
 
+# ten seconds of a voice, as ml-sound packs it (musix_sound.field)
+FIELD = gzip.compress(
+    json.dumps(
+        dict(v=1, fps=20, n=200, parts=[dict(
+            k="vocals", y=0.5, lvl=0, zones=[0, 0, 1, 0, 0], segs=[[0, 10]], hits=[],
+            phrases=[[0, 10, 10, -1, 0.1]],
+        )])
+    ).encode() + b"\n" + bytes([200]) * 1200
+)  # fmt: skip
+
+
 class FakeSound:
     """ml-sound and ml's lease endpoints: one batch that finishes at once."""
 
@@ -67,6 +78,7 @@ class FakeSound:
                 "id": it["id"],
                 "measures": POWER,
                 "stage_frames_b64": base64.b64encode(gzip.compress(bytes(120))).decode(),
+                "field_b64": base64.b64encode(FIELD).decode(),
                 "gpu_ms": 50_000,
                 "cpu_ms": 4_000,
             }
@@ -201,8 +213,92 @@ async def test_the_card_goes_to_sound_and_back_and_the_profile_reads_back(
     assert stage.status_code == 200
     assert stage.headers["x-stage-fps"] == "10"
     assert stage.headers["x-stage-stems"].split(",")[0] == "vocals"
+    assert body["hasField"] is True
+    field = client.get(f"/api/v2/tracks/{ids[1]}/sound/field", headers=h)
+    assert field.status_code == 200, field.text
+    line, light = gzip.decompress(field.content).split(b"\n", 1)
+    head = json.loads(line)
+    assert [(x["label"], x["lanes"]) for x in head["parts"]] == [("голос", [[0, 10]])]
+    assert len(light) == 6 * head["n"]
+    again = {**h, "If-None-Match": field.headers["etag"]}
+    url = f"/api/v2/tracks/{ids[1]}/sound/field"
+    assert client.get(url, headers=again).status_code == 304
+    assert client.get(url, params={"cast": "compact"}, headers=again).status_code == 200
+    assert client.get(url, params={"cast": "tv"}, headers=h).status_code == 422
+    assert client.get(f"/api/v2/tracks/{ids[0]}/sound/field", headers=h).status_code == 404
 
     r = client.get(f"/api/v2/tracks/{ids[0]}/sound", headers=h)
     assert r.status_code == 404
     assert r.json()["state"] == "skipped"
     assert client.get(f"/api/v2/tracks/{uuid.uuid4()}/sound", headers=h).status_code == 404
+
+
+class FullCard(FakeSound):
+    """llama-server took the memory: ml-sound refuses the whole batch."""
+
+    async def batch(self, batch_id: str, since: int) -> dict[str, Any] | None:
+        self.running = None
+        failed = [
+            {"id": it["id"], "error": "vram: 2600 MB free, sep needs 2912", "retryable": True}
+            for it in self.items
+        ]
+        return {"state": "done", "done": [], "n_done": 0, "failed": failed}
+
+
+async def test_a_full_card_costs_a_track_no_attempt_and_the_lease_waits(
+    sm,
+    settings: Settings,
+    listener,  # type: ignore[no-untyped-def]
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, ids = listener
+    async with sm() as s:
+        song = await s.scalar(sa.select(tracks.c.media_file_id).where(tracks.c.id == ids[2]))
+        await s.execute(
+            sa.update(media_files)
+            .where(media_files.c.id == song)
+            .values(state="media_done", intel_state="indexed")
+        )
+        row = dict(priority=100, state="failed", error="vram: 5 MB free", attempts=3)
+        await s.execute(
+            pg_insert(sound_analysis)
+            .values(media_file_id=song, **row)
+            .on_conflict_do_update(index_elements=["media_file_id"], set_=row)
+        )
+        await s.commit()
+
+    import musix.workers.app as workers
+
+    qapp = make_queue_app(settings)
+    monkeypatch.setattr(tasks, "sessionmaker", lambda: sm)
+    monkeypatch.setattr(workers, "app", qapp)
+    fake = FullCard()
+    async with qapp.open_async():
+        assert await tasks.retry_vram() == 1
+        async with sm() as s:  # the other test's batch job is not ours to wait for
+            await s.execute(sa.text("update procrastinate_jobs set status = 'succeeded'"))
+            await s.execute(sa.update(gpu_lease).values(holder="ml", reason=None))
+            await s.commit()
+        assert await tasks._tick(fake) == "to_sound"  # type: ignore[arg-type]
+        assert await tasks._follow(fake, "b1") == 0  # type: ignore[arg-type]
+        async with sm() as s:
+            got = (
+                await s.execute(sa.select(SA.state, SA.attempts).where(SA.media_file_id == song))
+            ).one()
+        assert (got.state, got.attempts) == ("pending", 0)
+        assert await _holder(sm) == "ml"
+        assert "to_sound" not in await tasks._tick(fake)  # type: ignore[arg-type]
+
+        async with sm() as s:  # half an hour later it tries again
+            await s.execute(
+                sa.update(gpu_lease).values(
+                    changed_at=sa.func.now() - sa.text("interval '31 minutes'")
+                )
+            )
+            await s.execute(sa.text("update procrastinate_jobs set status = 'succeeded'"))
+            await s.commit()
+        assert await tasks._tick(fake) == "to_sound"  # type: ignore[arg-type]
+        async with sm() as s:
+            await s.execute(sa.delete(sound_analysis).where(SA.media_file_id == song))
+            await s.execute(sa.update(gpu_lease).values(holder="ml", reason=None))
+            await s.commit()

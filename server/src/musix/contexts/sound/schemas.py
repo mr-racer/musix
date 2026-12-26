@@ -72,6 +72,7 @@ class TrackSound(Model):
     stage: list[StagePart]
     signature: str | None
     has_stage: bool
+    has_field: bool
     ver: int
 
 

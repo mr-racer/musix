@@ -10,7 +10,8 @@ CPU phase reads (proto/analyse.py, measure.py):
   dereverb  anvuew Mel-RoFormer on sampled vocal windows                           → wet.json
   beats     beat_this beats + downbeats                                            → beats.json
   tags      EfficientAT mn10_as on 10 s windows (hop 2.5 s): the kept classes on the mix and every
-            stem → tags.npz, all 527 classes of the mix → tagall.npz (one pass for both)
+            stem → tags.npz, all 527 classes of the mix → tagall.npz (one pass for both); the
+            "other" stem again without its silence → dense.json
   struct    SongFormer sections                                                    → struct.json
 
 EfficientAT and SongFormer ship their code next to their weights (like HF remote code):
@@ -256,6 +257,9 @@ class Stages:
                 arrs[name] = P[:, keep].astype(np.float16)
                 if name == "mix":
                     mix = P.astype(np.float16)
+                if name == "other" and (clips := dense_clips(w)) is not None:
+                    top = np.sort(_tag_probs(m, clips, hop=10.0)[1][:, m["labels"].index("Synthesizer")])[-2:]
+                    _atomic_json(dict(synth=round(float(top.mean()), 4)), os.path.join(it.work, "dense.json"))
             assert starts is not None and mix is not None  # the mix itself is always there
             dst = os.path.join(it.work, "tags.npz")
             np.savez_compressed(
@@ -348,6 +352,32 @@ def _load_efficientat(root: str, device: str) -> dict[str, Any]:
     finally:
         os.chdir(cwd)
     return dict(model=model, mel=mel, labels=list(labels), device=device)
+
+
+def dense_clips(x: np.ndarray, most: int = 6) -> np.ndarray | None:
+    """A stem's own sound without its silence: the stretches where it plays, joined, cut into up to
+    `most` clips of 10 s and levelled. A window of a sparse stem is mostly silence and the tagger
+    says so: with its sound packed the synths of the owner's nine songs read 2-4 times surer
+    (2026-12-26). The clips come back end to end: tag them with hop 10."""
+    n, ln = TAG_SR // 10, 10 * TAG_SR
+    m = len(x) // n
+    if m < 30:
+        return None
+    x = x[: m * n].reshape(m, n)
+    e = 10 * np.log10((x**2).mean(1) + 1e-12)
+    top = np.percentile(e, 98)
+    if top < -60:
+        return None
+    on = np.convolve(e > top - 22, np.ones(5), "same") > 0  # 0.2 s around: attacks and tails
+    if on.sum() < 20:
+        return None
+    y = x[on].reshape(-1)
+    k = max(1, min(most, int(np.ceil(len(y) / ln))))
+    out = []
+    for a in np.linspace(0, max(0, len(y) - ln), k).astype(int):
+        c = np.resize(y[a : a + ln], ln)
+        out.append(np.clip(c / (np.sqrt((c**2).mean()) + 1e-9) * 0.08, -1, 1))
+    return np.concatenate(out).astype(np.float32)
 
 
 def _tag_probs(

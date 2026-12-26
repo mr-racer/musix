@@ -3,6 +3,7 @@ in the request's language (ru for now: the words are keys, so English is a table
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -13,6 +14,7 @@ from musix.contexts.knowledge.models import song_tags
 from musix.contexts.library.models import albums, tracks
 from musix.contexts.sound import albums as A
 from musix.contexts.sound import derive as D
+from musix.contexts.sound import field as F
 from musix.contexts.sound import schemas as S
 from musix.contexts.sound import words as W
 from musix.contexts.sound.models import gpu_lease, sound_analysis, sound_profiles, sound_texts
@@ -73,13 +75,16 @@ def _render(p: Any, signature: str | None) -> S.TrackSound:
         stage=[
             S.StagePart(
                 stem=x["stem"],
-                name=S.SoundLabel(key=x["names"][0], label=" и ".join(W.NAMES[k] for k in x["names"])),
+                name=S.SoundLabel(
+                    key=x["names"][0], label=" и ".join(W.NAMES[k] for k in x["names"])
+                ),
                 entries=x["entries"],
             )
             for x in p.stage
         ],
         signature=signature,
         has_stage=p.has_stage,
+        has_field=p.has_field,
         ver=p.derive_ver,
     )
 
@@ -106,6 +111,7 @@ async def track_sound(
             sa.select(
                 sound_profiles,
                 SA.stage_frames.is_not(None).label("has_stage"),
+                SA.field.is_not(None).label("has_field"),
                 sig.c.text.label("signature"),
                 sig.c.generated_at.label("sig_at"),
             )
@@ -129,6 +135,29 @@ async def stage_frames(s: AsyncSession, mf_id: uuid.UUID) -> tuple[bytes, Any, i
         )
     ).first()
     return (row.stage_frames, row.analysed_at, row.extractor_ver or 1) if row else None
+
+
+async def field_version(s: AsyncSession, mf_id: uuid.UUID) -> tuple[Any, Any] | None:
+    """When the track's field was measured and named; None when it has none."""
+    row = (
+        await s.execute(
+            sa.select(SA.analysed_at, P.derived_at)
+            .outerjoin(sound_profiles, P.media_file_id == SA.media_file_id)
+            .where(SA.media_file_id == mf_id, SA.field.is_not(None))
+        )
+    ).first()
+    return (row.analysed_at, row.derived_at) if row else None
+
+
+async def field(s: AsyncSession, mf_id: uuid.UUID, cast: F.Cast) -> bytes:
+    row = (
+        await s.execute(
+            sa.select(SA.field, P.stage)
+            .outerjoin(sound_profiles, P.media_file_id == SA.media_file_id)
+            .where(SA.media_file_id == mf_id)
+        )
+    ).one()
+    return await asyncio.to_thread(F.view, row.field, row.stage or [], cast)
 
 
 async def status(s: AsyncSession, batch: dict[str, Any] | None) -> S.SoundStatus:

@@ -6,7 +6,7 @@
   transform: translateX(calc(100% + 40px)); opacity: .4; visibility: hidden;
   transition: transform .5s cubic-bezier(.4,0,.8,.4), opacity .5s var(--mx-ease-standard), visibility 0s linear .5s; }
 .win[data-open] { transform: none; opacity: 1; visibility: visible; transition: transform .6s var(--mx-ease-swift), opacity .3s var(--mx-ease-standard), visibility 0s; }
-.win:not([data-open]) .sc, .win:not([data-open]) .character p, .win:not([data-open]) .scene { animation: none; }
+.win:not([data-open]) .sc, .win:not([data-open]) .character p, .win:not([data-open]) .scene, .win:not([data-open]) .field { animation: none; }
 .x { position: absolute; top: 12px; right: 12px; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; color: var(--glass-ink2);
   transition: background .2s var(--mx-ease-standard), color .2s var(--mx-ease-standard), transform .25s var(--mx-ease-spring); }
 .x:hover { background: rgba(var(--mx-ink-rgb),.12); color: var(--glass-ink); }
@@ -60,7 +60,15 @@
   font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--glass-ink2); text-shadow: var(--glass-glow); }
 .sceneTop > span:last-child { font-weight: 500; letter-spacing: .02em; text-transform: none; font-size: 12px; }
 
+/* the sound field: no box of its own, a hairline parts it from the words above */
+.field { position: relative; flex: 1; min-height: 240px; margin-top: 18px; animation: rowIn .6s var(--mx-ease-standard) .34s backwards; }
+.field::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: linear-gradient(90deg, transparent, rgba(var(--mx-ink-rgb),.14) 12%, rgba(var(--mx-ink-rgb),.14) 88%, transparent); }
+.fieldCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.earL, .earR { position: absolute; top: 18px; font-size: 12px; color: var(--glass-ink2); text-shadow: var(--glass-glow); pointer-events: none; }
+.earL { left: 166px; }
+.earR { right: 6px; }
+
 @media (prefers-reduced-motion: reduce) {
-  .sc, .character p, .scene { animation: none; }
+  .sc, .character p, .scene, .field { animation: none; }
   .bar, .bar > i, .plain, .plain > span { transition-duration: .01s; }
 }

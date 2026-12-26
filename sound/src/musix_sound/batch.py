@@ -62,13 +62,13 @@ class Batch:
             )  # fmt: skip
 
 
-def _measure_one(src: str, work: str, lrc: str | None) -> tuple[dict[str, Any], bytes, int]:
+def _measure_one(src: str, work: str, lrc: str | None) -> tuple[dict[str, Any], bytes, bytes, int]:
     """Runs in a pool process (nice 19, one thread of BLAS each)."""
     from musix_sound.measure import measure
 
     t0 = time.time()
-    m, frames = measure(src, work, lrc)
-    return m, frames, int(1000 * (time.time() - t0))
+    m, frames, field_ = measure(src, work, lrc)
+    return m, frames, field_, int(1000 * (time.time() - t0))
 
 
 _SLOT_LOCK: Any = None  # held for the process's life: the numba cache slot stays ours
@@ -213,7 +213,7 @@ class Runner:
                 futs[ex.submit(_measure_one, it.src, it.work, by_id[it.id].lrc)] = it
             for fut, it in futs.items():
                 try:
-                    m, frames, cpu_ms = fut.result()
+                    m, frames, field_, cpu_ms = fut.result()
                 except Exception as e:
                     log.exception("measure %s failed", it.id)
                     b.fail(it.id, f"measure: {type(e).__name__}: {e}", retryable=False)
@@ -221,6 +221,7 @@ class Runner:
                 with b.lock:
                     b.done.append(dict(
                         id=it.id, measures=m, stage_frames_b64=base64.b64encode(frames).decode(),
+                        field_b64=base64.b64encode(field_).decode(),
                         gpu_ms=b.gpu_ms.get(it.id, 0), cpu_ms=cpu_ms,
                     ))  # fmt: skip
 

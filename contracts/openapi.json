@@ -6830,6 +6830,10 @@
               }
             ]
           },
+          "hasField": {
+            "title": "Hasfield",
+            "type": "boolean"
+          },
           "hasStage": {
             "title": "Hasstage",
             "type": "boolean"
@@ -6941,6 +6945,7 @@
           "stage",
           "signature",
           "hasStage",
+          "hasField",
           "ver"
         ],
         "title": "TrackSound",
@@ -18063,6 +18068,128 @@
           }
         ],
         "summary": "Get Track Sound",
+        "tags": [
+          "sound"
+        ]
+      }
+    },
+    "/api/v2/tracks/{track_id}/sound/field": {
+      "get": {
+        "description": "The sound field: which parts are heard, where between the ears and how loud, 20 times a\nsecond. `cast=compact` folds it to at most seven rows for a phone.",
+        "operationId": "get_track_field_api_v2_tracks__track_id__sound_field_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "track_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Track Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cast",
+            "required": false,
+            "schema": {
+              "default": "wide",
+              "enum": [
+                "wide",
+                "compact"
+              ],
+              "title": "Cast",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "gzip(one line of JSON, a line feed, uint8[parts][6][n]). The JSON: fps, n and the parts low to high as they are named, each with y (pitch 0..1), sure (false: heard but only described), zones, since (s), lanes [from, to] (s) and the drums' hits [t, force]. The bytes: per part and frame its light, then its five zones from the left ear to the right, 0..255"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Validation failed"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limited"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Track Field",
         "tags": [
           "sound"
         ]
