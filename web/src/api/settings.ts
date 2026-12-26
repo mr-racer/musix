@@ -14,8 +14,11 @@ export type Settings = {
   sound?: { achievements?: boolean };
   /** «Слушать инкогнито»: listens inside [from, until) stay out of the history (the server drops them) */
   privacy?: { incognito?: { from: string; until: string } | null };
+  /** «Настроить волну»: written by `setWave` alone, PUT /settings never changes it */
+  stream?: Wave;
   [k: string]: unknown;
 };
+export type Wave = { familiarity: string; sound: string | null };
 
 /** The incognito window's end while it is on, else null. */
 export function incognitoUntil(s: Settings | undefined, now = Date.now()): number | null {
@@ -75,7 +78,7 @@ async function save(q: Queue): Promise<void> {
       let failed = false, error: unknown;
       try {
         await ok(api.PUT("/api/v2/settings", { body: { value }, signal: q.abort.signal }));
-        if (pending === q) q.base = value;
+        if (pending === q) q.base = changed(q.base, edit.path, edit.value); // the wave may have moved meanwhile
       } catch (e) { failed = true; error = e; }
       if (pending !== q) return;
       q.edits.shift();
@@ -105,4 +108,24 @@ export function setSetting(path: string[], value: unknown): Promise<void> {
   // New clicks remain immediate even while the previous request is in flight.
   void q.ready.then(() => project(q)).catch(() => undefined);
   return result;
+}
+
+let waveWrites: Promise<unknown> = Promise.resolve();
+
+/** Saves the wave's tuning to the account, one write at a time, then puts it in the mirror
+ *  so this browser does not wait for /sync; the other devices get it from there. */
+export function setWave(wave: Wave): Promise<void> {
+  const account = useAuth.getState().accountId;
+  const write = waveWrites.catch(() => undefined).then(async () => {
+    if (useAuth.getState().accountId !== account) return;
+    await ok(api.PUT("/api/v2/stream/settings", { body: wave }));
+    if (pending?.account === account) pending.base = { ...pending.base, stream: wave };
+    await db.transaction("rw", db.kv, async () => {
+      if ((await db.kv.get("account"))?.value !== account) return;
+      const value = ((await db.kv.get("settings"))?.value as Settings | undefined) ?? {};
+      await db.kv.put({ key: "settings", value: { ...value, stream: wave } });
+    });
+  });
+  waveWrites = write;
+  return write;
 }

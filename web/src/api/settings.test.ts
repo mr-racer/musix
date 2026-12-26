@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db, guard } from "./db";
-import { readSettings, setSetting } from "./settings";
+import { readSettings, setSetting, setWave } from "./settings";
 
 const state = vi.hoisted(() => ({
   account: "a" as string | null,
@@ -70,6 +70,32 @@ describe("settings writes", () => {
     await Promise.all([a, b]);
     expect(state.put.mock.calls[1]![1].body.value.playback.normalize).toBe(true);
     expect((await readSettings()).playback?.normalize).toBe(true);
+  });
+
+  it("saves the wave to the account and keeps the other settings", async () => {
+    const wave = { familiarity: "favorites", sound: "calm" };
+    state.put.mockResolvedValueOnce(undefined);
+    await setWave(wave);
+    expect(state.put.mock.calls[0]).toEqual(["/api/v2/stream/settings", { body: wave }]);
+    expect(await readSettings()).toEqual({ playback: { normalize: true }, home: { precip: true }, stream: wave });
+  });
+
+  it("leaves the shown wave alone when its save fails", async () => {
+    state.put.mockRejectedValueOnce(new Error("offline"));
+    await expect(setWave({ familiarity: "favorites", sound: null })).rejects.toThrow("offline");
+    expect((await readSettings()).stream).toBeUndefined();
+  });
+
+  it("does not put an old wave back when another setting is being saved", async () => {
+    const wave = { familiarity: "favorites", sound: null }, request = deferred();
+    state.put.mockReturnValueOnce(request.promise).mockResolvedValue(undefined);
+    const a = setSetting(["playback", "normalize"], false);
+    await vi.waitFor(() => expect(state.put).toHaveBeenCalledTimes(1));
+    await setWave(wave);
+    const b = setSetting(["home", "precip"], false);
+    request.resolve();
+    await Promise.all([a, b]);
+    expect(await readSettings()).toEqual({ playback: { normalize: false }, home: { precip: false }, stream: wave });
   });
 
   it("cancels queued writes on account change without altering the new mirror", async () => {
