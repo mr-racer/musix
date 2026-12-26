@@ -72,6 +72,7 @@ Rules:
 - Evocative and concrete: name the sound, the mood, the energy. NEVER filler ("eclectic", "diverse taste", "music lover", "wide range").
 - No emoji, no quotes, no hashtags. Prefer describing the sound over name-dropping artists.
 - HARD RULE — artist names are untouchable: if you mention an artist at all, copy the name EXACTLY as it is spelled in the input, character for character. NEVER translate, transliterate, localize or grammatically decline an artist name into {lang_name} (or any language). "Twenty One Pilots" must never become "Двадцать один пилот". This rule outranks the output-language rule: the phrase is in {lang_name}, artist names stay verbatim.
+- Every word except an artist's name is in {lang_name}: no English words in between, correct grammar, plain words from the dictionary (never coin one), a phrase a person would say aloud.
 - No trailing period unless it reads naturally.
 
 Output ONLY the phrase text — nothing else."""

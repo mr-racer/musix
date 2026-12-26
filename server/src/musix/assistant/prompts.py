@@ -666,6 +666,10 @@ recall yourself is a guess, and the listener cannot tell it from a fact. Some \
 tracks carrying the film while others carry "" is the correct result, not a gap \
 to fill.
 
+The comment and the reasons are read by the listener under the playlist. Speak about the \
+songs: whose they are, which years, what they share. Never mention pages, sections, tables, \
+sites or that something "was found" there.
+
 Write the title, the comment and the reasons in {lang}.
 
 LANGUAGE: every sentence in {lang}, even though the material is in English. Names \
@@ -699,6 +703,10 @@ the page, section or row names it. Read it off the material, never off your own 
 knowledge: if nothing under a track names the detail, write "".
 
 Step 3 — name the playlist and write one sentence about it, from the material only.
+
+The comment and the reasons are read by the listener under the playlist. Speak about the \
+songs: whose they are, which years, what they share. Never mention pages, sections, tables, \
+sites or that something "was found" there.
 
 Write the title, the comment and the reasons in {lang}. Names of people, bands, \
 songs and albums stay exactly as written.

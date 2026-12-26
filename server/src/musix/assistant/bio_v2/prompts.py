@@ -40,6 +40,9 @@ RULES
   break-up or an award is the worst failure possible here.
 - If the passages say the artist has died or the band has split, write in the
   past tense. If they are active, write in the present.
+- Only names stay in the passages' language. Every ordinary word is in {lang}, and
+  English phrasing is retold, not copied word for word: write what a native speaker
+  would say aloud, and reread each sentence for grammar.
 - No opening filler, no "по данным Википедии", no source line — the interface
   shows the source itself.
 - Do not list a discography. A year matters only when something happened in it.

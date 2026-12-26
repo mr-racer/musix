@@ -4,6 +4,7 @@ the LLM only explains why they fit after the current song (no hallucinated title
 from __future__ import annotations
 
 import logging
+import random
 import re
 import uuid
 from typing import Any
@@ -65,6 +66,203 @@ _SAME_ARTIST = sa.text(
     _TRACK_SQL + " AND t.primary_artist_id = :artist AND t.id <> :seed"
     " ORDER BY coalesce(st.listens, 0) DESC LIMIT 12"
 )
+
+
+_SOUND = sa.text(
+    "SELECT media_file_id, pace, echo, traits, evidence FROM sound_profiles"
+    " WHERE media_file_id = ANY(:mfs)"
+)
+_VIBES = sa.text(
+    "SELECT song_id, phrase FROM song_vibes WHERE song_id = ANY(:songs) AND lang = :lang AND phrase <> ''"
+)
+_SAMPLED = sa.text(
+    "SELECT song_id, target_song_id, kind FROM song_relations"
+    " WHERE kind IN ('sample', 'interpolation', 'sampled_by', 'interpolated_by')"
+    " AND ((song_id = :song AND target_song_id = ANY(:songs))"
+    " OR (target_song_id = :song AND song_id = ANY(:songs)))"
+)
+_SHARED_NAMES = sa.text(
+    "SELECT r2.song_id, min(r2.target_text) FROM song_relations r1"
+    " JOIN song_relations r2 ON lower(r2.target_text) = lower(r1.target_text)"
+    " AND r2.kind = 'producer'"
+    " WHERE r1.kind = 'producer' AND r1.song_id = :song AND r2.song_id = ANY(:songs)"
+    " GROUP BY r2.song_id"
+)
+_PACES = ("slow", "unhurried", "medium", "brisk", "fast")
+_YEARS_APART = 15  # a jump worth a word
+# parts worth naming to a listener: a bass is in every second song
+_TELLING = {
+    "guitar": ("гитара", "guitar"),
+    "piano": ("пианино", "piano"),
+    "electric_piano": ("электропиано", "electric piano"),
+    "strings": ("струнные", "strings"),
+    "brass": ("медные духовые", "brass"),
+    "winds": ("духовые", "winds"),
+    "organ": ("орган", "organ"),
+}
+
+
+async def _name_producers(
+    s: AsyncSession, seed: dict[str, Any], picked: list[tuple[dict[str, Any], str]]
+) -> list[tuple[dict[str, Any], str]]:
+    """Name the producer the two songs really share. The label carried the current song's
+    first producer whoever the shared one was: wrong for 44% of the pairs in the library."""
+    songs = [r["song_id"] for r, _ in picked if r.get("song_id")]
+    rows = await s.execute(_SHARED_NAMES, {"song": seed.get("song_id"), "songs": songs})
+    names = {k: v for k, v in rows.all()}
+    return [
+        (r, f"общий продюсер ({names[r['song_id']]})")
+        if why.startswith("общий продюсер") and r.get("song_id") in names
+        else (r, why)
+        for r, why in picked
+    ]
+
+
+async def _context(
+    s: AsyncSession, seed: dict[str, Any], rows: list[dict[str, Any]], ru: bool
+) -> dict[str, Any]:
+    """What the notes are made of: sound profiles, the player's checked one-line facts,
+    samples between the current song and a pick, the current song's producers."""
+    mfs = [r["media_file_id"] for r in (seed, *rows) if r.get("media_file_id")]
+    songs = [r["song_id"] for r in rows if r.get("song_id")]
+    song = seed.get("song_id")
+    sound = (await s.execute(_SOUND, {"mfs": mfs})).mappings().all()
+    vibes = (await s.execute(_VIBES, {"songs": songs, "lang": "ru" if ru else "en"})).all()
+    sampled: dict[str, bool] = {}  # pick's song -> True when the pick took from the current one
+    producers: list[str] = []
+    if song:
+        for sid, tid, kind in (await s.execute(_SAMPLED, {"song": song, "songs": songs})).all():
+            took = kind in ("sample", "interpolation")  # song_id took from target_song_id
+            sampled[str(tid if sid == song else sid)] = took != (sid == song)
+        producers = [str(r[0]) for r in (await s.execute(_SEED_PRODUCERS, {"song": song})).all()]
+    return {
+        "sound": {str(r["media_file_id"]): dict(r) for r in sound},
+        "vibes": {str(k): v for k, v in vibes},
+        "sampled": sampled,
+        "producers": [x for x in producers if x],
+    }
+
+
+def _about_current(phrase: str, seed: dict[str, Any], producers: list[str]) -> bool:
+    """A story belongs here only when it leads back to the current song: it names the song,
+    its artist or its producer. Any other fact, however good, fell out of nowhere (the
+    owner, 2026-12-26)."""
+    hay = f" {fold(phrase)} "
+    title = fold(re.sub(r"\s*[\(\[].*", "", seed.get("title_display") or seed["title"]))
+    names = [fold(x) for x in re.split(r",|&| feat\.? ", seed["artist_display"] or "")]
+    names += [fold(x) for x in producers]
+    if len(title.split()) > 1:  # «Naive» and «Stars» are also plain words
+        names.append(title)
+    return any(len(n) >= 3 and f" {n} " in hay for n in (x.strip() for x in names))
+
+
+def _sound_diff(a: dict[str, Any], b: dict[str, Any], ru: bool) -> tuple[list[str], list[str]]:
+    """(what stays, what changes) from the current song `a` to the pick `b`, the most
+    audible first. Only calibrated traits and measured numbers."""
+    from musix.contexts.sound import derive as D
+    from musix.contexts.sound import words as W
+
+    i = 0 if ru else 1
+    ta, tb = set(a["traits"] or []), set(b["traits"] or [])
+    ea, eb = a["evidence"] or {}, b["evidence"] or {}
+    stays: list[str] = []
+    changes: list[str] = []
+    odd = eb.get("odd") or {}
+    for o in (odd.get("odd") or [])[:1]:
+        if ru and o.get("cls") in D.ODD_RU:
+            changes.append(f"в записи слышно: {D.ODD_RU[o['cls']]}")
+    if "late_beat" in (odd.get("form") or []) and (odd.get("first_beat") or 0) >= 25:
+        t = int(round(odd["first_beat"], -1))
+        changes.append((f"около {t} секунд играет без бита", f"no beat for about {t} seconds")[i])
+    if "drums_live" in tb and "drum_machine" in ta:
+        changes.append(("вместо драм-машины живые барабаны", "live drums instead of a machine")[i])
+    elif "drum_machine" in tb and "drums_live" in ta:
+        changes.append(("вместо живых барабанов драм-машина", "a drum machine, not live drums")[i])
+    elif "drums_live" in tb and "drums_live" in ta:
+        stays.append(("живые барабаны", "live drums")[i])
+    new = [n[i] for k, n in _TELLING.items() if k in tb and k not in ta]
+    if new:
+        changes.append(("добавляется: ", "adds: ")[i] + ", ".join(new[:2]))
+    stays += [n[i] for k, n in _TELLING.items() if k in tb and k in ta][:2]
+    if a["pace"] in _PACES and b["pace"] in _PACES:
+        d = _PACES.index(b["pace"]) - _PACES.index(a["pace"])
+        if d == 0:
+            stays.append((f"{W.PACE[b['pace']]} темп", f"{b['pace']} pace")[i])
+        else:
+            word = (("быстрее", "faster") if d > 0 else ("медленнее", "slower"))[i]
+            changes.append((("заметно ", "much ") if abs(d) > 1 else ("чуть ", "a bit "))[i] + word)
+    fa, fb = ((e.get("tech") or {}).get("fill") for e in (ea, eb))
+    if fa is not None and fb is not None and abs(fb - fa) >= 0.12:
+        changes.append(
+            (("плотнее", "denser") if fb > fa else ("просторнее, играет меньше всего", "sparser"))[
+                i
+            ]
+        )
+    if b["echo"] == "hall" and a["echo"] in ("dry", "little"):
+        changes.append(("много эха, как в зале", "a lot of echo, like a hall")[i])
+    elif b["echo"] == "dry" and a["echo"] in ("noticeable", "hall"):
+        changes.append(("почти без эха, вплотную", "almost no echo, close up")[i])
+    if "few_vocals" in tb and "few_vocals" not in ta:
+        changes.append(("почти без голоса", "hardly any vocals")[i])
+    return stays[:2], changes[:3]
+
+
+def notes(seed: dict[str, Any], r: dict[str, Any], why: str, ctx: dict[str, Any], ru: bool) -> str:
+    """What there is to say about this pick next to the current song. Worked out by code, the
+    model only words it: asked to compare by itself it read the table out."""
+    i = 0 if ru else 1
+    out = []
+    took = ctx["sampled"].get(str(r.get("song_id")))
+    if took is not None:
+        out.append(
+            (
+                (
+                    "связь: взяла сэмпл из текущей песни"
+                    if took
+                    else "связь: из неё взят сэмпл для текущей"
+                ),
+                ("link: samples the current song" if took else "link: the current song samples it"),
+            )[i]
+        )
+    if "звучание" not in why:
+        out.append(("связь: ", "link: ")[i] + why)
+    vibe = ctx["vibes"].get(str(r.get("song_id")))
+    if vibe and _about_current(vibe, seed, ctx["producers"]):
+        out.append(("связь с текущей: ", "story: ")[i] + vibe)
+    a = ctx["sound"].get(str(seed["media_file_id"]))
+    b = ctx["sound"].get(str(r["media_file_id"]))
+    if a and b:
+        stays, changes = _sound_diff(a, b, ru)
+        if stays:
+            out.append(("остаётся: ", "stays: ")[i] + ", ".join(stays))
+        if changes:
+            out.append(("меняется: ", "changes: ")[i] + "; ".join(changes))
+    y0, y1 = seed.get("year"), r.get("year")
+    if y0 and y1 and abs(y1 - y0) >= _YEARS_APART:
+        out.append((f"вышла в {y1}, текущая в {y0}", f"from {y1}, the current one from {y0}")[i])
+    return " | ".join(out) or ("близка по звуку", "sounds close")[i]
+
+
+# the tone, note → phrase (invented songs); three are drawn per song, so that the answers do
+# not share one template: Muse copies an example's opening word for word
+TONE = (
+    ("остаётся: неспешный темп | меняется: вместо драм-машины живые барабаны",
+     "Темп тот же, ленивый, только за установкой теперь живой человек: Nora Bell, **Paper Boats**."),
+    ("меняется: добавляется: медные духовые; чуть быстрее",
+     "Veld в **Glass Hour** прибавляют ходу и зовут медные."),
+    ("остаётся: гитара | меняется: почти без голоса",
+     "Гитара никуда не денется, а вот петь почти не будут: **Night Ferry** у The Lanes."),
+    ("меняется: около 40 секунд играет без бита",
+     "**Low Tide** у Ida Moss долго раскачивается, бита придётся подождать секунд сорок."),
+    ("связь: общий продюсер (Tom Hale) | меняется: заметно медленнее",
+     "За пультом снова Tom Hale, но Mark Dune в **Slow Fuse** никуда не торопится."),
+    ("меняется: просторнее, играет меньше всего; много эха, как в зале",
+     "После такой плотности у Oda Finn просторно, вся **Salt Road** утопает в эхе."),
+    ("связь: с того же альбома | остаётся: струнные",
+     "Пластинку можно не менять: **Second Window** Nora Bell отсюда же, и струнные на месте."),
+    ("меняется: почти без эха, вплотную",
+     "**Kitchen Radio** у Pale Horses суше и ближе, играют почти над ухом."),
+)  # fmt: skip
 
 
 def is_listen_next(message: str) -> bool:
@@ -294,47 +492,58 @@ async def answer_listen_next(
             return None
         seed = dict(seed_row)
         picked = await _pick_candidates(s, q, account_id, seed)
+        is_ru = (lang or "ru").lower().startswith("ru")
+        picked = await _name_producers(s, seed, picked)
+        ctx = await _context(s, seed, [r for r, _ in picked], is_ru)
     if not picked:
         return None
 
     seed_title = seed.get("title_display") or seed["title"]
     listing = "\n".join(
-        f"{i + 1}. {r['artist_display']} — {r.get('title_display') or r['title']}"
-        + (f" (альбом «{r['album']}»)" if r.get("album") else "")
-        + f" — причина: {why}"
+        f"{i + 1}. песня: {r.get('title_display') or r['title']} | артист: {r['artist_display']}"
+        f" | заметка: {notes(seed, r, why, ctx, is_ru)}"
         for i, (r, why) in enumerate(picked)
     )
-    is_ru = (lang or "ru").lower().startswith("ru")
     n = len(picked)
     marks = ", ".join(pick_marker(i + 1) for i in range(n))
     system = (
-        "Ты музыкальный помощник. Слушатель спросил, что послушать после текущей песни. "
-        "Треки из его библиотеки УЖЕ подобраны ниже. "
-        "Напиши короткий живой ответ, объяснив, почему именно эти треки хорошо продолжат настроение.\n"
-        "ФОРМАТ:\n"
-        "- Можно начать одной короткой фразой-подводкой (не обязательно).\n"
-        "- Затем по одному короткому абзацу (1–2 предложения) на каждый трек, строго в порядке списка. "
-        "В абзаце назови трек и выдели его название **жирным**; объясни, чем он продолжит текущую "
-        "песню (звучание, настроение, общий продюсер или альбом — опирайся на причину из списка).\n"
-        f"- Каждый абзац заканчивай отдельной строкой с меткой его трека: {marks}. "
-        "Метка — ровно одна на трек и только в конце его абзаца; на её место приложение поставит "
-        "карточку трека, поэтому не перечисляй треки ещё раз в конце.\n"
-        "- Без заголовков, списков и итогового резюме.\n"
-        "СТРОГО: упоминай ТОЛЬКО треки из списка ниже, не придумывай и не добавляй никаких других песен. "
-        "Отвечай по-русски."
+        "Слушатель спросил, что поставить после текущей песни. Треки из его библиотеки УЖЕ "
+        "подобраны ниже, у каждого есть заметка: что остаётся от текущей песни и что меняется. "
+        "Скажи про каждый одну фразу, как друг за вертушкой: что сейчас услышишь на переходе.\n"
+        "О ЧЁМ: выбери из заметки одну-две детали, самые слышные, остальное пропусти. Если есть "
+        "связь с текущей песней, начни с неё. Сверх заметки ничего: ты этих песен не слышал, "
+        "поэтому молчи про голос, настроение, смысл текста и известность. Если деталь в заметке "
+        "одна, скажи только её, без добавок вроде «остальное как сейчас».\n"
+        "КАК: разговорно и складно, 8–20 слов, законченная фраза. Слова заметки переводи на "
+        "человеческий: «меняется», «добавляется», «текущая» в ответе не пиши. Четыре фразы "
+        "строятся по-разному и не повторяют обороты друг друга. Порядковых слов («сначала», "
+        "«потом», «далее», «завершает») нет.\n"
+        "ПРИМЕРЫ (песни выдуманы; бери манеру, а не слова):\n"
+        + "".join(f"{n} → {t}\n" for n, t in random.Random(str(seed["id"])).sample(TONE, 3))  # noqa: S311
+        + "ФОРМАТ:\n"
+        "- По абзацу на трек, в порядке списка. Артист и песня буква в букву как в списке, название "
+        "песни **жирным**, без кавычек.\n"
+        f"- После каждого абзаца отдельной строкой метка его трека: {marks}. Ровно одна метка на "
+        "трек: на её место приложение поставит карточку, поэтому не перечисляй треки ещё раз.\n"
+        "- Без вступления, заголовков, списков, итога, восклицаний и длинных тире. Без слов "
+        "«идеально», «органично», «атмосфера», «вайб», «энергия», «волна», «звучание».\n"
+        "СТРОГО: только треки из списка, никаких других песен. Отвечай по-русски."
         if is_ru
-        else "You are a music assistant. The listener asked what to play next. "
-        "The tracks from their library are ALREADY chosen below. "
-        "Explain briefly and naturally why these tracks follow well.\n"
+        else "The listener asked what to play after the current song. The tracks from their library "
+        "are ALREADY chosen below; after the colon is what is notable about each next to the current "
+        "one. Introduce each in one phrase, like a friend flipping through records.\n"
+        "ABOUT: take one detail from the note, the most curious, two at most. Nothing beyond the "
+        "note: you have not heard these songs, so stay silent on voice, mood, lyrics and fame.\n"
+        "HOW: plain and spoken, 8-18 words, not the note's own wording. Build the phrases "
+        "differently: the artist first in one, the song in another, the detail in a third. No "
+        "ordinal openers ('first', 'then', 'finally').\n"
         "FORMAT:\n"
-        "- You may open with one short lead-in sentence (optional).\n"
-        "- Then one short paragraph (1–2 sentences) per track, in the list's order. Name the track "
-        "with its title in **bold** and say why it follows the current song (sound, mood, shared "
-        "producer or album — lean on the listed reason).\n"
-        f"- End each paragraph with a line holding its track's marker: {marks}. Exactly one marker "
-        "per track, only at the end of its paragraph: the app puts the track's card there, so do not "
-        "list the tracks again at the end.\n"
-        "- No headings, lists or closing summary.\n"
+        "- One paragraph per track, in the list's order. The artist and the song exactly as listed, "
+        "the title in **bold**, no quotes.\n"
+        f"- After each paragraph a line holding its track's marker: {marks}. Exactly one marker per "
+        "track: the app puts the track's card there, so do not list the tracks again.\n"
+        "- No lead-in, headings, lists, closing summary, exclamation marks or long dashes. No "
+        "'perfect', 'vibe', 'energy'.\n"
         "STRICT: mention ONLY the tracks listed below; never invent or name any other song."
     )
     prompt = (
@@ -364,8 +573,8 @@ async def answer_listen_next(
             await llm.chat(
                 [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                 kind="track_chat_listen_next",
-                temperature=0.35,
-                max_tokens=560,
+                temperature=0.7,
+                max_tokens=2000,  # a reasoning model's thoughts count too: 560 cut Muse off
                 cache=False,
                 on_delta=lambda chunk: sink.on_status({"stage": "answer_delta", "text": chunk}),
             )

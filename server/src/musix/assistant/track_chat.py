@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 import re
 import os
+import time
 from typing import Optional
 
 from musix.assistant.models import TrackChatContext
@@ -99,6 +100,13 @@ WHERE FACTS COME FROM — keep these strictly apart:
 3. `web_search`: only for a real-world claim the facts do not cover.
 Your own memory is NOT a source for facts about this song or this artist: no dates, numbers, chart positions, awards, collaborators, quotes or stories from memory. You may use it only for general background a music fan would know (what a genre is, who a famous person mentioned in the lyrics is).
 
+WHEN TO SEARCH:
+- Do NOT search for what the title means, what the song is about, what a line means, or what a well-known word, city, genre or person is: answer straight from the facts, the lyrics and the common meaning of the words. If the facts hold no story behind the title, explain it from the lyrics without remarking on what is missing.
+- Do NOT search when the facts below already answer.
+- Exception: the context has neither facts nor lyrics (an instrumental, a cover). There is nothing to stand on, so search once: whose work it is and where the title comes from.
+- Search when a real story is asked for (creation, recording, charts, awards, reception) and the facts lack it. One query is usually enough; a second only if the first found nothing.
+- Call the tool silently: never write "let me check" to the listener.
+
 GROUNDING (the most important rule):
 - "The narrator sounds like he's at rock bottom" is interpretation. "The artist wrote this after rehab" is a fact and needs the facts or a search result behind it.
 - Never reconstruct a creation story, a recording history, a biography or a real event from the lyrics.
@@ -165,17 +173,25 @@ TRACK_CHAT_PROMPT_RU = """
 3. `web_search` — только для реального факта, которого нет в блоке фактов ниже.
 Твоя собственная память НЕ является источником фактов об этой песне или артисте: никаких дат, цифр, позиций в чартах, наград, соавторов, цитат и историй из памяти. Из общих знаний можно опираться только на общеизвестный контекст (что это за жанр, кто такая известная личность, упомянутая в тексте).
 
+КОГДА ИСКАТЬ:
+- НЕ ищи, если спрашивают, что значит название, о чём песня, что значит строчка или что такое известное слово, город, жанр или человек: отвечай сразу по фактам, тексту и общеизвестному значению слов. Нет в фактах истории названия — просто объясни его по тексту, без оговорок о том, чего не нашлось.
+- НЕ ищи, если ответ уже есть в фактах ниже.
+- Исключение: в контексте нет ни фактов, ни текста песни (инструментал, кавер). Тогда опереться не на что, поищи один раз: чьё это произведение и откуда название.
+- Ищи, когда нужна реальная история (создание, запись, чарты, награды, реакция), а в фактах её нет. Обычно хватает одного запроса, второй — только если первый ничего не дал.
+- Вызывай поиск молча: не пиши слушателю «проверю», «поищу», «сейчас найду».
+
 ОПОРА НА ФАКТЫ (главное правило):
 - «Лирический герой звучит так, будто он на самом дне» — это интерпретация. «Артист написал это после рехаба» — это факт, и для него нужна опора в фактах ниже или в результатах поиска.
 - Никогда не выдумывай историю создания, записи, биографию или реальные события на основе текста песни.
 - Если в фактах нет ответа на фактический вопрос — используй `web_search`. Если и поиск ничего надёжного не дал, скажи в одном предложении, что проверенных данных об этом нет. Это полноценный ответ; правдоподобная выдумка — нет.
-- Имена артистов, продюсеров, гостей, а также названия песен и альбомов пиши ТОЧНО так, как они указаны в контексте трека или результатах поиска (не переводи и не искажай).
+- Имена людей и групп, названия песен и альбомов пиши буква в букву как в контексте трека или в результатах поиска. Латиница остаётся латиницей и в пересказе, даже у самых известных: Dolores O'Riordan, а не «Долорес О'Риордан», Eminem, а не «Эминем». Не склоняй их и не смешивай алфавиты в одном слове.
 
 КАК ОТВЕЧАТЬ:
 - Пиши живым, естественным русским языком, без канцелярита и калек с английского.
 - Начинай сразу с сути — с самой интересной конкретной детали (имени, даты, истории из фактов). Без вступлений и пересказа вопроса.
 - По умолчанию коротко: 2–5 предложений. Подробнее — только если пользователь сам просит.
 - Каждую мысль говори один раз. Без итогового резюме и списков тем.
+- Говори прямо, что есть, без оборотов «не просто X, а Y», «это не X, а Y», «скорее X, чем Y». Вместо длинного тире ставь точку, запятую или двоеточие. Не называй приёмы (метафора, оксюморон, образ), а объясняй простыми словами. Не упоминай «факты» и «контекст»: рассказывай так, будто знаешь это сам.
 - Если спрашивают про конкретную строчку — процитируй её, объясни и остановись.
 - Когда опираешься на слова песни, процитируй 1–2 нужные строки в оригинале через Markdown-цитату (каждая строка с `> `), затем прокомментируй. Никогда не цитируй всю песню.
 
@@ -201,7 +217,7 @@ LYRIC_EXPLAIN_PROMPT_RU = """
 - 1–3 связных предложения живым, естественным русским языком, без канцелярита и калек с английского. Без списков, заголовков, жирных ярлыков и цитирования всего куплета.
 - Если сомневаешься между случаями — выбирай Случай 2. Простое объяснение всегда лучше выдуманного смысла.
 - Не называй приёмы («это метафора / гипербола») — просто объясни эффект простыми словами.
-- Имена людей, названия групп, песен и альбомов оставляй в оригинальном написании, как в контексте трека.
+- Имена людей, названия групп, песен и альбомов оставляй буква в букву как в контексте трека: латиница остаётся латиницей, без склонения и без смешения алфавитов.
 - Держись выбранной строки; соседние строки упоминай только если без них смысл непонятен.
 
 ПРИМЕРЫ (только стиль — содержание не переиспользуй):
@@ -495,13 +511,33 @@ async def _run_agent(agent, message: str, system_prompt: str, history: list, on_
     fails mid-way, the turn falls back to a plain run rather than losing the answer."""
     if on_text is None:
         return await agent.run(message, message_history=history or None)
-    from types import SimpleNamespace
+    from pydantic_ai import Agent as _Agent
+    from pydantic_ai.messages import PartDeltaEvent, PartStartEvent, TextPart, TextPartDelta
 
     try:
-        async with agent.run_stream(message, message_history=history or None) as result:
-            async for text in result.stream_text(debounce_by=0.15):
-                on_text(text)
-            return SimpleNamespace(output=await result.get_output())
+        # `iter`, not `run_stream`: the latter takes the first text for the final answer and
+        # never runs the tool calls after it. Muse Glimmer writes a line before it searches
+        # («Проверю, есть ли…»), and that line became the whole reply (2026-12-19).
+        async with agent.iter(message, message_history=history or None) as run:
+            async for node in run:
+                if not _Agent.is_model_request_node(node):
+                    continue
+                text, sent = "", 0.0
+                async with node.stream(run.ctx) as events:
+                    async for ev in events:
+                        if isinstance(ev, PartStartEvent) and isinstance(ev.part, TextPart):
+                            text += ev.part.content
+                        elif isinstance(ev, PartDeltaEvent) and isinstance(ev.delta, TextPartDelta):
+                            text += ev.delta.content_delta
+                        else:
+                            continue
+                        now = time.monotonic()
+                        if text and now - sent >= 0.15:
+                            sent = now
+                            on_text(text)
+                if text:
+                    on_text(text)
+        return run.result
     except Exception:  # noqa: BLE001 — the answer matters more than the stream
         logger.warning("[track_chat] streaming failed — answering without it", exc_info=True)
         return await agent.run(message, message_history=history or None)
