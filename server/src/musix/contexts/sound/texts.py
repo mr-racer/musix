@@ -3,9 +3,10 @@ picks one, an editor pass rewrites it against the facts, code applies only the o
 explicit lines. A text is saved only when every step passes; otherwise the row says `none`
 (no strong fact) or `rejected`, and nothing is generated again until the facts change.
 
-The song «изюминка» is demo4/signature6.py + textpass.py as the owner last reviewed them
-(2026-10-18): sound only, no names or titles, no timecodes, never "the beat drops"; what is
-rare for the genre is the trick, and that rarity is marked by code from the Genius tags.
+The song «изюминка» keeps demo4/signature6.py's choice of facts; its voice is a music lover's
+since 2026-12-26 (the owner: the old phrases were watery and read like an AI): sound only, no
+names or titles, no timecodes, never "the beat drops"; what is rare for the genre is the trick,
+and that rarity is marked by code from the Genius tags.
 Not ported: the Genius description sentences (prod keeps the page's facts, not its text)."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import random
 import re
 from typing import Any
 
@@ -21,7 +23,7 @@ from musix.infra.llm import Llm, strip_fences
 
 log = logging.getLogger("musix.sound")
 NO_THINK = {"chat_template_kwargs": {"enable_thinking": False}}
-SIGNATURE_VER = 1  # part of facts_hash: a prompt change regenerates
+SIGNATURE_VER = 2  # part of facts_hash: a prompt change regenerates
 
 # ── facts ─────────────────────────────────────────────────────────────────────
 
@@ -62,11 +64,11 @@ FORM_RU = {
     "many_parts": "много разных частей",
 }
 EXTREMES_RU = {
-    "very_wide": "очень широкая сцена",
-    "near_mono": "почти моно",
-    "bone_dry": "совсем сухо",
+    "very_wide": "всё разведено далеко в стороны, во всю ширину",
+    "near_mono": "всё собрано в одну точку посередине",
+    "bone_dry": "никакого эха, всё вплотную к уху",
     "drowned_in_echo": "всё тонет в эхе",
-    "sparse": "почти пустая аранжировка",
+    "sparse": "играет мало что, почти пусто",
     "sharp_dynamics": "резкие перепады громкости",
     "voice_in_echo": "голос в сильном эхе",
     "bare_808": "голый 808 под голос",
@@ -120,6 +122,37 @@ def genre(tags: list[str]) -> str:
     return best if votes[best] else ""
 
 
+VIOLINS = (
+    "скрипка", "две скрипки", "три скрипки", "четыре скрипки", "пять скрипок", "шесть скрипок",
+    "семь скрипок", "восемь скрипок", "девять скрипок", "десять скрипок",
+)  # fmt: skip
+
+
+def violins(n: int) -> str:
+    return VIOLINS[n - 1] if n <= len(VIOLINS) else "больше десяти скрипок"
+
+
+def background(f: dict[str, Any]) -> str:
+    """What the phrase may take one touch of colour from: pace, parts, echo, what stands aside."""
+    n = f["names"]
+    out = [f"темп {f['tempo']['words']}"] if f["tempo"].get("words") else []
+    for k in ("drums", "bass", "guitar", "piano", "other"):
+        v = n.get(k)
+        if v and v != "синты и прочее":
+            out.append("бас" if k == "bass" and v != "808-бас" else v)
+    if f.get("echo_w"):
+        out.append(f["echo_w"])
+    for st in f["stems"]:
+        who = {"guitar": n.get("guitar"), "piano": n.get("piano"), "other": n.get("other")}
+        v, pan = who.get(st["stem"]), st.get("pan") or 0.0
+        if v and v != "синты и прочее" and abs(pan) >= 0.5:
+            out.append(f"{v}: заметно {'слева' if pan < 0 else 'справа'}")
+    sung = sum(b - a for a, b in f["lanes"].get("vocals", [])) / f["dur"]
+    if 0.05 <= sung < 0.4:
+        out.append("поют мало, больше играют")
+    return "; ".join(out)
+
+
 def credit_people(g: D.Genius) -> dict[str, list[str]]:
     """The credits that put a sound on the record (features5's credit_people)."""
     return {
@@ -139,18 +172,19 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
     gen = genre(g.tags)
 
     def rare(what: tuple[str, ...]) -> str:
-        return f" (для жанра «{gen}» это редкость)" if gen in what else ""
+        return f" (для жанра «{gen}» такое нечасто)" if gen in what else ""
 
     cp = credit_people(g)
     for o in why.get("odd", [])[:2]:  # an unusual sound with its place; a crowd is rare anywhere
         name = D.ODD_RU.get(o["cls"], o["cls"])
+        name = {"телефон": "телефонный звонок"}.get(name, name)
         crowd = bool(CROWD.search(name))
         out.append(
             (
                 10 if crowd else 9,
                 "необычный звук",
-                f"{where(o['t'], dur)} в миксе слышно: {name}"
-                + (" (в студийной записи это редкость)" if crowd else ""),
+                f"{where(o['t'], dur)} слышно: {name}"
+                + (" (в студийной записи такое нечасто)" if crowd else ""),
             )
         )
     for form in why.get("form", []):
@@ -176,8 +210,8 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
                 (
                     10,
                     "форма",
-                    f"{how_long(t0)} бита нет совсем"
-                    + (f" — звучат только: {', '.join(alone)}" if alone else "")
+                    f"{how_long(t0)} бита нет"
+                    + (f", только: {', '.join(alone)}" if alone else "")
                     + "; потом вступает бит",
                 )
             )
@@ -186,16 +220,12 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
     strings = [r for r in STRING_ROLES if cp.get(r)]
     if strings:
         n_vln = len(cp.get("Violin") or [])
-        parts = (
-            (["виолончель"] if cp.get("Cello") else [])
-            + ([f"скрипки ({n_vln})" if n_vln > 1 else "скрипка"] if n_vln else [])
-            + (["альт"] if cp.get("Viola") else [])
-        )
+        parts = ([violins(n_vln)] if n_vln else []) + (["виолончель"] if cp.get("Cello") else [])
         arr = (
             any(r in cp for r in ("Strings Arranger", "Orchestra Arranger", "Conductor"))
             or n_vln >= 3
         )
-        txt = ("оркестровая аранжировка струнных" if arr else "живые струнные") + (
+        txt = ("играет живой струнный оркестр" if arr else "живые струнные") + (
             f": {', '.join(parts)}" if parts else ""
         )
         # an orchestra in hip-hop is the trick (owner ✓); one cello under a wall of sound is not
@@ -240,12 +270,12 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
             (
                 6 if gen == "рок" else 9,
                 "плотность",
-                "очень плотный звук: частоты заняты почти сплошь, как стена"
-                + (f"; в этой стене: {', '.join(parts)}" if parts else ""),
+                "всё забито под завязку, свободного места почти нет"
+                + (f"; среди прочего {', '.join(parts)}" if parts else ""),
             )
         )
     if fill is not None and fill <= 0.12:
-        out.append((8, "плотность", "очень разреженный звук: между партиями много пустого места"))
+        out.append((8, "плотность", "очень пусто: играет мало что, между нотами тишина"))
     # traits only where the naming was calibrated; the bass type never was, so it is just «бас»
     tr = [
         ("бас" if t in ("808-бас", "синт-бас", "бас-гитара") else t)
@@ -265,45 +295,62 @@ def signature_facts(f: dict[str, Any], g: D.Genius) -> list[tuple[str, str]]:
     out.sort(key=lambda r: -r[0])
     if not out or out[0][0] < 7:
         return []
-    return [(k, t) for _, k, t in out[:4]]
+    top = [(k, t) for _, k, t in out[:4] if k != "черты"]
+    # width says little next to a player or a strange sound
+    if any(k in ("состав записи", "необычный звук", "форма") for k, _ in top):
+        top = [x for x in top if x[1] != EXTREMES_RU["very_wide"] and x[1] != "в треке есть семпл"]
+    return [*top, ("фон", background(f))]
 
 
 # ── the LLM passes ───────────────────────────────────────────────────────────
 
 RULES = (
-    "Напиши по-русски одну фразу (до 28 слов) о том, что особенного в ЗВУКЕ этой песни, — так, "
-    "как сказал бы "
-    "знакомый меломан: коротко, живо, обычным языком. Это утверждение о самом звуке, не совет. "
-    "Возьми ОДНУ главную "
-    "деталь (первую в списке; можно связать со второй) и скажи, что слышно и почему это "
-    "особенное. Если в факте "
-    "сказано, что для жанра это редкость, — обыграй это.\n"
-    "Строго нельзя: имена людей и групп, названия песен и семплов, любые латинские слова; время "
-    "в формате м:сс "
-    "(говори «в начале», «в середине», «ближе к концу»); про то, что бит или партия пропадает, "
-    "обрывается или "
-    "замолкает; «Слушай», «Послушай», «Обрати внимание», «В наушниках», «В треке», «Здесь»; «это "
-    "не просто …, а …», "
-    "«прорастает», «переплетаются», «тонет», «растворяется», «создаёт», «атмосфера», "
-    "«уникальный», восклицания. "
-    "Про эхо и сухость — только если это отдельный факт. «Редкость для жанра» — только если это "
-    "написано в факте, и "
-    "только про тот факт. 808 пиши цифрами.\n"
-    "Грамматика и согласование родов безупречны. Используй ТОЛЬКО факты ниже, ничего не добавляй.\n"
-    "Образцы тона (бери манеру, не слова):\n"
-    "«Почти полторы минуты звучат только голос и пианино, и бит после этой тишины ощущается как "
-    "удар.»\n"
-    "«Струнные звучат плотным слоем: виолончель и шесть скрипок сливаются в одно целое.»\n"
-    "«С первых секунд слышен живой гул толпы — для студийной записи редкость.»\n"
-    'Ответ — только JSON: {"phrase": "..."}'
+    "Ты пишешь подпись под песней в музыкальном приложении. Её читают, пока песня играет: "
+    "взглянул, улыбнулся, слушаешь дальше.\n"
+    "Голос: меломан, который вечером ставит другу пластинку. Тепло, спокойно, чуть с ленцой, "
+    "разговорно. 8–16 слов: одна мысль и маленький поворот к ней, наблюдение или улыбка. Оба "
+    "предложения, если их два, полные: хвост из одного слова («Спокойно.», «Непривычно.») не "
+    "годится.\n"
+    "Выбери в фактах то, что реально услышать и о чём приятно сказать: живые музыканты, странный "
+    "призвук, долгое вступление без бита. Плотность и ширина годятся, когда больше ничего нет. Из "
+    "«фона» можно взять одну деталь или ничего. Не перечисляй.\n"
+    "Правда: только инструменты, числа и события из фактов. Слева и справа только то, про что это "
+    "сказано в фактах. Не объясняй причин. Если факт помечен как нечастый для жанра, обыграй "
+    "соседство (что рядом с чем играет), а не саму редкость.\n"
+    "Язык: простой русский, фраза складная и понятная с первого раза, такая, какую человек "
+    "скажет вслух. Без восклицаний и вопросов, имён, названий, латиницы, времени цифрами. Без "
+    "слов «звучит», «звук», «сцена», «частоты», «аранжировка», «микс», «атмосфера», "
+    "«пространство», «словно», «будто», «живое дыхание», «живая ткань», «цепляет», «ощущение». Не "
+    "говори, что бит пропадает или молчит. 808 пиши цифрами.\n"
+    "Напиши ШЕСТЬ разных вариантов: разные слова в начале, разный ход мысли, хотя бы два с лёгкой "
+    "улыбкой.\n"
+)
+# the tone; four are drawn per song, so three thousand phrases do not share one template
+TONE = (
+    "Полторы минуты одно пианино с голосом. Бит подождёт, спешить некуда.",
+    "Труба с хрипотцой, живая. С такой и дождь за окном к месту.",
+    "Гитары разошлись по углам, голос остался посередине один.",
+    "Вроде драм-машина, а рядом целый ряд смычков. И ведь уживаются.",
+    "Контрабас ворчит где-то внизу, никому не мешает. Хорошо устроился.",
+    "Поют тут мало, зато играют так, что и не надо.",
+    "Эха столько, что голос приходит к тебе дважды.",
+    "Хор подкрался под конец, как соседи на запах пирога.",
+    "Никакого эха: поют прямо в ухо, как по секрету.",
+    "Скретчи в середине, как привет из другого десятилетия.",
+    "Припева так и не дождёшься. Да и бог с ним, без него хорошо сидим.",
+    "Играют втроём, а места на диване ещё полно.",
 )
 JUDGE = (
-    "Ниже факты о звуке песни и варианты одной фразы про её изюминку. Выбери лучший: он точно "
-    "опирается на факты, "
-    "ничего не выдумывает, звучит живо и по-человечески, а не как отчёт, и говорит о том, что в "
-    "звуке действительно "
-    "особенное. Если все варианты скучные, канцелярские или неточные — ответь -1. "
-    'Ответ — только JSON: {"best": номер_варианта_с_0_или_-1}'
+    "Ты редактор с хорошим вкусом. Ниже факты о песне и варианты подписи к ней. Выбери один, "
+    "который не стыдно показать: он правдив (ничего сверх фактов), складный по-русски, "
+    "осмысленный и с характером. Не бери голый пересказ факта, вымученные шутки, странные "
+    "сочетания слов и пафос. Если таких нет, ответь -1.\n"
+    'Ответ — только JSON: {"best": номер_с_0_или_-1}'
+)
+PROOF = (
+    "Ты корректор. Исправь в подписи только ошибки русского языка: падежи, согласование, "
+    "опечатки, пунктуацию. Слова, тон и смысл не меняй. Если ошибок нет, верни как есть.\n"
+    'Ответ — только JSON: {"text": "..."}'
 )
 EDITOR = (
     "Ты редактор коротких текстов о звуке музыки для внимательных слушателей. Ниже факты и "
@@ -327,22 +374,88 @@ EDITOR = (
     "{extra}"
     'Ответ — только JSON: {{"text": "..."}}'
 )
-SIGNATURE_EDIT = (
-    "Это одна фраза. Без имён, названий и латиницы; без таймкодов (говори «в начале», «в "
-    "середине», «ближе к "
-    "концу»); не говори, что бит или партия пропадает или замолкает; «редкость для жанра» — "
-    "только если это есть "
-    "в фактах; 808 — цифрами."
+STALE = re.compile(
+    r"будто|словно|\bзвук|звучи|звучан|сцен|частот|аранжиров|микс|атмосфер|пространств|дыхани|"
+    r"живая ткань|редк|нечаст|непривычн|необычн|цепля|ощущен|"
+    r"создаё|погружа|раствор|перепл|наушник|\bслушай|[!?]",
+    re.I,
+)
+GONE = re.compile(r"\b(бит|ритм|ударн|барабан)\w*[^.]*\b(исчез|пропа|молч|замолк|обрыва)", re.I)
+
+
+# an instrument the phrase names has to be in the facts: (in the phrase, any of these in the facts)
+PLAYED = (
+    ("скрип", "скрип|струнн"),
+    ("смычк", "скрип|струнн|виолонч"),
+    ("виолонч", "виолонч"),
+    ("оркестр", "оркестр"),
+    ("гитар", "гитар"),
+    ("рифф", "гитар"),
+    ("клавиш", "клавиш|пиан|орган"),
+    ("пиан", "пиан"),
+    ("роял", "пиан"),
+    ("орган", "орган"),
+    ("синт", "синт"),
+    ("сакс", "саксоф"),
+    ("труб", "труб"),
+    ("тромб", "тромб"),
+    ("духов", "духов|сакс|труб"),
+    ("флейт", "флейт"),
+    (r"\bбас", "бас"),
+    ("контрабас", "контрабас"),
+    ("бочк", "бочк"),
+    ("тарел", "тарел"),
+    (r"\bхор", r"\bхор|бэк-вокал"),
+    ("драм-машин", "драм-машин"),
+    ("живые барабан", "живые барабан"),
+    ("семпл", "семпл"),
+    ("хлоп", "хлоп"),
+    ("гол[оа]с", "голос|вокал|поют"),
 )
 
 
-def check_signature(phrase: str) -> list[str]:
-    """Only the owner's explicit lines; wording and claims beyond the facts are the editor's."""
+def _words(t: str) -> list[str]:
+    return re.findall(r"[а-яё0-9]+", t.lower())
+
+
+def _threes(t: str) -> set[tuple[str, ...]]:
+    w = _words(t)
+    return {tuple(w[i : i + 3]) for i in range(len(w) - 2)}
+
+
+def check_signature(phrase: str, facts_text: str) -> list[str]:
+    """What code can tell: the owner's lines, words that give the machine away, a side or a time
+    the facts do not name, a line lifted from the examples."""
     problems = []
+    p, facts = phrase.lower(), facts_text.lower()
     if re.search(r"[A-Za-z]{2,}", phrase):
         problems.append("имена и названия нельзя")
     if re.search(r"\b\d{1,2}:\d\d\b", phrase):
         problems.append("таймкод")
+    if m := STALE.search(p):
+        problems.append(f"слово «{m[0]}»")
+    if GONE.search(p):
+        problems.append("бит не пропадает")
+    if re.search(r"полминут|секунд", p) or ("минут" in p and "минут" not in facts):
+        problems.append("времени нет в фактах")
+    if "тишин" in p and "тишин" not in facts:
+        problems.append("тишины нет в фактах")
+    for part in re.split(r"[.,;]", p):
+        for side in ("лев", "прав"):
+            if re.search(
+                rf"\b(с|в|по)?{side}(а|о|ую|ой|ом|ый|ая|ое|ого|ему|ее|ей|ые|ых)\b", part
+            ) and not any(
+                w in part and re.search(rf"{w}[^;]*: заметно с{side}", facts)
+                for w in ("гитар", "клавиш", "пиан", "струнн", "духов")
+            ):
+                problems.append("стороны нет в фактах")
+    if any(re.search(a, p) and not re.search(b, facts) for a, b in PLAYED):
+        problems.append("инструмента нет в фактах")
+    said = [_words(x) for x in re.split(r"[.…]+", p) if _words(x)]
+    if len(_words(p)) < 6 or any(len(x) < 3 for x in said[1:]):
+        problems.append("обрывок")
+    if any(_threes(p) & _threes(t) for t in TONE):
+        problems.append("взято из примера")
     return problems
 
 
@@ -375,61 +488,64 @@ async def signature(llm: Llm, fl: list[tuple[str, str]], used: list[str]) -> tup
     """(state, text): ok + the phrase, none (no strong fact), rejected (nothing passed)."""
     if not fl:
         return "none", None
-    lines = "\n".join(f"{i + 1}. [{k}] {t}" for i, (k, t) in enumerate(fl))
-    avoid = (
-        ("\nУ других песен фразы начинались так — начни иначе: " + " | ".join(used[-12:]))
-        if used
-        else ""
-    )
-    prompt = f"{RULES}{avoid}\n\nФакты о звуке песни:\n{lines}"
-    tries: list[tuple[str, list[str]]] = []
-    good: list[str] = []
-    for i in range(5):  # three candidates that pass the checks, five attempts at most
-        if len(good) >= 3:
-            break
-        hint = (
-            ("\n\nПрошлый вариант отклонён: " + "; ".join(tries[-1][1]) + ". Исправь.")
-            if tries and i >= 3
+    facts_text = "Факты о песне:\n" + "\n".join(f"- [{k}] {t}" for k, t in fl)
+    tone = random.Random(facts_text).sample(TONE, 4)  # noqa: S311 (a draw, not a secret)
+    prompt = (
+        RULES
+        + "Примеры только для тона, их слова и шутки не бери:\n"
+        + "\n".join(f"«{t}»" for t in tone)
+        + (
+            "\nУ других песен подписи начинались так, начни иначе: " + " | ".join(used[-12:])
+            if used
             else ""
         )
+        + '\nОтвет — только JSON: {"phrases": ["...", "...", "...", "...", "...", "..."]}'
+        + f"\n\n{facts_text}"
+    )
+    good: list[str] = []
+    for _ in range(3):  # six at a time until three pass the checks
+        if len(good) >= 3:
+            break
         try:
-            phrase = str(
-                await _json(llm, prompt + hint, "phrase", "sound_signature", 0.85, False)
-            ).strip()
-        except (ValueError, KeyError) as e:  # bad JSON; an unreachable LLM raises Unavailable
-            tries.append(("", [f"ошибка: {e}"]))
+            drafts = await _json(llm, prompt, "phrases", "sound_signature", 0.8, False)
+        except (ValueError, KeyError):  # bad JSON; an unreachable LLM raises Unavailable
             continue
-        bad = check_signature(phrase)
-        if bad:
-            tries.append((phrase, bad))
-        elif phrase not in good:
-            good.append(phrase)
+        for d in drafts if isinstance(drafts, list) else []:
+            phrase = str(d).strip().strip("«»")
+            if phrase and phrase not in good and not check_signature(phrase, facts_text):
+                good.append(phrase)
     if not good:
         return "rejected", None  # no phrase beats a bad one
-    best = 0
-    if len(good) > 1:
-        facts_lines = "\n".join(f"- [{k}] {t}" for k, t in fl)
-        opts = "\n".join(f"{i}. {c}" for i, c in enumerate(good))
-        try:
-            best = int(
-                await _json(
-                    llm,
-                    f"{JUDGE}\n\nФакты:\n{facts_lines}\n\nВарианты:\n{opts}",
-                    "best",
-                    "sound_judge",
-                    0.0,
-                    True,
-                )
+    opts = "\n".join(f"{i}. {c}" for i, c in enumerate(good))
+    try:
+        best = int(
+            await _json(
+                llm,
+                f"{JUDGE}\n\n{facts_text}\n\nВарианты:\n{opts}",
+                "best",
+                "sound_judge",
+                0.0,
+                True,
             )
-        except (ValueError, KeyError):
-            best = 0
+        )
+    except (ValueError, KeyError, TypeError):
+        best = 0
     if not 0 <= best < len(good):
         return "rejected", None  # the judge found them all dull
-    facts_text = "\n".join(f"- [{k}] {t}" for k, t in fl)
-    phrase = await edit(llm, facts_text, good[best], SIGNATURE_EDIT)
-    if check_signature(phrase):  # the editor broke an explicit line: keep the judged draft
-        phrase = good[best]
-    return "ok", phrase
+    return "ok", await _proofread(llm, good[best], facts_text)
+
+
+async def _proofread(llm: Llm, phrase: str, facts_text: str) -> str:
+    """Grammar only: a proof that rewrote the phrase is dropped."""
+    try:
+        out = str(
+            await _json(llm, f"{PROOF}\n\nПодпись:\n{phrase}", "text", "sound_edit", 0.0, True)
+        ).strip()
+    except (ValueError, KeyError):
+        return phrase
+    a, b = {w[:4] for w in _words(phrase)}, {w[:4] for w in _words(out)}
+    same = len(a & b) >= 0.8 * max(len(a), len(b), 1)
+    return out if same and not check_signature(out, facts_text) else phrase
 
 
 # ── album and artist timeline (demo4/album6.py) ──────────────────────────────
