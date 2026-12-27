@@ -38,9 +38,11 @@ from musix.contexts.identity.models import instance_settings
 from musix.contexts.knowledge.models import llm_cache
 from musix.errors import Unavailable
 
-DEFAULT_MODEL = "openai/gpt-oss-20b"  # v1's
+AUTO_MODEL = "auto"
+DEFAULT_MODEL = AUTO_MODEL
 DEFAULT_KEY = "lm-studio"  # v1's: local servers want *a* key
 TIMEOUT = httpx.Timeout(600.0, connect=5.0)  # a 27b model writes a bio in minutes
+MODEL_PROBE_TIMEOUT = 3.0
 CONFIG_TTL = 5.0
 # The turn lock: an assistant turn holds it SHARED for its whole run, a bulk call
 # (MUSIX_LLM_YIELD_TO_TURNS=1) waits until nobody does. Any constant works: it only
@@ -102,6 +104,28 @@ class LlmConfig:
 def normalize_base_url(url: str) -> str:
     url = url.strip().rstrip("/")
     return url if url.endswith("/v1") else url + "/v1"
+
+
+def _is_auto_model(model: str) -> bool:
+    return model.strip().lower() in ("", AUTO_MODEL)
+
+
+def _first_model_id(payload: Any) -> str | None:
+    """First model id from an OpenAI `/v1/models` response (llama-server, LM Studio, Ollama)."""
+    if not isinstance(payload, dict):
+        return None
+    for key, fields in (("data", ("id",)), ("models", ("model", "name", "id"))):
+        items = payload.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            for f in fields:
+                val = item.get(f)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+    return None
 
 
 async def config(
@@ -176,7 +200,7 @@ class Llm:
         self.env = (env_base, env_model, env_key)
         # trust_env=False: never route the (usually LAN) endpoint through a shell proxy
         self.http = httpx.AsyncClient(timeout=TIMEOUT, trust_env=False, transport=transport)
-        self._cfg: tuple[float, LlmConfig] | None = None
+        self._cfg: tuple[float, LlmConfig, bool] | None = None
         # The `ai` worker's bulk enrichment sets this: its calls wait while an
         # assistant turn is running (they share one single-slot llama-server), so a
         # turn's next call is not stuck behind a bio that takes minutes.
@@ -185,15 +209,36 @@ class Llm:
     async def close(self) -> None:
         await self.http.aclose()
 
+    async def _detect_model(self, base_url: str, api_key: str) -> str | None:
+        try:
+            r = await self.http.get(
+                base_url + "/models",
+                headers={"Authorization": f"Bearer {api_key}"},
+                timeout=MODEL_PROBE_TIMEOUT,
+            )
+            r.raise_for_status()
+            return _first_model_id(r.json())
+        except (httpx.HTTPError, ValueError):
+            log.debug("[llm] /models probe failed for %s", base_url, exc_info=True)
+            return None
+
     async def config(self) -> LlmConfig:
         """The admin's row, re-read at most every few seconds: a turn makes a dozen
-        calls, and the setting changes once a month."""
+        calls, and the setting changes once a month. When `model` is `auto` (or empty),
+        the loaded model is discovered via `GET /models` so model swaps need no edits."""
         now = time.monotonic()
         if self._cfg is not None and now < self._cfg[0]:
             return self._cfg[1]
         async with self.sm() as s:
             cfg = await config(s, self.fernet, *self.env)
-        self._cfg = (now + CONFIG_TTL, cfg)
+        auto = _is_auto_model(cfg.model)
+        if auto and cfg.base_url is not None:
+            detected = await self._detect_model(cfg.base_url, cfg.api_key)
+            if detected is None:
+                self._cfg = None
+                return cfg
+            cfg = LlmConfig(base_url=cfg.base_url, model=detected, api_key=cfg.api_key)
+        self._cfg = (now + CONFIG_TTL, cfg, auto)
         return cfg
 
     async def _wait_for_turns(self) -> None:
@@ -256,6 +301,9 @@ class Llm:
         cfg = await self.config()
         if cfg.base_url is None:
             raise Unavailable("LLM is not configured")
+        if _is_auto_model(cfg.model):
+            raise Unavailable("LLM: no models loaded")
+        was_auto = self._cfg is not None and self._cfg[2]
         extra = {**(extra_body or {}), **({"max_tokens": max_tokens} if max_tokens else {})}
         key = cache_key(cfg.model, messages, temperature, extra or None)
         if cache:
@@ -273,26 +321,40 @@ class Llm:
             "temperature": temperature,
         }
         body.update(extra)
-        try:
-            if on_delta is None:
-                r = await self.http.post(
-                    cfg.base_url + "/chat/completions",
-                    json=body,
-                    headers={"Authorization": f"Bearer {cfg.api_key}"},
-                    timeout=request_timeout or httpx.USE_CLIENT_DEFAULT,
-                )
-                r.raise_for_status()
-                raw = r.json()["choices"][0]["message"].get("content") or ""
-            else:
-                raw = await self._stream(cfg, body, request_timeout, on_delta)
-        except httpx.HTTPStatusError as e:
-            code = e.response.status_code
-            err = Unavailable if code >= 500 or code in (408, 429) else LlmRejected
-            raise err(f"LLM: HTTP {code}") from e  # the key is in headers, never in str(e)
-        except httpx.HTTPError as e:
-            raise Unavailable(
-                f"LLM: {type(e).__name__}"
-            ) from e  # the key is in headers, never in str(e)
+        for attempt in range(2):
+            try:
+                if on_delta is None:
+                    r = await self.http.post(
+                        cfg.base_url + "/chat/completions",
+                        json=body,
+                        headers={"Authorization": f"Bearer {cfg.api_key}"},
+                        timeout=request_timeout or httpx.USE_CLIENT_DEFAULT,
+                    )
+                    r.raise_for_status()
+                    raw = r.json()["choices"][0]["message"].get("content") or ""
+                else:
+                    raw = await self._stream(cfg, body, request_timeout, on_delta)
+                break
+            except httpx.HTTPStatusError as e:
+                code = e.response.status_code
+                if attempt == 0 and was_auto and code == 404:
+                    self._cfg = None
+                    fresh = await self.config()
+                    if (
+                        fresh.base_url is not None
+                        and not _is_auto_model(fresh.model)
+                        and fresh.model != cfg.model
+                    ):
+                        cfg = fresh
+                        key = cache_key(cfg.model, messages, temperature, extra or None)
+                        body["model"] = cfg.model
+                        continue
+                err = Unavailable if code >= 500 or code in (408, 429) else LlmRejected
+                raise err(f"LLM: HTTP {code}") from e  # the key is in headers, never in str(e)
+            except httpx.HTTPError as e:
+                raise Unavailable(
+                    f"LLM: {type(e).__name__}"
+                ) from e  # the key is in headers, never in str(e)
         content = _THINK.sub("", raw).strip()
         if cache and content:
             async with self.sm() as s:

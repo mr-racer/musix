@@ -159,3 +159,71 @@ async def test_ai_jobs_wait_for_an_llm_that_is_off_but_not_for_one_that_refuses(
         assert decision.retry_at is not None
         assert 590 < (decision.retry_at - dt.datetime.now(dt.UTC)).total_seconds() <= 600
     assert LLM_RETRY.get_retry_decision(exception=refused, job=job) is None  # type: ignore[arg-type]
+
+
+async def test_llm_auto_model_discovers_and_hotswaps_on_404() -> None:
+    """When model is `auto`, Llm probes GET /models and re-probes once if a swap causes 404."""
+    import contextlib
+    import json
+
+    import httpx
+    import pytest
+
+    from musix.errors import Unavailable
+    from musix.infra.llm import Llm, LlmRejected
+
+    class _EmptySession:
+        async def scalar(self, *_a: object, **_kw: object) -> None:
+            return None
+
+    @contextlib.asynccontextmanager
+    async def _sm():  # type: ignore[no-untyped-def]
+        yield _EmptySession()
+
+    active_model = ["qwen4-35b-a3b-ud-iq4_xs"]
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path.endswith("/models"):
+            seen.append(("models", None))
+            if active_model[0] == "":
+                return httpx.Response(200, json={"data": []})
+            return httpx.Response(200, json={"data": [{"id": active_model[0]}]})
+        body = json.loads(req.content)
+        seen.append(("chat", body["model"]))
+        if body["model"] != active_model[0]:
+            return httpx.Response(404)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    llm = Llm(
+        _sm,  # type: ignore[arg-type]
+        None,
+        "http://llm.test/v1",
+        "auto",
+        "k",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        assert await llm.ask("hi", kind="t", cache=False) == "ok"
+        assert (await llm.config()).model == "qwen4-35b-a3b-ud-iq4_xs"
+
+        # Swap model while CONFIG_TTL cache still holds the old id -> 404 triggers re-probe
+        active_model[0] = "qwen3.8-27b-ud-q4_k_m"
+        assert await llm.ask("hi2", kind="t", cache=False) == "ok"
+        assert (await llm.config()).model == "qwen3.8-27b-ud-q4_k_m"
+        assert seen == [
+            ("models", None),
+            ("chat", "qwen4-35b-a3b-ud-iq4_xs"),
+            ("chat", "qwen4-35b-a3b-ud-iq4_xs"),
+            ("models", None),
+            ("chat", "qwen3.8-27b-ud-q4_k_m"),
+        ]
+
+        # Empty /models -> Unavailable (retryable), never LlmRejected
+        llm._cfg = None
+        active_model[0] = ""
+        with pytest.raises(Unavailable) as exc:
+            await llm.ask("hi3", kind="t", cache=False)
+        assert not isinstance(exc.value, LlmRejected)
+    finally:
+        await llm.close()

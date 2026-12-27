@@ -24,7 +24,7 @@ x-server: &server
     MUSIX_ML_SOUND_URL: http://ml-sound:8004  # sound analysis; ml lends it the GPU (sound-engine §4)
     MUSIX_PUBLIC_BASE_URL: ${MUSIX_PUBLIC_BASE_URL:-https://musixai.ru}
     MUSIX_LLM_BASE_URL: ${MUSIX_LLM_BASE_URL:-http://192.168.0.168:8082/v1}
-    MUSIX_LLM_MODEL: ${MUSIX_LLM_MODEL:-qwen3.8-27b-ud-iq3_s}
+    MUSIX_LLM_MODEL: ${MUSIX_LLM_MODEL:-auto}
     MUSIX_PROXY_URL: ${MUSIX_PROXY_URL:-}  # outbound knowledge sources only; the operator's env
     MUSIX_SERPER_API_KEY: ${MUSIX_SERPER_API_KEY:-}  # assistant web search; empty = SearXNG only (operator env file)
     SEARXNG_URL: http://searxng:8080
