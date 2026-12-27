@@ -104,7 +104,7 @@ absent. Code: `web/src/player/{sound.ts,SoundRing,Instruments,Timeline,SoundWind
 
 ## Phone
 
-One screen, no scrolling, no wave.
+One screen, no scrolling; the cover shrinks to leave room for the controls. No spectrum.
 
 - Top bar: collapse; the Lossless badge in the middle; add to playlist and the overflow
   menu on the right («Слушать на…» lives in the menu).
@@ -114,6 +114,23 @@ One screen, no scrolling, no wave.
 - Controls: огонёк, вода, shuffle on the left; lyrics and the assistant on the right.
 - Peek rows: «О песне» (a sheet with the facts, the credits and the samples) and «Далее»
   (the queue sheet).
+
+Решение 2026-11-13, [спека Android](../../../docs/superpowers/specs/2026-11-13-android-rebuild-design.md#64-seek-плеера-блоки-и-волна):
+seek сохраняет разделы с зазорами 3 px, более яркие припевы, название текущего раздела
+и точки моментов. Уточнение после просмотра макета: **сыгранная волна непрерывна поверх
+разделов**, с одной фазой и без разрывов на их границах. На паузе она прямая.
+Без профиля звука — один длинный блок. В мини-плеере остаётся прямая полоска.
+Это заменяет исходное решение о волне внутри каждого блока; WEB seek не меняется.
+
+Общая телефонная компоновка каркаса и «Кино» одобрена 2026-11-13:
+`design/proposals/android-2026-11-13/`. Владелец попросил полировку, сохранив компоновку:
+play/pause только на обложке с первой подсказкой; мягкая пружина с большей телесностью;
+непрерывная смена карточек без подмены изображения в конце; Haze / haze-glass.
+Последующее уточнение того же дня: первоначальный Dream — более сырой, но в целом
+подходящий ориентир. Это не окончательная приёмка всех экранов. Замороженный исходный
+HTML и текущая полировка разделены в `design/proposals/android-2026-11-13/`.
+Название раздела песни набрано Geist 13 px, с риской у начала раздела; время — отдельно
+JetBrains Mono 13 px. Название у правого края сдвигается внутрь границ seek.
 
 ## States
 

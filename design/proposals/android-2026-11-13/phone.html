@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#101014"><title>MusiX · Android: Dream и экраны</title><style>/* INLINE_CSS */</style></head>
+<body>
+<main class="review">
+  <aside class="review-controls">
+    <div class="wordmark">Musi<span>X</span> <small>ANDROID / DREAM</small></div>
+    <h1>Тот же MusiX.<br>Теперь в руке.</h1>
+    <p>Общий эскиз приложения. Проверяем типографику, подписи и принятые компоненты; затем разбираем каждый экран отдельно.</p>
+    <label>Экран<select id="reviewSize"><option value="360,780">360 × 780 · компактный</option><option value="412,915" selected>412 × 915 · Pixel 9 Pro</option><option value="448,998">448 × 998 · крупный</option></select></label>
+    <label>Навигация<select id="reviewNav"><option value="island">А · стеклянный остров</option><option value="bar">Б · нижняя панель</option></select></label>
+    <label>Пружина обложки<select id="reviewSpring"><option value="balanced">А · собранная</option><option value="soft" selected>Б · мягкая, с весом</option><option value="tight">В · упругая</option></select></label>
+    <label>Очередь<select id="reviewCount"><option value="4">4 песни из снимка</option><option value="1">1 песня</option><option value="1000">1000 строк · повтор снимка</option></select></label>
+    <label>Состояние плеера<select id="reviewState"><option value="ready">Обычное</option><option value="long">Длинное название</option><option value="loading">Буферизация</option><option value="empty">Ничего не играет</option><option value="error">Ошибка воспроизведения</option><option value="offline">Без сети</option><option value="noSound">Нет данных о разделах</option><option value="elsewhere">Играет на другом устройстве</option></select></label>
+    <label>Ответ ассистента<select id="reviewAssistant"><option value="idle">До вопроса</option><option value="working">В процессе · шаги</option><option value="ready">Готовый ответ</option><option value="error">Ошибка и повтор</option></select></label>
+    <label>Разбор главной<select id="reviewHome"><option value="ready">Обычная</option><option value="loading">Загрузка</option><option value="empty">Пустая библиотека</option><option value="offline">Без сети</option><option value="error">Ошибка и повтор</option><option value="long">Длинные названия</option><option value="one">Одна песня</option><option value="many">1000 песен · счётчик</option></select></label>
+    <div class="home-review-settings"><label>Поток<select id="reviewFlow"><option value="idle">До запуска</option><option value="playing">Играет</option><option value="paused">На паузе</option><option value="loading">Запускается</option><option value="error">Ошибка и повтор</option></select></label><label>Время<select id="reviewTime"><option value="auto">По часам устройства</option><option value="morning">Утро</option><option value="day">День</option><option value="evening">Вечер</option><option value="night">Ночь</option></select></label><label>Погода<select id="reviewWeather"><option value="clear">Ясно</option><option value="cloudy">Облачно</option><option value="rain">Дождь</option><option value="snow">Снег</option></select></label><label>Тема главной<select id="reviewHomeTheme"><option value="dark">Тёмная</option><option value="light">Светлая</option></select></label></div>
+    <div class="review-actions"><button id="reviewOpen">Открыть плеер</button><button id="reviewQueue">Очередь</button><button id="reviewThinking">Этапы ответа</button><button id="reviewToast">Стопка тостов</button></div>
+    <label class="check"><input type="checkbox" id="reviewHaptic" checked> Вибрация и её тип</label>
+    <p class="review-caption">Смахните обложку и верните палец до порога. Соседняя обложка видна уже во время жеста. Сыгранная волна непрерывна; разделы остаются видны под ней. На паузе волна выпрямляется.</p>
+    <p class="review-caption">Стекло: визуальный аналог Haze / haze-glass для HTML. Нативный компонент работает в Android.</p>
+    <p class="review-caption">Четыре песни, обложки и разделы — из сохранённой библиотеки. Фраза, вайбы, рекомендации, числа недели, погода и ответы — сценарии макета; звук не включается.</p>
+    <a href="android-home-review.html" target="_blank" rel="noopener">Главная · первый подробный разбор ↗</a>
+    <a href="accepted-showcase.html" target="_blank" rel="noopener">Открыть исходную витрину компонентов ↗</a>
+    <a href="android-dream-v1.html" target="_blank" rel="noopener">Исходный Dream v1 · сохранён без изменений ↗</a>
+    <a href="android-review.html" download>Скачать этот HTML</a>
+    <p id="reviewLive" class="review-caption" role="status">Макет готов к проверке</p>
+  </aside>
+
+  <div class="device-wrap"><div id="phone" class="phone" data-nav="island" data-state="ready">
+    <div class="statusbar" aria-hidden="true"><span>9:41</span><span>▴ ▴ ▰</span></div>
+    <div id="homeSkyScene" class="home-sky-scene" aria-hidden="true"><canvas id="homeSky"></canvas><div class="home-sky-grain"></div><div class="home-sky-shade"></div></div>
+    <canvas id="homeWeather" class="home-weather" aria-hidden="true"></canvas>
+    <div id="pages" class="pages">
+      <section id="page-home" class="page active" data-home="ready" aria-label="Главная">
+        <header class="page-head"><span class="wordmark">Musi<span>X</span></span><button class="icon" data-sheet="settings" aria-label="Настройки" data-icon="Settings"></button></header>
+        <div class="home-hero"><span class="eyebrow">Твой вайб</span><h2 id="homePhrase" data-sky-edge="text"></h2><div class="wave-launch"><button id="orb" class="home-orb" aria-label="Включить Поток"><span class="o-ring"></span><span class="o-clip"><span class="o-breathe"><span class="o-liquid"><i class="o-b1"></i><i class="o-b2"></i><i class="o-b3"></i><i class="o-b4"></i></span></span></span><span class="o-cap"></span><span class="o-glyph" data-icon="Play"></span><span class="o-halo"></span></button><div class="home-flow-copy"><strong id="homeFlowTitle">Поток</strong><button id="homeTune" class="text-action" data-sheet="tune">Настроить волну <span data-icon="ChevronDown"></span></button></div></div></div>
+        <div class="vibes" id="vibes" aria-label="Ваши вайбы"></div>
+        <div class="home-search lg" data-sky-edge="find"><button id="homeSearch" class="search-entry" aria-label="Поиск в библиотеке">Найти музыку<span data-icon="Search"></span></button><div class="search-modes" role="tablist" aria-label="Где искать"><span class="mode-lens" aria-hidden="true"></span><button role="tab" data-search-mode="library" aria-selected="true">Библиотека</button><button role="tab" data-search-mode="ai" aria-selected="false">ИИ</button></div></div>
+        <button class="home-library" data-page="library"><span><b>Фонотека <span data-icon="ChevronRight"></span></b><small id="homeCounts"></small></span><span class="cover-fan" id="homeFan" aria-hidden="true"></span></button>
+        <section class="home-album-block" id="homeAlbumPlate" data-sky-edge="plate" aria-label="Поставить альбом"><div class="section-head"><h3>Поставить альбом</h3><button class="text-action" data-page="library">Все <span data-icon="ChevronRight"></span></button></div><div class="home-albums" id="homeAlbums"></div></section>
+        <section class="home-week" aria-label="Ваша неделя"><button class="week-summary" id="homeWeekOpen" data-sheet="home-week"><span id="homeWeekCaption">За 7 дней <span data-icon="ChevronRight"></span></span><b id="homeWeekTotal">3 ч 16 м</b></button><div class="home-week-bars" id="homeWeekBars" role="slider" tabindex="0" aria-label="Прослушивания за неделю" aria-valuemin="0" aria-valuemax="6" aria-valuenow="6"></div></section>
+        <div id="homeStatus" class="home-status" role="status" hidden></div>
+      </section>
+      <section id="page-library" class="page" aria-label="Библиотека" hidden><header class="page-head"><h2>Библиотека</h2><button class="icon lg" data-sheet="search" aria-label="Поиск" data-icon="Search"></button></header><div class="tabs" id="libraryTabs"><button aria-selected="true">Альбомы</button><button>Артисты</button><button>Плейлисты</button><button>Статистика</button><span></span></div><div class="library-tools"><button class="chip lg" data-sheet="groups">Заслушаны до дыр <span data-icon="ChevronDown"></span></button><button class="icon" data-sheet="add" aria-label="Добавить музыку" data-icon="Plus"></button></div><div id="libraryContent" class="library-content"></div></section>
+      <section id="page-assistant" class="page" data-answer="idle" aria-label="Ассистент" hidden>
+        <header class="page-head"><h2>Ассистент</h2><button id="assistantReset" class="icon" aria-label="Новый вопрос" data-icon="Plus" hidden></button></header>
+        <div class="assistant-content" id="assistantContent">
+          <div class="assistant-hero"><div class="crystal" aria-hidden="true">✦</div><h2>Что будем слушать?</h2><p>Найти песню по строчке.<br>Услышать знакомое по-новому.</p></div>
+          <div class="ask-presets"><button data-ask="Подбери что-нибудь похожее">Похожее по звуку</button><button data-ask="Расскажи о текущей песне">О текущей песне</button></div>
+          <div id="assistantAnswer" class="assistant-turn"></div>
+        </div>
+        <form id="assistantForm" class="composer lg"><input aria-label="Вопрос ассистенту" placeholder="Спросить о музыке…" required><button class="icon" aria-label="Отправить" data-icon="ArrowUp"></button></form>
+      </section>
+      <section id="page-game" class="page" aria-label="Игра" hidden><header class="page-head"><h2>Игра</h2></header><div class="empty-screen"><span data-icon="Gamepad"></span><h2>Знакомые с первых нот</h2><p>Выберите артиста и проверьте, насколько хорошо знаете его песни.</p><button class="pill" data-page="library">Выбрать артиста</button></div></section>
+    </div>
+
+    <div id="mini" class="mini" role="button" tabindex="0" aria-label="Открыть плеер"><div class="mini-progress"><i id="miniProgress"></i></div><img id="miniArt" alt=""><div class="mini-meta"><b id="miniTitle"></b><small id="miniArtist"></small></div><button id="miniPlay" class="icon morph-play" aria-label="Воспроизвести"><svg viewBox="0 0 24 24"><path/><path/></svg></button><button id="miniNext" class="icon" aria-label="Следующая песня" data-icon="Next"></button></div>
+    <nav id="nav" class="nav lg" data-sky-edge="island" aria-label="Разделы"><span id="navLens"></span><button data-page="home" aria-current="page"><span data-icon="Home"></span><small>Главная</small></button><button data-page="library"><span data-icon="Library"></span><small>Библиотека</small></button><button data-page="assistant"><span data-icon="Sparkles"></span><small>Ассистент</small></button><button data-page="game"><span data-icon="Gamepad"></span><small>Игра</small></button></nav>
+
+    <section id="player" class="player" aria-label="Плеер Кино" aria-hidden="true" inert>
+      <div class="backdrop" id="backdrop"></div><div class="player-shade"></div>
+      <div class="player-layout" id="playerLayout">
+        <header class="player-top" id="playerHandle"><button id="collapse" class="icon" aria-label="Свернуть плеер" data-icon="ChevronDown"></button><span class="lossless">Lossless</span><div><button class="icon" data-sheet="playlist" aria-label="В плейлист" data-icon="Plus"></button><button class="icon" data-sheet="more" aria-label="Ещё" data-icon="More"></button></div></header>
+        <div class="state-message" id="stateMessage" role="status"></div>
+        <div class="cover-area" id="coverArea">
+          <button id="prev" class="icon edge prev" aria-label="Предыдущая песня" data-icon="ChevronLeft"></button>
+          <div class="cover-slot" id="coverSlot" role="button" tabindex="0" aria-label="Воспроизвести" aria-describedby="coverHint"><span id="coverHint" class="cover-hint">Коснитесь обложки, чтобы слушать</span></div>
+          <template id="coverTemplate"><div class="cover"><div class="cover-flip" data-part="coverFlip"><div class="cover-front"><img data-part="coverArt" alt="" draggable="false"><img data-part="coverBlur" alt="" class="paused-art" draggable="false"><span class="pause-icon lg morph-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path/><path/></svg></span></div><div class="lyrics"><small>Оборот обложки</small><h3 data-part="lyricsTitle"></h3><p>Текст не включён в этот снимок библиотеки.</p><button class="text-action" data-sheet="chat">Спросить о песне ›</button></div></div></div></template>
+          <button id="next" class="icon edge next" aria-label="Следующая песня" data-icon="ChevronRight"></button>
+        </div>
+        <div class="track-meta"><h2 id="trackTitle"></h2><button id="trackArtist" class="link" data-sheet="artist"></button><button id="trackAlbum" class="link album-link" data-sheet="album"></button><p id="trackVibe"></p><small id="streamReason" hidden>✦ Из вашей волны</small></div>
+        <div class="seek-wrap"><div id="seek" class="seek" role="slider" tabindex="0" aria-label="Позиция воспроизведения" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="moments" class="moments"></div><div id="segments" class="segments"></div><div class="seek-played" id="seekPlayed"><i class="seek-line"></i><i class="seek-wave" id="seekWave"></i></div><span class="seek-thumb" id="seekThumb"></span><span id="sectionName" class="section-name" aria-hidden="true"></span></div><div class="time-row"><span id="elapsed">0:00</span><span id="duration">0:00</span></div></div>
+        <div class="player-actions"><div><button id="fire" class="icon reaction" aria-label="Огонёк" aria-pressed="false" data-icon="Flame"></button><button id="water" class="icon reaction" aria-label="Вода" aria-pressed="false" data-icon="Droplet"></button><button id="shuffle" class="icon" aria-label="Перемешивать" aria-pressed="false" data-icon="Shuffle"></button></div><div><button id="lyrics" class="icon" aria-label="Текст песни" aria-pressed="false" data-icon="Lyrics"></button><button class="icon" data-sheet="chat" aria-label="Спросить о песне" data-icon="Sparkles"></button></div></div>
+        <div class="peeks"><button class="peek" data-sheet="about"><span data-icon="Sparkles"></span><span><small>О песне</small><b id="aboutPeek">История, звучание и детали</b></span><span data-icon="ChevronRight"></span></button><button class="peek" id="queuePeek" data-sheet="queue"><img id="nextArt" alt=""><span><small>Далее</small><b id="nextTitle"></b></span><span data-icon="Queue"></span></button></div>
+      </div>
+      <div id="emptyPlayer" class="empty-screen" hidden><h2>Поставим что-нибудь?</h2><p>Выберите песню или включите Поток.</p><button id="emptyPlay" class="pill">Включить Поток</button><button class="text-action" id="emptyClose">Свернуть</button></div>
+    </section>
+
+    <button id="scrim" class="scrim" aria-label="Закрыть окно" hidden tabindex="-1"></button>
+    <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true" inert><div class="sheet-grab" id="sheetGrab"></div><header id="sheetHeader"><h2 id="sheetTitle"></h2><button id="sheetClose" class="icon" aria-label="Закрыть" data-icon="Close"></button></header><div id="sheetBody" class="sheet-body"></div></section>
+    <div id="toasts" class="toasts" aria-live="polite"></div><div id="hchip" class="hchip" aria-hidden="true"><i></i><span></span></div><canvas id="burst" class="burst"></canvas><div class="gesture-bar" aria-hidden="true"></div>
+  </div><p class="device-caption">Dream · общий эскиз, экраны уточняются по очереди</p></div>
+</main><script>/* INLINE_JS */</script></body></html>

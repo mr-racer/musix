@@ -85,8 +85,36 @@ blurring it.
 - The EQ bars of the current row, when the queue is visible.
 - The seek line (a transform, updated 4 times a second, with no transition: a transition
   would keep the compositor animating 60 frames a second for a pixel of travel).
+- Android assistant «Хрусталь»: gentle breathing of the orb and its light, explicitly requested
+  by the owner on 2026-11-14 (`preferences.md`). Use scale/translation/opacity; stop while hidden,
+  covered by a sheet or under reduced motion. This exception also applies beside the follow-up
+  input after an answer; it does not reintroduce the legacy `BreathingOrb` component.
 
 Nothing else. In particular: no pulsing or flashing with the beat, no drifting backgrounds.
+
+## Android: вибрация и пружины — 2026-11-13
+
+Источник поведения — принятая тактильная витрина, сохранённая без изменений в
+`design/proposals/android-2026-11-13/vendor/`, и §6 Android rebuild spec.
+`core/designsystem/Haptics.kt` даёт девять сигналов: Tick, ToggleOn, ToggleOff,
+Threshold, ThresholdOff, Lift, Drop, Confirm, Reject. Сигнал вызывается непосредственно
+из обработчика пользовательского действия, не при получении нового состояния сервера.
+
+- Tick — не чаще раза в 45 мс; повтор остальных типов — не чаще раза в 120 мс.
+- Обычные тапы, листание страниц, ввод цифр и автоматические события тихие.
+- Глобальная настройка хранится в DataStore, системные настройки вибрации учитываются.
+  Пока настройка не прочитана, при повреждённом файле и без фокуса окна отклик выключен.
+- API 34+ использует нативные типы; отсутствующая в Compose деактивация порога вызывается
+  через `View.performHapticFeedback`. Для старых API предусмотрены системные аналоги.
+- `MusixSprings`: settle — stiffness `(2π/0.35)²`, dampingRatio `0.7`; snap —
+  `(2π/0.22)²`, `0.85`. Это те же формулы, что `springEase` витрины.
+  Play/pause — stiffness `520`, damping `26` при массе `1`.
+- Для свайпа обложки в HTML предложены 380/34, 240/26 и 520/34; выбор и окончательная
+  физика в APK ещё требуют приёмки. Ни один вариант не объявлен принятым автоматически.
+
+Волна внутри сыгранных блоков seek разрешена только в открытом телефонном плеере,
+пока он играет. Пауза, скрытая поверхность и reduced motion останавливают её.
+Результаты CPU-эмулятора не считаются замерами 120 Гц или нагрева Pixel 9 Pro.
 
 ## Rules
 
@@ -217,3 +245,20 @@ View Transition. Эксперимент с порядком измерения �
 
 Артефакты: `/mnt/data/.cache/musix-design-stage5/README.md`; финальная сборка:
 `/mnt/data/.cache/musix-design-stage5-dist`. Production не изменялся.
+
+
+## Android: проявка ответа ассистента — 2026-12-05
+
+`StreamText` (`core/designsystem/content/StreamText.kt`), чат «Спросить» в плеере. Слова не выпадают кусками,
+как их приносит сокет (кадр раз в 150 мс), а проявляются:
+
+| Что | Как |
+|---|---|
+| Темп | свои часы: не медленнее 42 знаков/с, отставание от модели ≤ ~0,45 с; готовый ответ доходит за ~1,1 с, не быстрее 720 знаков/с; скорость сглажена (140 мс) |
+| Знак | 420 мс: появляется размытым (5 dp, `BlurEffect` на слое, API 31+) и бледным, затем резкий; ниже API 31 — только прозрачность |
+| Строка | поднимается на 5 dp, абзац дорастает до неё по высоте (`swift`), промежуток до абзаца раскрывается так же |
+| Карточка трека | место раскрывается 380 мс `swift`, карточка поднимается на 10 dp из 0,97 на пружине `settle`, обложка проявляется |
+
+Всё покадровое — в фазах раскладки и рисования: маска строки — горизонтальный градиент по прогрессу знаков
+(`saveLayer` + `DstIn`) только для строк в проявке; осевшая строка не слушает часы (`derivedStateOf`), цикл кадров
+идёт, пока что-то проявляется. Ответы из истории и reduced motion — сразу целиком, ни кадра.

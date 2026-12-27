@@ -18,6 +18,6 @@ rootProject.name = "musix"
 include(":app", ":benchmark")
 include(":core:common", ":core:model", ":core:network", ":core:database", ":core:data", ":core:player",
         ":core:designsystem", ":core:testing")
-include(":feature:auth", ":feature:home", ":feature:player", ":feature:library", ":feature:search",
+include(":feature:auth", ":feature:home", ":feature:player", ":feature:library",
         ":feature:artist", ":feature:settings", ":feature:imports", ":feature:upload", ":feature:quiz",
-        ":feature:stats", ":feature:assistant")
+        ":feature:stats", ":feature:assistant", ":feature:catalog")

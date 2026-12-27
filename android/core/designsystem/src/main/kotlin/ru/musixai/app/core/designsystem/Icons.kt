@@ -27,8 +27,19 @@ object MusixIcons {
     val List = stroke("list", "M8 6h13", "M8 12h13", "M8 18h13", "M3.5 6h.01", "M3.5 12h.01", "M3.5 18h.01", width = 1.9f)
     val Bars = stroke("bars", "M6 20v-7", "M12 20V5", "M18 20v-10", width = 2f)
     val Home = stroke("home", "M3 11.5 12 4l9 7.5", "M5 10v10h14V10")
+    val MusixLogo = stroke("musixLogo", "M4.5 8.2v7.6", "M8.2 6v12", "M12 4v16", "M15.8 6.8v10.4", "M19.5 8.8v6.4", width = 2.2f)
     val Assistant = stroke("assistant", circle(12f, 12f, 7f), "M8.6 13.4c1.6 1.1 3.4-.7 4.8.4", "M9.2 9.6c1.3.9 2.6-.4 3.9.2", "M19.6 5.2 20 4l.4 1.2 1.2.4-1.2.4-.4 1.2-.4-1.2-1.2-.4z")
-    val Library = stroke("library", ellipse(12f, 5f, 9f, 3f), "M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5", "M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3")
+    // Gatefold album sleeve with peeking vinyl record and groove highlight
+    val Library = stroke(
+        "library",
+        "M2.5 5h12v14h-12z",
+        "M5.2 5.5v13",
+        "M14.5 5.4a6.6 6.6 0 0 1 0 13.2",
+        "M16.8 9.2a3.6 3.6 0 0 1 0 5.6",
+        circle(14.8f, 12f, 1.4f),
+        width = 1.75f,
+        filled = setOf(4),
+    )
     val Star = stroke("star", "M12 2 15 8l6 1-4.5 4.5L18 20l-6-3-6 3 1.5-6.5L3 9l6-1z")
     val Quiz = stroke("quiz", "M21 12a8 8 0 1 1-3.1-6.3", "M9.6 9.4a2.6 2.6 0 1 1 3.3 3.1c-.7.3-1.1.9-1.1 1.7", circle(11.8f, 17.4f, 1f), filled = setOf(2))
     val Search = stroke("search", circle(11f, 11f, 8f), "m21 21-4.35-4.35", width = 2f)
@@ -42,6 +53,12 @@ object MusixIcons {
     val Shuffle = stroke("shuffle", "M16 3h5v5", "M4 20 21 3", "M21 16v5h-5", "m15 15 6 6", "m4 4 5 5", width = 2f)
     val Fire = stroke("fire", "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z", width = 2f)
     val Water = stroke("water", "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z", width = 2f)
+    // pressed reactions are filled (the player mock, 2026-11-14)
+    val FireFilled = stroke("fireFilled", "M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z", width = 2f, filled = setOf(0))
+    val WaterFilled = stroke("waterFilled", "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z", width = 2f, filled = setOf(0))
+    val Check = stroke("check", "M20 6 9 17l-5-5", width = 2f)
+    val ArrowUp = stroke("arrowUp", "M12 19V5", "m5 12 7-7 7 7", width = 2f)
+    val Trash = stroke("trash", "M3 6h18", "M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6", "M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2", width = 1.9f)
     val Devices = stroke("devices", "M3 5h10v14H3z", circle(8f, 14.5f, 1.5f), "M7 8.5h2", "M16 9h5v10h-5z", "M18.5 16.5h.01")  // «Слушать на…» (same paths as the web)
     val Sparkles = stroke("sparkles", "M12 2.5l1.6 4.4L18 8.5l-4.4 1.6L12 14.5l-1.6-4.4L6 8.5l4.4-1.6L12 2.5zM18.5 13l.95 2.6L22 16.5l-2.55.9L18.5 20l-.95-2.6L15 16.5l2.55-.9L18.5 13zM5.5 13l.95 2.6L9 16.5l-2.55.9L5.5 20l-.95-2.6L2 16.5l2.55-.9L5.5 13z", filled = setOf(0))
     val QueueNext = stroke("queueNext", "M3 6h12", "M3 12h12", "M3 18h8", "M18 15v6", "M15 18h6", width = 2f)
@@ -49,6 +66,9 @@ object MusixIcons {
     val Pause = stroke("pause", "M6 4h4v16H6z", "M14 4h4v16h-4z", filled = setOf(0, 1))
     val Next = stroke("next", "M5 4.5v15l11-7.5z", "M18 4.5v15", filled = setOf(0), width = 2.2f)
     val Prev = stroke("prev", "M19 4.5v15L8 12z", "M6 4.5v15", filled = setOf(0), width = 2.2f)
+    val Menu = stroke("menu", "M4 7h16", "M4 12h16", "M4 17h10", width = 2f)
+    val Refresh = stroke("refresh", "M21 12a9 9 0 1 1-2.64-6.36", "M21 3v6h-6", width = 2f)
+    val MusicNote = stroke("musicNote", "M9 18V5l12-2v13", circle(6f, 18f, 3f), circle(18f, 16f, 3f), width = 1.9f)
     val Close = stroke("close", "M18 6 6 18", "M6 6l12 12", width = 2f)
     val Drag = stroke("drag", "M9 6h.01", "M15 6h.01", "M9 12h.01", "M15 12h.01", "M9 18h.01", "M15 18h.01", width = 3f)
     /** The waveform mark of v1's Lossless badge (viewBox 15×9). */

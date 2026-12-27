@@ -19,8 +19,8 @@ android {
         applicationId = "ru.musixai.app"
         targetSdk = 36  // 37 once its behaviour changes are reviewed
         // Bump BOTH for every APK handed out; 1.0.0 was versionCode 1
-        versionCode = 7
-        versionName = "2.0.5"
+        versionCode = 36
+        versionName = "2.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -59,7 +59,6 @@ dependencies {
     implementation(project(":feature:home"))
     implementation(project(":feature:player"))
     implementation(project(":feature:library"))
-    implementation(project(":feature:search"))
     implementation(project(":feature:artist"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:imports"))
@@ -67,6 +66,7 @@ dependencies {
     implementation(project(":feature:quiz"))
     implementation(project(":feature:stats"))
     implementation(project(":feature:assistant"))
+    implementation(project(":feature:catalog"))
     implementation(project(":core:player"))
     implementation(libs.activity.compose)
     implementation(libs.core.ktx)

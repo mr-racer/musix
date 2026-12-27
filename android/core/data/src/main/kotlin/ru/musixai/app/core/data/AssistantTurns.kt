@@ -2,6 +2,9 @@ package ru.musixai.app.core.data
 
 import app.musix.api.models.ImageData
 import app.musix.api.models.TrackOut
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -34,9 +37,20 @@ data class AsxHit(val track: AsxTrack, val matchedOn: String?, val matchedLine: 
 data class AsxSearch(val message: String?, val best: AsxHit?, val hits: List<AsxHit>)
 data class AsxEvidence(val n: Int, val kind: String?, val source: String?, val url: String?, val text: String, val used: Boolean)
 data class AsxSubject(val kind: String, val title: String?, val subtitle: String?, val trackId: String?, val artistSlug: String?, val image: Image?)
+data class AsxEntity(
+    val kind: String,
+    val id: String,
+    val name: String,
+    val mention: String,
+    val subtitle: String? = null,
+    val slug: String? = null,
+    val image: Image? = null,
+    val track: Track? = null,
+)
 data class AsxAnswer(
     val text: String, val evidence: List<AsxEvidence>, val subject: AsxSubject?, val focusFact: String?, val focusKind: String?,
     val explained: Boolean?, val grounded: Boolean?, val followUps: List<String>, val related: List<AsxTrack>,
+    val entities: List<AsxEntity> = emptyList(),
 )
 data class AsxChoice(val intent: String, val label: String)
 data class AsxWho(val title: String, val subtitle: String?, val trackId: String?, val artistSlug: String?, val cover: Image?)
@@ -59,10 +73,67 @@ data class AsxTurn(
 /** One progress frame. On `answer_delta` [text] is the answer so far ("" withdraws a draft). */
 data class AsxFrame(val stage: String?, val human: String?, val intent: String?, val text: String? = null)
 
-/** What a pre-written turn pins (v1 `send(text, opts)`). */
+/** What the page already knows about a question (`GET /assistant/home` → fast path in 1–3 s). */
+data class AsxHint(
+    val kind: String,
+    val artistSlug: String? = null,
+    val trackId: String? = null,
+    val name: String? = null,
+)
+
+/** What a pre-written turn pins (v1 `send(text, opts)` + v2 `hint`). */
 data class AsxOptions(
     val intent: String? = null, val subjectTrackId: String? = null, val subjectArtistSlug: String? = null,
     val focusFact: String? = null, val focusKind: String? = null, val contextId: String? = null, val allowWeb: Boolean? = null,
+    val hint: AsxHint? = null,
+)
+
+/** One personalised suggestion from `GET /assistant/home` (`orbit`). */
+data class AsxOrbitItem(val q: String, val intent: String?, val hint: AsxHint?)
+
+/** One deck card from `GET /assistant/home` (`cards`). */
+data class AsxHomeCard(
+    val kind: String,
+    val kicker: String,
+    val title: String,
+    val line: String,
+    val artist: String?,
+    val years: Int?,
+    val n: Int?,
+    val m: Int?,
+    val image: Image?,
+    val covers: List<Image>,
+    val ask: String,
+    val intent: String?,
+    val hint: AsxHint?,
+)
+
+/** One past question from `GET /assistant/home` (`sky`). */
+data class AsxSkyItem(val q: String, val intent: String?, val at: String?)
+
+data class AsxHome(
+    val orbit: List<AsxOrbitItem> = emptyList(),
+    val cards: List<AsxHomeCard> = emptyList(),
+    val sky: List<AsxSkyItem> = emptyList(),
+)
+
+/** A sample-link card from `GET /assistant/discoveries`: either a verified two-track pair
+ *  (`relation`, both covers in the library) or a multi-sample track (`samples`). */
+data class AsxSampleHook(
+    val kind: String,
+    val prompt: String,
+    val fact: String?,
+    val headline: String,
+    val subline: String?,
+    val badge: String?,
+    val intent: String?,
+    val trackId: String?,
+    val srcTitle: String?,
+    val srcArtist: String?,
+    val srcCover: Image?,
+    val dstTitle: String?,
+    val dstArtist: String?,
+    val dstCover: Image?,
 )
 
 /** «Интересное в вашей музыке»: a fact line, what pins its explanation, its picture. */
@@ -72,25 +143,52 @@ data class AsxSampleCard(val prompt: String, val intent: String?, val trackId: S
 
 @Singleton
 class AssistantTurns @Inject constructor(private val api: MusixApi, private val realtime: Realtime, private val assistant: AssistantRepository) {
+    private val activeCount = MutableStateFlow(0)
+    private val _busy = MutableStateFlow(false)
+    /** True while an assistant turn is actively executing (used by the shell's bottom DotOrb). */
+    val busy: StateFlow<Boolean> = _busy
+    private val _completedSeq = MutableStateFlow(0)
+    /** Increments whenever an assistant turn finishes without cancellation. */
+    val completedSeq: StateFlow<Int> = _completedSeq
 
     suspend fun send(message: String, opts: AsxOptions, history: List<Pair<String, String>>, slots: JsonObject?, nowPlaying: String?, onFrame: (AsxFrame) -> Unit): AsxTurn {
-        val body = buildJsonObject {
-            put("message", message); put("lang", "ru"); put("limit", 20)
-            put("history", JsonArray(history.map { (r, c) -> buildJsonObject { put("role", r); put("content", c) } }))
-            slots?.let { put("slots", it) }
-            opts.intent?.let { put("intent", it) }
-            opts.subjectTrackId?.let { put("subjectTrackId", it) }
-            opts.subjectArtistSlug?.let { put("subjectArtistSlug", it) }
-            opts.focusFact?.let { put("focusFact", it.take(600)) }
-            opts.focusKind?.let { put("focusKind", it) }
-            opts.contextId?.let { put("contextId", it) }
-            opts.allowWeb?.let { put("allowWeb", it) }
-            nowPlaying?.let { put("nowPlayingTrackId", it) }
+        activeCount.update { it + 1 }
+        _busy.value = true
+        try {
+            val body = buildJsonObject {
+                put("message", message); put("lang", "ru"); put("limit", 20)
+                put("history", JsonArray(history.map { (r, c) -> buildJsonObject { put("role", r); put("content", c) } }))
+                slots?.let { put("slots", it) }
+                opts.intent?.let { put("intent", it) }
+                opts.subjectTrackId?.let { put("subjectTrackId", it) }
+                opts.subjectArtistSlug?.let { put("subjectArtistSlug", it) }
+                opts.focusFact?.let { put("focusFact", it.take(600)) }
+                opts.focusKind?.let { put("focusKind", it) }
+                opts.contextId?.let { put("contextId", it) }
+                opts.allowWeb?.let { put("allowWeb", it) }
+                opts.hint?.let { h ->
+                    put("hint", buildJsonObject {
+                        put("kind", h.kind)
+                        h.artistSlug?.let { put("artistSlug", it) }
+                        h.trackId?.let { put("trackId", it) }
+                        h.name?.let { put("name", it) }
+                    })
+                }
+                nowPlaying?.let { put("nowPlayingTrackId", it) }
+            }
+            val turn = ApiJson.parseToJsonElement(api.postJson("/api/v2/assistant/turns", body.toString())).jsonObject["turnId"]!!.jsonPrimitive.content
+            val tail = StreamTail()
+            val parsed = parse(assistant.awaitTurn(turn) { f ->
+                val stage = f.str("stage")
+                val text = if (stage == "answer_delta") tail.join((f["text"] as? JsonPrimitive)?.content.orEmpty()) else null
+                onFrame(AsxFrame(stage, f.str("human"), f.str("intent"), text))
+            })
+            _completedSeq.update { it + 1 }
+            return parsed
+        } finally {
+            activeCount.update { (it - 1).coerceAtLeast(0) }
+            _busy.value = activeCount.value > 0
         }
-        val turn = ApiJson.parseToJsonElement(api.postJson("/api/v2/assistant/turns", body.toString())).jsonObject["turnId"]!!.jsonPrimitive.content
-        return parse(assistant.awaitTurn(turn) { f ->
-            onFrame(AsxFrame(f.str("stage"), f.str("human"), f.str("intent"), (f["text"] as? kotlinx.serialization.json.JsonPrimitive)?.content))
-        })
     }
 
     /** Frees the pages a turn read (v1 resetTurn): a no-op server-side, fire and forget. */
@@ -100,6 +198,98 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
     suspend fun artistId(slug: String): String? = runCatching {
         (api.getJson("/api/v2/artists/by-slug/${java.net.URLEncoder.encode(slug, "UTF-8")}").jsonObject["id"] as? JsonPrimitive)?.content
     }.getOrNull()
+
+    /** The assistant page at rest (`GET /assistant/home`): personalised suggestions, varied cards and recent sky. */
+    suspend fun home(hour: Int): AsxHome {
+        val o = api.getJson("/api/v2/assistant/home?lang=ru&hour=${hour.coerceIn(0, 23)}").jsonObject
+        val images = o.images()
+        fun parseHint(e: JsonElement?): AsxHint? {
+            val h = e as? JsonObject ?: return null
+            val kind = h.str("kind") ?: return null
+            return AsxHint(kind, h.str("artist_slug") ?: h.str("artistSlug"), h.str("track_id") ?: h.str("trackId"), h.str("name"))
+        }
+        val orbit = (o["orbit"] as? JsonArray).orEmpty().mapNotNull { e ->
+            val m = e as? JsonObject ?: return@mapNotNull null
+            AsxOrbitItem(m.str("q") ?: return@mapNotNull null, m.str("intent"), parseHint(m["hint"]))
+        }
+        val cards = (o["cards"] as? JsonArray).orEmpty().mapNotNull { e ->
+            val m = e as? JsonObject ?: return@mapNotNull null
+            val kind = m.str("kind") ?: return@mapNotNull null
+            val ask = m.str("ask") ?: return@mapNotNull null
+            val imgId = m.str("image_id") ?: m.str("imageId")
+            val covs = (m["covers"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }.mapNotNull { images[it] }
+            AsxHomeCard(
+                kind = kind,
+                kicker = m.str("kicker").orEmpty(),
+                title = m.str("title").orEmpty(),
+                line = m.str("line").orEmpty(),
+                artist = m.str("artist"),
+                years = m.int("years"),
+                n = m.int("n"),
+                m = m.int("m"),
+                image = imgId?.let { images[it] },
+                covers = covs,
+                ask = ask,
+                intent = m.str("intent"),
+                hint = parseHint(m["hint"]),
+            )
+        }
+        val sky = (o["sky"] as? JsonArray).orEmpty().mapNotNull { e ->
+            val m = e as? JsonObject ?: return@mapNotNull null
+            AsxSkyItem(m.str("q") ?: return@mapNotNull null, m.str("intent"), m.str("at"))
+        }
+        return AsxHome(orbit, cards, sky)
+    }
+
+    /** Sample hooks from `/assistant/discoveries`: verified two-track sample pairs first, then multi-sample tracks. */
+    suspend fun sampleHooks(): List<AsxSampleHook> = runCatching {
+        val o = api.getJson("/api/v2/assistant/discoveries?lang=ru&limit=16").jsonObject
+        val images = o.images()
+        val tracks = o.tracks(images)
+        val raw = (o["cards"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        val rel = raw.filter { it.str("kind") == "relation" }.mapNotNull { c ->
+            val items = (c["items"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            val src = items.getOrNull(0); val dst = items.getOrNull(1)
+            val srcId = src?.str("track_id") ?: c.str("track_id")
+            val dstId = dst?.str("track_id")
+            AsxSampleHook(
+                kind = "relation",
+                prompt = c.str("prompt") ?: return@mapNotNull null,
+                fact = c.str("fact"),
+                headline = c.str("headline") ?: c.str("prompt").orEmpty(),
+                subline = c.str("subline"),
+                badge = c.str("badge"),
+                intent = c.str("intent") ?: "general",
+                trackId = srcId,
+                srcTitle = src?.str("title") ?: srcId?.let { tracks[it]?.title },
+                srcArtist = src?.str("artist") ?: srcId?.let { tracks[it]?.artist },
+                srcCover = srcId?.let { tracks[it]?.coverImageId }?.let { images[it] },
+                dstTitle = dst?.str("title") ?: dstId?.let { tracks[it]?.title },
+                dstArtist = dst?.str("artist") ?: dstId?.let { tracks[it]?.artist },
+                dstCover = dstId?.let { tracks[it]?.coverImageId }?.let { images[it] },
+            )
+        }
+        val smp = raw.filter { it.str("kind") == "samples" }.mapNotNull { c ->
+            val first = (c["items"] as? JsonArray)?.firstOrNull() as? JsonObject
+            val tid = c.str("track_id") ?: first?.str("track_id")
+            val tr = tid?.let { tracks[it] }
+            AsxSampleHook(
+                kind = "samples",
+                prompt = c.str("prompt") ?: return@mapNotNull null,
+                fact = null,
+                headline = c.str("headline") ?: c.str("prompt") ?: return@mapNotNull null,
+                subline = c.str("subline"),
+                badge = c.str("badge"),
+                intent = c.str("intent") ?: "general",
+                trackId = tid,
+                srcTitle = first?.str("title") ?: tr?.title,
+                srcArtist = first?.str("artist") ?: tr?.artist,
+                srcCover = tr?.coverImageId?.let { images[it] },
+                dstTitle = null, dstArtist = null, dstCover = null,
+            )
+        }
+        (rel.take(3) + smp.take(2)).take(4)
+    }.getOrDefault(emptyList())
 
     suspend fun ideas(): List<AsxIdea> = runCatching {
         val o = api.getJson("/api/v2/assistant/ideas?lang=ru&limit=6").jsonObject
@@ -150,6 +340,30 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
                 AsxSubject(s.str("kind") ?: "track", s.str("title"), s.str("subtitle"), tid, s.str("artist_slug"),
                     s.str("image_id")?.let { images[it] } ?: tid?.let { tracks[it] }?.coverImageId?.let { images[it] })
             }
+            val parsedEntities = (r["entities"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
+                val kind = e.str("kind") ?: return@mapNotNull null
+                val id = e.str("id") ?: e.str("artist_id") ?: e.str("album_id") ?: e.str("track_id") ?: return@mapNotNull null
+                val name = e.str("name") ?: return@mapNotNull null
+                val trackObj = if (kind == "song") tracks[id] else null
+                val img = e.str("image_id")?.let { images[it] } ?: trackObj?.coverImageId?.let { images[it] }
+                AsxEntity(
+                    kind = kind,
+                    id = id,
+                    name = name,
+                    mention = e.str("mention") ?: name,
+                    subtitle = e.str("subtitle"),
+                    slug = e.str("slug"),
+                    image = img,
+                    track = trackObj,
+                )
+            }.ifEmpty {
+                (r["links"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { l ->
+                    val name = l.str("name") ?: return@mapNotNull null
+                    val slug = l.str("slug")
+                    val id = l.str("artist_id") ?: slug ?: return@mapNotNull null
+                    AsxEntity(kind = "artist", id = id, name = name, mention = name, slug = slug)
+                }
+            }
             AsxAnswer(
                 a.str("answer").orEmpty(),
                 (a["evidence"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { e ->
@@ -158,6 +372,7 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
                 sub, a.str("focus_fact"), a.str("focus_kind"), a.str("explained")?.toBooleanStrictOrNull(), a.str("grounded")?.toBooleanStrictOrNull(),
                 (a["follow_ups"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content },
                 (a["related_tracks"] as? JsonArray).orEmpty().mapNotNull(::row),
+                parsedEntities,
             )
         }
         val clarify = (r?.get("clarify") as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { c ->
@@ -172,6 +387,7 @@ class AssistantTurns @Inject constructor(private val api: MusixApi, private val 
 }
 
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.content?.takeIf { it != "null" && it.isNotBlank() }
+private fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.content?.toIntOrNull()
 
 private fun JsonObject.images(): Map<String, Image> = (this["images"] as? JsonObject).orEmpty()
     .mapNotNull { (k, v) -> runCatching { k to ApiJson.decodeFromJsonElement(ImageData.serializer(), v).model() }.getOrNull() }.toMap()

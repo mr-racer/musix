@@ -43,39 +43,17 @@ import ru.musixai.app.core.data.LibraryRepository
 import ru.musixai.app.core.data.PlaylistRepository
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
-import ru.musixai.app.core.designsystem.component.Cover
-import ru.musixai.app.core.designsystem.component.CtaButton
-import ru.musixai.app.core.designsystem.component.MosaicCover
-import ru.musixai.app.core.designsystem.component.MusixField
-import ru.musixai.app.core.designsystem.component.RoundGlassButton
-import ru.musixai.app.core.designsystem.component.pressable
+import ru.musixai.app.core.designsystem.content.Cover
+import ru.musixai.app.core.designsystem.legacy.CtaButton
+import ru.musixai.app.core.designsystem.content.MosaicCover
+import ru.musixai.app.core.designsystem.legacy.MusixField
+import ru.musixai.app.core.designsystem.legacy.RoundGlassButton
+import ru.musixai.app.core.designsystem.gesture.pressable
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.PlaylistEntry
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.player.PlayerController
 import javax.inject.Inject
-
-data class AlbumUi(val title: String = "", val artist: String? = null, val year: Int? = null, val image: Image? = null, val tracks: List<Track> = emptyList(), val artistId: String? = null)
-
-@HiltViewModel
-class AlbumViewModel @Inject constructor(state: SavedStateHandle, catalog: CatalogRepository, library: LibraryRepository, private val player: PlayerController) : ViewModel() {
-    private val id: String = checkNotNull(state["id"])
-    val ui: StateFlow<AlbumUi> = combine(flow { emit(catalog.album(id)) }, catalog.albumTracks(id)) { a, tracks ->
-        val img = (a?.coverImageId ?: tracks.firstOrNull()?.coverImageId)?.let { library.images(listOf(it))[it] }
-        AlbumUi(a?.title ?: tracks.firstOrNull()?.album.orEmpty(), tracks.firstOrNull()?.artists?.firstOrNull()?.name ?: tracks.firstOrNull()?.artist,
-            a?.year ?: tracks.firstOrNull()?.year, img, tracks, tracks.firstOrNull()?.artists?.firstOrNull()?.id)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AlbumUi())
-
-    fun play(index: Int) = player.playTracks(ui.value.tracks.map { it.id }, index, "album")
-}
-
-/** An album is v1's gatefold (Gatefold.kt), shown as a full-screen dialog destination so the
- *  screen it was opened from stays underneath, dimmed, as in v1. */
-@Composable
-fun AlbumRoute(onBack: () -> Unit, onArtist: (String) -> Unit = {}, vm: AlbumViewModel = hiltViewModel()) {
-    val ui by vm.ui.collectAsStateWithLifecycle()
-    Gatefold(ui, onPlay = vm::play, onArtist = ui.artistId?.let { id -> { onArtist(id) } }, onClosed = onBack)
-}
 
 internal fun fmtDur(ms: Long) = (ms / 1000).let { "%d:%02d".format(it / 60, it % 60) }
 
@@ -105,9 +83,10 @@ class PlaylistViewModel @Inject constructor(state: SavedStateHandle, private val
 fun PlaylistRoute(onBack: () -> Unit, vm: PlaylistViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val c = MusixTheme.colors
+    val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
     var editing by remember { mutableStateOf(false) }
     var draft by remember(ui.name) { mutableStateOf(ui.name) }
-    LazyColumn(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+    LazyColumn(Modifier.fillMaxSize().background(c.bg).statusBarsPadding(), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 20.dp + bottomChrome),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { RoundGlassButton(onBack, size = 40.dp) { Icon(MusixIcons.ChevronLeft, "Назад", Modifier.size(18.dp), tint = c.text) } }
         item {
