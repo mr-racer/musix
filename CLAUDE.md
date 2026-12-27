@@ -35,7 +35,10 @@ make openapi codegen   # after an API change: the contract, then the three gener
 ## Production
 
 - Prod's nginx serves `web/dist` of the deployed checkout through a bind mount. **Never run
-  a web build in the deployed checkout**; work in another worktree.
+  a web build in the deployed checkout**; build in a temporary worktree.
+- **One branch: `v2`** holds the server, the web and Android as they are in production. A
+  task may take a short-lived branch and worktree; once it ships, merge it into `v2` and
+  delete both. Finished branches worth keeping become `archive/…` tags.
 - Deploys, migrations and backfills on prod need the owner's go.
 - A response whose shape changes without its data changing needs `etag.REV` bumped
   (`server/src/musix/api/etag.py`), or cached clients keep the old body.

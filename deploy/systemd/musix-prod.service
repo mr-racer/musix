@@ -1,0 +1,18 @@
+[Unit]
+Description=MusiX v2 prod stack (waits for data, Docker and NVIDIA)
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# User units cannot order themselves after the system manager's mount units.
+# A failed preflight must retry, rather than skip the unit permanently.
+ExecStartPre=/usr/bin/mountpoint --quiet /mnt/data
+ExecStartPre=/usr/bin/docker info --format={{.ServerVersion}}
+ExecStart=/mnt/data/musix-v2-prod/autostart.sh
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=45min
+
+[Install]
+WantedBy=default.target
