@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, ok } from "../../api/client";
+import { api, ApiError, ok, type Schemas } from "../../api/client";
+import { summaryQuery } from "../../api/queries";
 import { sync } from "../../api/sync";
 import { coverUrl, HERO_CARDS } from "../../landing/data";
 import { SilkCanvas } from "../../landing/SilkCanvas";
 import { linkQuery, sourcesQuery } from "../../library/AddMusic";
-import { addFiles, trackSync, useInbox } from "../../library/inbox";
+import { addFiles, AUDIO, retry, trackSync, useInbox } from "../../library/inbox";
 import { useMirror } from "../../library/mirror";
 import { keyOf, type Source } from "../../library/YandexPicker";
 import { BrandMark } from "../../ui/Brand";
@@ -15,11 +16,11 @@ import { toast } from "../../ui/toast";
 import { YandexBadge } from "../../ui/YandexBadge";
 import css from "./welcome.module.css";
 
-type Search = { intent?: "yandex" | "demo" };
+type Search = { intent?: "yandex" | "demo" | "files" };
 
 export const Route = createFileRoute("/_app/welcome")({
   validateSearch: (s: Record<string, unknown>): Search => ({
-    intent: s.intent === "yandex" || s.intent === "demo" ? s.intent : undefined,
+    intent: s.intent === "yandex" || s.intent === "demo" || s.intent === "files" ? s.intent : undefined,
   }),
   component: Welcome,
 });
@@ -74,103 +75,207 @@ function fallbackCopy(text: string): boolean {
   }
 }
 
+function FileStart({ primary }: { primary: boolean }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [dropOver, setDropOver] = useState(false);
+  const [warning, setWarning] = useState("");
+  const rows = useInbox((s) => s.rows).filter((r) => !r.gone);
+  const failed = rows.filter((r) => r.phase === "error");
+  const ready = rows.filter((r) => r.phase === "done" || r.phase === "dupe").length;
+  const sending = rows.some((r) => ["queue", "hash", "send"].includes(r.phase));
+
+  function choose(list: File[]) {
+    if (!list.length) return;
+    const valid = list.filter((f) => AUDIO.test(f.name) && f.size > 0);
+    setWarning(valid.length === list.length ? "" : "Пустые файлы и неподдерживаемые форматы пропущены. Выбери аудиофайлы, например MP3 или FLAC.");
+    if (valid.length) addFiles(valid);
+  }
+
+  return (
+    <div
+      className={`${css.uploadDrop} ${dropOver ? css.uploadOver : ""}`}
+      onDragOver={(e) => { e.preventDefault(); setDropOver(true); }}
+      onDragLeave={() => setDropOver(false)}
+      onDrop={(e) => { e.preventDefault(); setDropOver(false); choose([...e.dataTransfer.files]); }}
+    >
+      <h2 className={css.sideTitle}>Свои файлы</h2>
+      <p>Выбери музыку на устройстве<span className={css.dragHint}> или перетащи файлы сюда</span>. Подойдут MP3, FLAC, WAV, M4A и другие аудиоформаты.</p>
+      <button type="button" className={`${css.cta} ${primary ? "" : css.ctaSec}`} onClick={() => fileRef.current?.click()}>
+        <span>Выбрать файлы</span><Arrow />
+      </button>
+      <input ref={fileRef} type="file" multiple hidden accept="audio/*,.flac,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.aif,.aiff,.alac,.wv,.ape,.mp4"
+        onChange={(e) => { choose([...(e.target.files ?? [])]); e.target.value = ""; }} />
+      {warning && <div role="alert" className={css.err}>{warning}</div>}
+      {rows.length > 0 && (
+        <>
+          <p role="status">
+            В библиотеке {ready} из {rows.length}.{" "}
+            {sending ? "Идёт отправка. Оставь вкладку открытой." : ready + failed.length < rows.length ? "Обрабатываем звук и собираем факты." : ""}
+          </p>
+          {failed.length > 0 && (
+            <div className={css.err} role="alert">
+              Файлов с ошибкой — {failed.length}.{" "}
+              {failed.some((r) => r.uploadId) && "Выбери заново файлы, которые не прошли обработку. "}
+              {failed.some((r) => !r.uploadId) && (
+                <button type="button" className={css.retry} onClick={() => failed.filter((r) => !r.uploadId).forEach((r) => retry(r.key))}>
+                  Повторить отправку
+                </button>
+              )}
+            </div>
+          )}
+          <Link className={css.skip} to="/library">Открыть библиотеку ›</Link>
+        </>
+      )}
+    </div>
+  );
+}
+
 function Welcome() {
   const { intent } = Route.useSearch();
   const nav = useNavigate();
   const qc = useQueryClient();
   const mirror = useMirror();
 
-  const link = useQuery(linkQuery).data;
-  const linked = !!link?.linked;
+  const link = useQuery(linkQuery);
+  const linked = !!link.data?.linked;
   const sourcesQ = useQuery({ ...sourcesQuery, enabled: linked });
   const sources = useMemo(() => (sourcesQ.data ?? []) as Source[], [sourcesQ.data]);
-
-  const [session, setSession] = useState<{ id: string; code: string; url: string } | null>(null);
+  const relink = sourcesQ.error instanceof ApiError && sourcesQ.error.status === 400;
+  const [session, setSession] = useState<Schemas["AuthOut"] | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const available = sources.filter((s) => s.trackCount > 0);
+  const first = available.find((s) => keyOf(s.source) === "likes") ?? available[0];
+  const checked = selected ?? new Set(first ? [keyOf(first.source)] : []);
+  const chosen = available.filter((s) => checked.has(keyOf(s.source)));
+  const [yandexError, setYandexError] = useState("");
   const [step, setStep] = useState<"choose" | "importing">("choose");
   const [busyYandex, setBusyYandex] = useState(false);
   const [busyDemo, setBusyDemo] = useState(false);
   const [demoReady, setDemoReady] = useState(false);
   const [err, setErr] = useState("");
-  const [dropOver, setDropOver] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-
   const initialTrackIdsRef = useRef<Set<string>>(new Set());
-  const demoTrackIdsRef = useRef<Set<string>>(new Set());
   const importStartedAtRef = useRef<number>(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const inbox = useInbox();
-  const uploadRows = inbox.rows.filter((r) => !r.gone);
+  const syncProgress = useInbox((s) => s.sync);
+  // job.done counts processed entries, including unavailable tracks. Check the actual
+  // personal library before claiming a first import succeeded.
+  const completedJob = step === "importing" && syncProgress?.finished && !syncProgress.failed ? syncProgress.job : null;
+  const quota = useQuery({ queryKey: ["me"], queryFn: () => ok(api.GET("/api/v2/me")) }).data?.trackQuota;
+  const result = useQuery({
+    ...summaryQuery,
+    queryKey: [...summaryQuery.queryKey, "after-import", completedJob ?? ""],
+    enabled: !!completedJob,
+  });
+  const emptyImport = !!completedJob && result.data?.counts.tracks === 0;
+  const finished = !!completedJob && !result.isPending && !emptyImport;
   const [factIdx, setFactIdx] = useState(0);
+  const codeBox = useRef<HTMLDivElement>(null);
+  const yandexCard = useRef<HTMLDivElement>(null);
 
-  // Pre-select "Мне нравится" when Yandex sources load
-  useEffect(() => {
-    if (!sources.length || selected.size > 0) return;
-    const liked = sources.find((s) => keyOf(s.source) === "likes") ?? sources[0];
-    if (liked) setSelected(new Set([keyOf(liked.source)]));
-  }, [sources, selected.size]);
-
-  // Poll Yandex OAuth device code session every 3s
+  // Only one poll at a time. A late reply for an old code must not replace the new one.
   useEffect(() => {
     if (!session) return;
-    const t = setInterval(async () => {
-      const s = await ok(
-        api.GET("/api/v2/imports/yandex/auth/{session_id}", { params: { path: { session_id: session.id } } }),
-      ).catch(() => null);
-      if (!s || s.status === "pending") return;
-      clearInterval(t);
+    codeBox.current?.scrollIntoView({ block: "nearest" });
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ctl = new AbortController();
+    const expire = () => {
+      stopped = true;
+      ctl.abort();
+      clearTimeout(timer);
+      setSession(null);
+      setYandexError("Срок действия кода истёк. Запроси новый код Яндекса.");
+    };
+    const deadline = setTimeout(expire, Math.max(0, Date.parse(session.expiresAt) - Date.now()));
+    async function poll() {
+      if (!session || stopped) return;
+      const result = await ok(api.GET("/api/v2/imports/yandex/auth/{session_id}", {
+        params: { path: { session_id: session.sessionId } }, signal: ctl.signal,
+      })).catch(() => null);
+      if (stopped) return;
+      if (!result || result.status === "pending") {
+        setYandexError(!result || result.reason === "network"
+          ? "Не удалось проверить код Яндекса. Повторим автоматически." : "");
+        timer = setTimeout(poll, 3000);
+        return;
+      }
+      clearTimeout(deadline);
       setSession(null);
       setCopiedCode(false);
-      void qc.invalidateQueries({ queryKey: ["ym-link"] });
-      void qc.invalidateQueries({ queryKey: ["ym-sources"] });
-    }, 3000);
-    return () => clearInterval(t);
+      if (result.status === "authorized") {
+        setYandexError("");
+        setSelected(null);
+        void qc.invalidateQueries({ queryKey: ["ym-link"] });
+        void qc.invalidateQueries({ queryKey: ["ym-sources"] });
+      } else if (result.reason === "denied") {
+        setYandexError("Доступ к Яндекс Музыке не разрешён. Запроси новый код и подтверди доступ.");
+      } else if (result.status === "expired") {
+        expire();
+      } else {
+        setYandexError("Не удалось подключить Яндекс Музыку. Попробуй ещё раз.");
+      }
+    }
+    timer = setTimeout(poll, 3000);
+    return () => { stopped = true; ctl.abort(); clearTimeout(timer); clearTimeout(deadline); };
   }, [session, qc]);
+
+  useEffect(() => {
+    if (step === "importing" && (syncProgress?.failed || emptyImport)) {
+      setStep("choose");
+      setYandexError(emptyImport
+        ? "Из Яндекс Музыки не добавилось ни одного трека. Проверь доступность песен или попробуй ещё раз."
+        : "Ошибка синхронизации с Яндекс Музыкой. Попробуй ещё раз.");
+    }
+  }, [step, syncProgress?.failed, emptyImport]);
+
+  useEffect(() => {
+    if (step === "importing") window.scrollTo(0, 0);
+    else if (yandexError) yandexCard.current?.scrollIntoView({ block: "nearest" });
+  }, [step, yandexError]);
 
   // Rotate verified facts and tick ETA clock during import
   useEffect(() => {
-    if (step !== "importing") return;
+    if (step !== "importing" || finished) return;
     const tFact = setInterval(() => setFactIdx((i) => (i + 1) % HERO_CARDS.length), 5500);
     const tClock = setInterval(() => setNowMs(Date.now()), 1000);
     return () => {
       clearInterval(tFact);
       clearInterval(tClock);
     };
-  }, [step]);
+  }, [step, finished]);
 
   async function copyCode() {
     if (!session) return;
-    const clean = session.code.replace(/\s+/g, "");
+    const clean = session.userCode.replace(/\s+/g, "");
     const okCopy = await copyPlainText(clean);
     if (okCopy) {
       setCopiedCode(true);
-      toast("Код скопирован — вставь его на странице Яндекса");
       setTimeout(() => setCopiedCode(false), 2200);
     } else {
-      toast("Не удалось скопировать — выдели символы вручную");
+      toast("Выдели и скопируй код вручную");
     }
   }
 
   async function startYandexAuth() {
-    setErr("");
+    setYandexError("");
+    setSession(null);
     setBusyYandex(true);
     try {
       const a = await ok(api.POST("/api/v2/imports/yandex/auth"));
       setCopiedCode(false);
-      setSession({ id: a.sessionId, code: a.userCode, url: a.verificationUrl });
+      setSession(a);
     } catch {
-      setErr("Яндекс сейчас не отвечает — попробуй через минуту");
+      setYandexError("Не удалось получить код Яндекса. Попробуй ещё раз.");
     } finally {
       setBusyYandex(false);
     }
   }
 
   async function startYandexImport() {
-    const chosen = sources.filter((s) => selected.has(keyOf(s.source)));
-    if (!chosen.length) return;
-    setErr("");
+    if (!chosen.length || chosen.length > 50) return;
+    setYandexError("");
     setBusyYandex(true);
     try {
       initialTrackIdsRef.current = new Set((mirror?.tracks ?? []).map((t) => t.id));
@@ -180,19 +285,20 @@ function Welcome() {
       const payload = chosen.map((s) => s.source);
       const total = chosen.reduce((acc, s) => acc + s.trackCount, 0);
       const res = await ok(api.POST("/api/v2/imports/yandex/import", { body: { sources: payload } }));
-      trackSync(res.jobId, Math.min(total, 1000));
+      trackSync(res.jobId, total);
       setStep("importing");
     } catch (e) {
-      setErr(e instanceof ApiError && e.status === 409 ? "Переезд уже запущен" : "Не удалось запустить импорт — попробуй ещё раз");
+      setYandexError(e instanceof ApiError && e.status === 409
+        ? "Синхронизация с Яндекс Музыкой уже идёт. Проверь библиотеку позже."
+        : "Не удалось начать синхронизацию с Яндекс Музыкой. Попробуй ещё раз.");
     } finally {
       setBusyYandex(false);
     }
   }
 
-  async function enableDemo(goHomeAfter: boolean) {
+  async function enableDemo() {
     setErr("");
     setBusyDemo(true);
-    const beforeIds = new Set((mirror?.tracks ?? []).map((t) => t.id));
     try {
       await ok(api.POST("/api/v2/library/demo"));
       await sync().catch(() => undefined);
@@ -200,13 +306,9 @@ function Welcome() {
       await qc.invalidateQueries({ queryKey: ["home"] });
       await qc.invalidateQueries({ queryKey: ["library-summary"] });
       await qc.invalidateQueries({ queryKey: ["stats"] });
-      // Track IDs added by Demo Catalog so they are never misattributed on Step 2
-      for (const t of mirror?.tracks ?? []) {
-        if (!beforeIds.has(t.id)) demoTrackIdsRef.current.add(t.id);
-      }
       setDemoReady(true);
-      toast("Подключена демо-библиотека на 5 500+ треков");
-      if (goHomeAfter) await nav({ to: "/", replace: true });
+      toast("Демо-библиотека подключена");
+      await nav({ to: "/", replace: true });
     } catch {
       setErr("Не удалось подключить подборку — попробуй ещё раз");
     } finally {
@@ -214,26 +316,25 @@ function Welcome() {
     }
   }
 
-  const syncProgress = inbox.sync;
   const doneCount = syncProgress?.done ?? 0;
   const totalCount = syncProgress?.total ?? 0;
-  const finished = !!syncProgress?.finished;
   const pctNum = totalCount > 0 ? Math.min(100, Math.round((doneCount / totalCount) * 100)) : 0;
-  const ringPct = totalCount > 0 ? (finished ? 1 : Math.max(0.06, Math.min(1, doneCount / totalCount))) : 0.08;
+  const ringPct = finished ? 1 : totalCount > 0 ? Math.max(0.06, Math.min(1, doneCount / totalCount)) : 0.08;
   const elapsedSec = importStartedAtRef.current > 0 ? Math.max(1, (nowMs - importStartedAtRef.current) / 1000) : 0;
   const etaLabel = useMemo(() => {
-    if (finished) return "готово — все треки добавлены в библиотеку";
+    if (completedJob && !finished) return "проверяем библиотеку…";
+    if (finished) return totalCount ? "треков проверено" : "новых треков для переноса нет";
     if (!syncProgress || totalCount === 0) return "подключаемся к Яндекс Музыке…";
-    if (doneCount === 0) return "ожидаем первые треки · обычно 5–15 сек на песню";
+    if (doneCount === 0) return elapsedSec > 90 ? "пока нет обновлений — проверь библиотеку позже" : "ожидаем первые треки";
     const avgSec = Math.min(45, Math.max(2, elapsedSec / doneCount));
     const remSec = Math.max(0, (totalCount - doneCount) * avgSec);
-    return remSec > 5 ? `перенесено ${pctNum}% · осталось ${formatEta(remSec)}` : "завершаем обработку последних треков…";
-  }, [finished, syncProgress, totalCount, doneCount, elapsedSec, pctNum]);
+    return remSec > 5 ? `обработано ${pctNum}% · осталось ${formatEta(remSec)}` : "завершаем обработку последних треков…";
+  }, [completedJob, finished, syncProgress, totalCount, doneCount, elapsedSec, pctNum]);
 
   const arrivedCovers = useMemo(() => {
     if (!mirror || step !== "importing") return { covers: [] as string[], latest: null as { title: string; artist: string } | null };
     const fresh = mirror.tracks
-      .filter((t) => !initialTrackIdsRef.current.has(t.id) && !demoTrackIdsRef.current.has(t.id) && t.addedAt >= importStartedAtRef.current - 5000)
+      .filter((t) => !initialTrackIdsRef.current.has(t.id) && t.addedAt >= importStartedAtRef.current - 5000)
       .sort((a, b) => b.addedAt - a.addedAt);
     const seen = new Set<string>();
     const covers: string[] = [];
@@ -249,6 +350,107 @@ function Welcome() {
   }, [mirror, step]);
 
   const fact = HERO_CARDS[factIdx]!;
+  const files = <FileStart primary={intent === "files"} />;
+  const demo = (
+    <div className={css.bezel}>
+      <div className={css.cardSide}>
+        <div className={css.demoFan} aria-hidden="true">
+          {["queen", "mj", "daft", "weeknd", "billie"].map((k) => <img key={k} src={coverUrl(k)} alt="" />)}
+        </div>
+        <h2 className={css.sideTitle}>Демо-библиотека</h2>
+        <p className={css.copy}>5&nbsp;500+ треков в lossless. Они не занимают твой лимит. Отключить подборку можно в настройках аккаунта.</p>
+        {err && <div className={css.err} role="alert">{err}</div>}
+        <button type="button" className={`${css.cta} ${intent === "demo" ? "" : css.ctaSec}`}
+          disabled={busyDemo || busyYandex} data-busy={busyDemo || undefined} onClick={() => void enableDemo()}>
+          <span>{busyDemo ? "Подключаем…" : "Слушать демо"}</span><Arrow busy={busyDemo} />
+        </button>
+      </div>
+    </div>
+  );
+  const yandex = (
+    <div ref={yandexCard} className={css.bezel}>
+      <div className={css.cardMain}>
+        <div className={css.pathHead}>
+          <YandexBadge size={42} />
+          <h2>Яндекс Музыка</h2>
+        </div>
+        {link.isPending ? (
+          <p className={css.copy} role="status">Проверяем подключение Яндекс Музыки…</p>
+        ) : link.isError && !session ? (
+          <div className={css.err} role="alert">
+            Не удалось проверить подключение Яндекс Музыки.{" "}
+            <button type="button" className={css.retry} onClick={() => void link.refetch()}>Попробовать ещё раз</button>
+          </div>
+        ) : !linked || relink || session ? (
+          <>
+            {session ? (
+              <div className={css.codeBox} ref={codeBox}>
+                <p>Скопируй код, введи его на странице Яндекса и вернись сюда.</p>
+                <div className={css.digits} dir="ltr">{session.userCode.replace(/\s+/g, "")}</div>
+                <div className={css.codeActions}>
+                  <button type="button" className={css.copyBtn} data-copied={copiedCode || undefined} onClick={() => void copyCode()}>
+                    {copiedCode ? "✓ Скопировано" : "Скопировать код"}
+                  </button>
+                  <a href={session.verificationUrl} target="_blank" rel="noreferrer" className={css.openExt}>Открыть Яндекс ↗</a>
+                </div>
+                <p role="status">Ждём подтверждения. Список плейлистов появится автоматически.</p>
+              </div>
+            ) : (
+              <p className={css.copy}>
+                {relink ? "Подключи Яндекс Музыку заново, чтобы увидеть плейлисты." : "Подтверди одноразовый код на странице Яндекса. Затем выбери плейлисты или «Мне нравится»."}
+              </p>
+            )}
+            {yandexError && <div className={css.err} role="alert">{yandexError}</div>}
+            <button type="button" className={session ? css.retry : css.cta}
+              disabled={busyYandex || busyDemo} data-busy={busyYandex || undefined} onClick={() => void startYandexAuth()}>
+              <span>{busyYandex ? "Запрашиваем код…" : session || yandexError ? "Запросить новый код" : "Подключить Яндекс"}</span>
+              {!session && <Arrow busy={busyYandex} />}
+            </button>
+          </>
+        ) : sourcesQ.isPending ? (
+          <p className={css.copy} role="status">Загружаем плейлисты Яндекс Музыки…</p>
+        ) : sourcesQ.isError || !available.length ? (
+          <>
+            <p className={sourcesQ.isError ? css.err : css.copy} role="alert">
+              {sourcesQ.isError ? "Не удалось получить плейлисты из Яндекс Музыки. Попробуй ещё раз." : "В Яндекс Музыке нет плейлистов с треками. Добавь песни в «Мне нравится» и обнови список."}
+            </p>
+            <button type="button" className={css.retry} disabled={sourcesQ.isFetching} onClick={() => void sourcesQ.refetch()}>
+              {sourcesQ.isFetching ? "Обновляем…" : "Обновить список"}
+            </button>
+          </>
+        ) : (
+          <>
+            <p className={css.copy}>Яндекс подключён. Выбери плейлисты для переноса.</p>
+            <div className={css.sourcesList}>
+              {available.map((s) => {
+                const k = keyOf(s.source);
+                const on = checked.has(k);
+                return (
+                  <button key={k} type="button" aria-pressed={on} disabled={busyYandex}
+                    className={`${css.srcItem} ${on ? css.srcItemOn : ""}`}
+                    onClick={() => {
+                      const next = new Set(checked);
+                      if (on) next.delete(k);
+                      else next.add(k);
+                      setSelected(next);
+                      setYandexError("");
+                    }}>
+                    <span>{on ? "✓ " : ""}{s.title}</span><small>{s.trackCount}</small>
+                  </button>
+                );
+              })}
+            </div>
+            {chosen.length > 50 && <div className={css.err} role="alert">За раз можно перенести до 50 плейлистов.</div>}
+            {yandexError && <div className={css.err} role="alert">{yandexError}</div>}
+            <button type="button" className={css.cta} disabled={busyYandex || busyDemo || !chosen.length || chosen.length > 50}
+              data-busy={busyYandex || undefined} onClick={() => void startYandexImport()}>
+              <span>{busyYandex ? "Запускаем перенос…" : "Перенести выбранное"}</span><Arrow busy={busyYandex} />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className={css.screen}>
@@ -262,197 +464,22 @@ function Welcome() {
           <span className={css.word}>Musi<em>X</em></span>
         </Link>
         <Link to="/" className={css.skip} style={{ whiteSpace: "nowrap" }}>
-          Пропустить ›
+          {step === "choose" ? "Пропустить" : "На главную"} ›
         </Link>
       </header>
 
       {step === "choose" ? (
         <main className={css.wrap}>
-          <div className={css.eyebrow}>Шаг 1 из 2 · Откуда музыка</div>
-          <h1 className={css.h1}>Как наполним библиотеку?</h1>
+          <h1 className={css.h1}>Откуда добавить музыку?</h1>
           <p className={css.lede}>
-            Забери свои плейлисты из Яндекс Музыки, начни с&nbsp;готовой демо-библиотеки на&nbsp;5&nbsp;500+ треков в&nbsp;lossless или скинь файлы с&nbsp;компьютера.
+            {quota && !quota.exempt && quota.limit > 0 && <>Можно добавить до {quota.limit.toLocaleString("ru-RU")} своих треков. </>}
+            Источник можно выбрать и позже в библиотеке.
           </p>
-
-          {err && <div className={css.err} style={{ marginBottom: 18 }}>{err}</div>}
-
           <div className={css.paths}>
-            {/* Primary Yandex Card */}
-            <div className={css.bezel}>
-              <div className={css.cardMain}>
-                <div className={css.pathHead}>
-                  <YandexBadge size={42} />
-                  <div>
-                    <h2>Перенести из Яндекс Музыки</h2>
-                    <small>Плейлисты и «Мне нравится» по одноразовому коду — без пароля</small>
-                  </div>
-                </div>
-
-                {!linked ? (
-                  <>
-                    <p className={css.copy}>
-                      Подключи Яндекс за один шаг: нажми кнопку ниже и&nbsp;подтверди короткий код на&nbsp;странице Яндекса. Пока треки скачиваются и&nbsp;обрабатываются, можно сразу слушать демо-каталог в&nbsp;lossless.
-                    </p>
-                    <div className={css.rowAct}>
-                      <button
-                        type="button"
-                        className={css.cta}
-                        disabled={busyYandex}
-                        data-busy={busyYandex || undefined}
-                        onClick={() => void startYandexAuth()}
-                      >
-                        <span>{busyYandex ? "Запрашиваем код…" : session ? "Создать новый код" : "Подключить Яндекс"}</span>
-                        <Arrow busy={busyYandex} />
-                      </button>
-                      <span className={css.limitTag}>лимит на личные загрузки · до 1 000 треков</span>
-                    </div>
-                    {session && (
-                      <div className={css.codeBox}>
-                        <p>
-                          Открой{" "}
-                          <a href={session.url} target="_blank" rel="noreferrer">
-                            {session.url.replace(/^https?:\/\//, "")}
-                          </a>{" "}
-                          и введи этот код:
-                        </p>
-                        <div className={css.digits} title="Нажми, чтобы скопировать без пробелов" onClick={() => void copyCode()}>
-                          {session.code.split("").map((c, i) => (
-                            <span key={i} style={{ ["--i" as string]: i }}>{c}</span>
-                          ))}
-                        </div>
-                        <div className={css.codeActions}>
-                          <button
-                            type="button"
-                            className={css.copyBtn}
-                            data-copied={copiedCode || undefined}
-                            onClick={() => void copyCode()}
-                          >
-                            {copiedCode ? "✓ Скопировано" : "Скопировать код"}
-                          </button>
-                          <a href={session.url} target="_blank" rel="noreferrer" className={css.openExt}>
-                            Открыть Яндекс ↗
-                          </a>
-                        </div>
-                        <small style={{ color: "var(--subtle)", fontSize: 12.5 }}>
-                          Окно обновится само сразу после подтверждения
-                        </small>
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <p className={css.copy}>
-                      Яндекс подключён. Выбери, что забрать в библиотеку:
-                    </p>
-                    {sourcesQ.isPending ? (
-                      <p className={css.copy}>Загружаем список плейлистов…</p>
-                    ) : (
-                      <div className={css.sourcesList}>
-                        {sources.map((s) => {
-                          const k = keyOf(s.source);
-                          const on = selected.has(k);
-                          return (
-                            <button
-                              key={k}
-                              type="button"
-                              className={`${css.srcItem} ${on ? css.srcItemOn : ""}`}
-                              onClick={() => {
-                                setSelected((prev) => {
-                                  const next = new Set(prev);
-                                  if (next.has(k)) next.delete(k);
-                                  else next.add(k);
-                                  return next;
-                                });
-                              }}
-                            >
-                              <span>{on ? "✓ " : ""}{s.title}</span>
-                              <small>{s.trackCount}</small>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <button
-                      type="button"
-                      className={css.cta}
-                      disabled={busyYandex || selected.size === 0}
-                      data-busy={busyYandex || undefined}
-                      onClick={() => void startYandexImport()}
-                    >
-                      <span>{busyYandex ? "Запускаем переезд…" : "Перенести выбранное"}</span>
-                      <Arrow busy={busyYandex} />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-
-            {/* Right column: Demo Catalog + Desktop Upload */}
+            {intent === "files" ? files : intent === "demo" ? demo : yandex}
             <div className={css.sideCol}>
-              <div className={css.bezel}>
-                <div className={css.cardSide} style={intent === "demo" ? { borderColor: "rgba(155,135,255,.45)" } : undefined}>
-                  <div className={css.demoFan} aria-hidden="true">
-                    {["queen", "mj", "daft", "weeknd", "billie"].map((k) => (
-                      <img key={k} src={coverUrl(k)} alt="" />
-                    ))}
-                  </div>
-                  <h3 className={css.sideTitle}>Начать с демо-библиотеки</h3>
-                  <p className={css.copy}>
-                    5&nbsp;500+ треков в&nbsp;lossless (от&nbsp;Queen и&nbsp;Daft Punk до&nbsp;Billie Eilish). Играет сразу и&nbsp;не&nbsp;тратит лимит в&nbsp;1&nbsp;000 своих треков — когда доедет твоя музыка, демо можно убрать в&nbsp;один клик в&nbsp;Настройках → Аккаунт.
-                  </p>
-                  <button
-                    type="button"
-                    className={`${css.cta} ${intent === "demo" ? "" : css.ctaSec}`}
-                    disabled={busyDemo}
-                    data-busy={busyDemo || undefined}
-                    onClick={() => void enableDemo(true)}
-                  >
-                    <span>{demoReady ? "Открыть и слушать" : busyDemo ? "Подключаем 5 500+ треков…" : "Выбрать подборку в lossless"}</span>
-                    <Arrow busy={busyDemo} />
-                  </button>
-                </div>
-              </div>
-
-              <div
-                className={`${css.uploadDrop} ${css.uploadOnlyDesk} ${dropOver ? css.uploadOver : ""}`}
-                onDragOver={(e) => { e.preventDefault(); setDropOver(true); }}
-                onDragLeave={() => setDropOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDropOver(false);
-                  const list = [...e.dataTransfer.files];
-                  const added = addFiles(list);
-                  if (!added) toast("Поддерживаются FLAC, ALAC, WAV, MP3, AAC, Opus");
-                  else toast(`Добавлено файлов в очередь: ${added}`);
-                }}
-              >
-                <h3>Загрузить свои файлы с компьютера</h3>
-                <p>
-                  Перетащи FLAC, ALAC или MP3 сюда — они зазвучат как есть, без пережатия. Догрузить новые песни всегда можно потом: <b>Библиотека →</b> <span className={css.plusChip}>+</span>
-                </p>
-                <div className={css.rowAct}>
-                  <button type="button" className={`${css.cta} ${css.ctaSec}`} onClick={() => fileRef.current?.click()}>
-                    <span>Выбрать файлы с компа</span>
-                    <Arrow />
-                  </button>
-                  {uploadRows.length > 0 && (
-                    <span className={css.limitTag}>в очереди: {uploadRows.length}</span>
-                  )}
-                </div>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  multiple
-                  hidden
-                  accept="audio/*,.flac,.m4a,.alac,.ape,.wv,.opus"
-                  onChange={(e) => {
-                    const fs = [...(e.target.files ?? [])];
-                    e.target.value = "";
-                    const n = addFiles(fs);
-                    if (n) toast(`Отправляется файлов: ${n}`);
-                  }}
-                />
-              </div>
+              {intent === "files" || intent === "demo" ? yandex : files}
+              {intent === "demo" ? files : demo}
             </div>
           </div>
         </main>
@@ -461,7 +488,7 @@ function Welcome() {
           <div className={css.showGrid}>
             <div>
               <div className={css.eyebrow}>
-                {finished ? "Шаг 2 из 2 · Импорт завершён" : "Шаг 2 из 2 · Импорт запущен"}
+                Яндекс Музыка
               </div>
               <div className={css.ringRow}>
                 <div className={css.ringBox}>
@@ -477,27 +504,32 @@ function Welcome() {
                   </svg>
                 </div>
                 <div>
-                  <div className={css.countNum}>
-                    {syncProgress ? `${doneCount} из ${totalCount}` : "Готовим треки…"}
+                  <div className={css.countNum} role="status">
+                    {totalCount ? `${doneCount} из ${totalCount}` : finished ? "Готово" : "Готовим треки…"}
                   </div>
                   <div className={css.countSub}>{etaLabel}</div>
                 </div>
               </div>
 
               <h1 className={css.h1}>
-                {finished ? "Твои треки уже в MusiX" : "Музыка уже едет в твой MusiX"}
+                {finished ? "Синхронизация завершена" : "Переносим музыку из Яндекса"}
               </h1>
               <p className={css.copy} style={{ marginBottom: 16 }}>
-                Перенос и обработка занимают время — не жди в тишине. Пока собираются твои плейлисты, можно включить демо-библиотеку на 5 500+ треков в lossless (её можно убрать в любой момент в Настройках → Аккаунт). «Волна» учится на реальных прослушиваниях: самые точные рекомендации раскроются после первых нескольких часов.
+                {finished
+                  ? result.isError
+                    ? "Не удалось проверить результат синхронизации с Яндекс Музыкой. Открой библиотеку и проверь треки."
+                    : "Проверь результат в библиотеке. Некоторые треки могут быть недоступны в Яндекс Музыке."
+                  : "Перенос продолжится в фоне. Пока мы собираем плейлисты, можно слушать демо-библиотеку."}
               </p>
+              {!finished && (
+                <div className={css.factCard}>
+                  <span className={css.factQ}>История трека</span>
+                  <p className={css.factBody}>{fact.f}</p>
+                  <span className={css.factWho}><b>{fact.t}</b> · {fact.a}</span>
+                </div>
+              )}
 
-              <div className={css.factCard}>
-                <span className={css.factQ}>Пока скачивается · а вы знали?</span>
-                <p className={css.factBody}>{fact.f}</p>
-                <span className={css.factWho}><b>{fact.t}</b> · {fact.a}</span>
-              </div>
-
-              {err && <div className={css.err} style={{ marginBottom: 14 }}>{err}</div>}
+              {err && <div role="alert" className={css.err} style={{ marginBottom: 14 }}>{err}</div>}
 
               <div className={css.rowAct}>
                 {!demoReady && !finished && (
@@ -506,14 +538,14 @@ function Welcome() {
                     className={css.cta}
                     disabled={busyDemo}
                     data-busy={busyDemo || undefined}
-                    onClick={() => void enableDemo(true)}
+                    onClick={() => void enableDemo()}
                   >
-                    <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Включить демо 5 500+ в lossless и слушать"}</span>
+                    <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Слушать демо"}</span>
                     <Arrow busy={busyDemo} />
                   </button>
                 )}
-                <Link to="/" className={`${css.cta} ${demoReady || finished ? "" : css.ctaSec}`}>
-                  <span>Открыть приложение</span>
+                <Link to="/library" className={`${css.cta} ${demoReady || finished ? "" : css.ctaSec}`}>
+                  <span>Открыть библиотеку</span>
                   <Arrow />
                 </Link>
               </div>
@@ -542,9 +574,9 @@ function Welcome() {
                     <div className={css.statusHead}>
                       <span className={css.statusBadge}>
                         <span className={finished ? css.doneDot : css.liveDot} aria-hidden="true" />
-                        {finished ? "Импорт завершён" : doneCount > 0 ? "Скачиваем и индексируем треки" : "Собирается очередь треков"}
+                        {finished ? "Импорт завершён" : doneCount > 0 ? "Проверяем и переносим треки" : "Собирается очередь треков"}
                       </span>
-                      <span className={css.statusPct}>{doneCount > 0 || finished ? `${pctNum}%` : "в фоне"}</span>
+                      <span className={css.statusPct}>{finished ? "100%" : doneCount > 0 ? `${pctNum}%` : "в фоне"}</span>
                     </div>
 
                     <div className={css.barTrack}>
@@ -553,21 +585,6 @@ function Welcome() {
                       ) : (
                         <div className={css.barFill} style={{ width: `${finished ? 100 : Math.max(4, pctNum)}%` }} />
                       )}
-                    </div>
-
-                    <div className={css.stepList}>
-                      <div className={`${css.stepRow} ${css.stepDone}`}>
-                        <span className={css.stepMark}>✓</span>
-                        <span>Яндекс Музыка подключена, список треков получен</span>
-                      </div>
-                      <div className={`${css.stepRow} ${finished ? css.stepDone : css.stepRun}`}>
-                        <span className={css.stepMark}>{finished ? "✓" : ""}</span>
-                        <span>{doneCount > 0 ? `Скачано ${doneCount} из ${totalCount} песен и обложек` : "Загружаются аудиофайлы и реальные обложки твоих альбомов"}</span>
-                      </div>
-                      <div className={`${css.stepRow} ${finished ? css.stepDone : doneCount > 0 ? css.stepRun : ""}`}>
-                        <span className={css.stepMark}>{finished ? "✓" : ""}</span>
-                        <span>Анализ звука для «Волны» и сбор историй о треках</span>
-                      </div>
                     </div>
                   </div>
                 </div>

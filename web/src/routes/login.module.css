@@ -93,7 +93,7 @@
 .tabOn{background:rgba(255,255,255,.15);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
 
 .fieldWrap{display:flex;flex-direction:column;gap:6px}
-.fieldWrap label{font-size:12.5px;color:var(--subtle)}
+.fieldWrap label{font-size:14px;color:var(--muted)}
 .inpBox{position:relative;display:flex;align-items:center}
 .input{
   width:100%;height:48px;padding:0 14px;border-radius:12px;
@@ -102,14 +102,16 @@
   transition:border-color .18s var(--ease-out),box-shadow .18s var(--ease-out);
 }
 .input:focus{border-color:#9b87ff;box-shadow:0 0 0 3px rgba(155,135,255,.2)}
-.eye{position:absolute;right:10px;padding:6px 8px;font-size:12px;color:var(--subtle);border-radius:8px}
+.inpBox .input{padding-right:92px}
+.eye{position:absolute;right:4px;padding:0 10px;min-height:44px;font-size:13px;color:var(--muted);border-radius:8px}
 .code{font-family:var(--mx-font-mono,monospace);letter-spacing:.08em;text-transform:uppercase}
 
 .powRow{
   display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;
   background:rgba(255,255,255,.04);border:1px solid var(--hair);font-size:12.5px;color:var(--muted);
 }
-.powDot,.powSpin{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;flex-shrink:0}
+.powWarning,.powDot,.powSpin{width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;flex-shrink:0}
+.powWarning{color:#ffd394;background:rgba(255,195,110,.14)}
 .powDot{background:rgba(95,220,150,.18);color:#6be69e}
 .powSpin{border:1.5px solid rgba(255,255,255,.2);border-top-color:#fff;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -140,19 +142,23 @@
   .submit:not(:disabled):hover .submitRing{transform:translateX(2px)}
 }
 
-.note{font-size:12.5px;line-height:1.5;color:var(--subtle)}
+.note{font-size:13.5px;line-height:1.45;color:var(--muted)}
+.error{padding:10px 12px;border-radius:12px;color:#ffcece;background:rgba(195,40,58,.21);font-size:14px}
 .intentHint{
   padding:10px 12px;border-radius:12px;font-size:13px;line-height:1.45;color:var(--text);
   background:rgba(155,135,255,.12);border:1px solid rgba(155,135,255,.26);
 }
 
-@media (max-width:780px){
-  .top{padding:18px 20px}
-  .pillTag{font-size:11px;padding:5px 10px}
-  .wrap{grid-template-columns:minmax(0,1fr);gap:24px;padding:8px 20px 48px;align-content:start}
-  .title{font-size:clamp(30px,8.6vw,40px);margin-bottom:12px}
-  .lede{margin-bottom:18px}
-  .card{padding:20px}
+@media (max-width:900px){
+  .top{padding:16px 18px}
+  .hero{display:none}
+  .bezel{width:100%;max-width:440px;justify-self:center}
+  .tab,.tabOn{height:44px}
+  .powRow,.intentHint{font-size:13.5px}
+  .powRow{padding:4px 0;background:none;border:0}
+  .pillTag{font-size:12px;padding:5px 10px;text-align:center}
+  .wrap{grid-template-columns:minmax(0,1fr);padding:8px 14px 32px;align-content:start}
+  .card{padding:clamp(14px,4.8vw,22px);gap:12px}
 }
 
 @media (prefers-reduced-transparency:reduce){

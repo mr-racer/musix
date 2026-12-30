@@ -176,10 +176,11 @@ function solveInWorker(token: string, difficulty: number): Promise<string> {
   });
 }
 
-export async function solveChallenge(): Promise<{ powToken: string; powNonce: string }> {
+export async function solveChallenge() {
+  const started = Date.now();
   const r = await fetch("/api/v2/auth/challenge", { method: "POST", credentials: "same-origin" });
   if (!r.ok) throw new Error(`challenge HTTP ${r.status}`);
-  const { token, difficulty } = (await r.json()) as { token: string; difficulty: number };
+  const { token, difficulty, expiresIn } = (await r.json()) as { token: string; difficulty: number; expiresIn: number };
   const powNonce = await solveInWorker(token, difficulty);
-  return { powToken: token, powNonce };
+  return { solution: { powToken: token, powNonce }, expiresAt: started + expiresIn * 1000 };
 }

@@ -7,14 +7,13 @@ import { instanceQuery } from "../api/queries";
 import { coverUrl } from "../landing/data";
 import { SilkCanvas } from "../landing/SilkCanvas";
 import { BrandMark } from "../ui/Brand";
-import { controls } from "../ui/controls";
 import css from "./login.module.css";
 
 type Search = {
   invite?: string;
   next?: string;
   tab?: "login" | "register";
-  intent?: "yandex" | "demo";
+  intent?: "yandex" | "demo" | "files";
 };
 
 export const Route = createFileRoute("/login")({
@@ -22,7 +21,7 @@ export const Route = createFileRoute("/login")({
     invite: typeof s.invite === "string" ? s.invite : undefined,
     next: typeof s.next === "string" && s.next.startsWith("/") ? s.next : undefined,
     tab: s.tab === "login" || s.tab === "register" ? s.tab : undefined,
-    intent: s.intent === "yandex" || s.intent === "demo" ? s.intent : undefined,
+    intent: s.intent === "yandex" || s.intent === "demo" || s.intent === "files" ? s.intent : undefined,
   }),
   beforeLoad: async ({ context, search }) => {
     if ((await authReady()) === "in") throw redirect({ to: search.next ?? "/" });
@@ -36,38 +35,46 @@ function Login() {
   const { invite, next, tab: initialTab, intent } = Route.useSearch();
   const nav = useNavigate();
   const inst = useQuery(instanceQuery).data;
-  const regMode = (inst as { registration?: string } | undefined)?.registration ?? "invite";
+  const regMode = inst?.registration ?? "invite";
   const allowReg = regMode !== "closed";
   const needInvite = regMode === "invite" || !!invite;
 
   const [tab, setTab] = useState<"login" | "register">(
-    initialTab ?? (invite || intent ? "register" : "login"),
+    allowReg ? initialTab ?? (invite || intent ? "register" : "login") : "login",
   );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
   const [code, setCode] = useState(invite ?? "");
-  const [pow, setPow] = useState<{ powToken: string; powNonce: string } | null>(null);
+  const challenge = useRef<ReturnType<typeof solveChallenge> | null>(null);
   const [powState, setPowState] = useState<"idle" | "solving" | "ready" | "error">("idle");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const powRunRef = useRef(0);
-
-  // Pre-solve browser PoW quietly while listener fills out registration
-  useEffect(() => {
-    if (tab !== "register" || regMode !== "open" || invite || pow) return;
-    const run = ++powRunRef.current;
+  // Submitting during the automatic check must await the same request.
+  function checkBrowser() {
+    if (challenge.current) return challenge.current;
     setPowState("solving");
-    void solveChallenge().then(
-      (res) => { if (powRunRef.current === run) { setPow(res); setPowState("ready"); } },
-      () => { if (powRunRef.current === run) setPowState("error"); },
+    const request = solveChallenge();
+    challenge.current = request;
+    void request.then(
+      () => { if (challenge.current === request) setPowState("ready"); },
+      () => {
+        if (challenge.current !== request) return;
+        challenge.current = null;
+        setPowState("error");
+      },
     );
-    return () => { powRunRef.current++; };
-  }, [tab, regMode, invite, pow]);
+    return request;
+  }
+
+  useEffect(() => {
+    if (tab === "register" && regMode === "open" && !invite) void checkBrowser();
+  }, [tab, regMode, invite]);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -75,35 +82,35 @@ function Login() {
         await login(email.trim(), password);
         await nav({ to: next ?? "/", replace: true });
       } else {
-        let solved = pow;
-        if (!code.trim() && regMode === "open" && !solved) {
-          solved = await solveChallenge();
-          setPow(solved);
-          setPowState("ready");
+        let solved = !code.trim() && regMode === "open" ? await checkBrowser() : null;
+        if (solved && solved.expiresAt <= Date.now() + 2000) {
+          challenge.current = null;
+          solved = await checkBrowser();
         }
         await register({
           email: email.trim(),
           password,
           ...(code.trim() ? { inviteCode: code.trim() } : {}),
-          ...(solved ?? {}),
+          ...(solved?.solution ?? {}),
         });
         await nav({ to: "/welcome", search: intent ? { intent } : {}, replace: true });
       }
     } catch (err) {
-      if (tab === "register") {
-        // Challenge tokens are single-use: reset so retry gets a fresh one cleanly
-        setPow(null);
+      // The server consumes a successful browser check even if the email is taken.
+      if (tab === "register" && challenge.current) {
+        challenge.current = null;
         setPowState("idle");
       }
       const status = err instanceof AuthError ? err.status : 0;
       setError(
         status === 401 ? "Неверный email или пароль"
-        : status === 409 ? "Этот email уже зарегистрирован"
+        : status === 409 ? "Эта почта уже зарегистрирована. Войди или укажи другую почту."
         : status === 403 ? "Регистрация сейчас закрыта"
-        : status === 429 ? "Слишком много попыток — подожди минуту"
+        : status === 429 ? "Слишком много попыток. Подожди минуту и попробуй снова."
+        : status === 422 ? "Проверь почту и пароль. В пароле должно быть от 8 до 256 символов."
         : err instanceof AuthError && status === 400
           ? (needInvite ? "Инвайт недействителен, использован или истёк" : "Не удалось пройти проверку браузера — нажми ещё раз")
-        : "Сервер не отвечает",
+        : "Не удалось связаться с MusiX. Проверь подключение и попробуй ещё раз.",
       );
     } finally {
       setBusy(false);
@@ -122,7 +129,7 @@ function Login() {
           <span className={css.word}>Musi<em>X</em></span>
         </Link>
         <span className={css.pillTag}>
-          {regMode === "open" ? "Открытая регистрация · без инвайта" : regMode === "invite" ? "Вход по приглашению" : "Вход в аккаунт"}
+          {regMode === "open" ? "Без приглашения" : regMode === "invite" ? "Вход по приглашению" : "Вход в аккаунт"}
         </span>
       </header>
 
@@ -131,7 +138,7 @@ function Login() {
           <div className={css.eyebrow}>Твой личный стриминг</div>
           <h1 className={css.title}>Музыка, которая знает о&nbsp;песнях больше</h1>
           <p className={css.lede}>
-            Перенеси плейлисты из Яндекса без пароля, настраивай волну между любимым и&nbsp;новым и&nbsp;сразу слушай подборку на&nbsp;5&nbsp;500+ треков в&nbsp;lossless, пока твоя медиатека доезжает.
+            Перенеси плейлисты из Яндекс Музыки или загрузи свои файлы. Слушай любимое и&nbsp;открывай новое в&nbsp;«Волне».
           </p>
           <div className={css.miniFan}>
             <div className={css.miniCovers} aria-hidden="true">
@@ -140,7 +147,7 @@ function Login() {
               <div className={css.mc}><img src={coverUrl("weeknd")} alt="" /></div>
             </div>
             <div className={css.miniNote}>
-              <b>5 500+ треков в lossless</b> доступны сразу после входа — не нужно ждать окончания импорта
+              <b>5 500+ треков в lossless</b> в демо-библиотеке. Её можно подключить сразу после регистрации.
             </div>
           </div>
         </div>
@@ -148,10 +155,11 @@ function Login() {
         <div className={css.bezel}>
           <form className={css.card} onSubmit={submit}>
             {allowReg && (
-              <div className={css.tabs} role="tablist">
+              <div className={css.tabs} role="tablist" aria-label="Аккаунт MusiX">
                 <button
                   type="button"
                   role="tab"
+                  disabled={busy}
                   aria-selected={tab === "register"}
                   className={tab === "register" ? css.tabOn : css.tab}
                   onClick={() => { setTab("register"); setError(""); }}
@@ -161,6 +169,7 @@ function Login() {
                 <button
                   type="button"
                   role="tab"
+                  disabled={busy}
                   aria-selected={tab === "login"}
                   className={tab === "login" ? css.tabOn : css.tab}
                   onClick={() => { setTab("login"); setError(""); }}
@@ -173,8 +182,10 @@ function Login() {
             {tab === "register" && intent && (
               <div className={css.intentHint}>
                 {intent === "yandex"
-                  ? "Создай аккаунт — на следующем экране откроем подключение Яндекс Музыки по коду."
-                  : "Создай аккаунт — сразу откроем подключение демо-библиотеки на 5 500+ треков в lossless."}
+                  ? "Создай аккаунт MusiX. На следующем шаге подключишь Яндекс Музыку по коду."
+                  : intent === "files"
+                    ? "Создай аккаунт MusiX, чтобы выбрать файлы на устройстве."
+                    : "После регистрации сможешь включить демо-библиотеку."}
               </div>
             )}
 
@@ -185,7 +196,8 @@ function Login() {
                 className={css.input}
                 type="email"
                 required
-                autoFocus
+                maxLength={254}
+                autoFocus={matchMedia("(pointer:fine)").matches}
                 placeholder="you@example.com"
                 autoComplete="email"
                 inputMode="email"
@@ -208,9 +220,10 @@ function Login() {
                   autoComplete={tab === "register" ? "new-password" : "current-password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
+                  maxLength={256}
                   minLength={tab === "register" ? 8 : undefined}
                 />
-                <button type="button" className={css.eye} onClick={() => setShowPw((v) => !v)}>
+                <button type="button" className={css.eye} aria-label={showPw ? "Скрыть пароль" : "Показать пароль"} onClick={() => setShowPw((v) => !v)}>
                   {showPw ? "скрыть" : "показать"}
                 </button>
               </div>
@@ -223,6 +236,7 @@ function Login() {
                   id="mx-invite"
                   className={`${css.input} ${css.code}`}
                   required
+                  maxLength={64}
                   placeholder="код приглашения"
                   autoComplete="one-time-code"
                   autoCapitalize="characters"
@@ -233,22 +247,22 @@ function Login() {
               </div>
             )}
 
-            {tab === "register" && regMode === "open" && !needInvite && (
-              <div className={css.powRow}>
-                <span className={powState === "ready" ? css.powDot : css.powSpin} aria-hidden="true">
-                  {powState === "ready" ? "✓" : ""}
+            {tab === "register" && regMode === "open" && !needInvite && powState !== "idle" && (
+              <div className={css.powRow} role="status">
+                <span className={powState === "solving" ? css.powSpin : powState === "error" ? css.powWarning : css.powDot} aria-hidden="true">
+                  {powState === "ready" ? "✓" : powState === "error" ? "!" : ""}
                 </span>
                 <span>
                   {powState === "ready"
-                    ? "Проверка браузера пройдена автоматически"
+                    ? "Проверка браузера пройдена"
                     : powState === "error"
-                      ? "Проверка выполнится при отправке формы"
+                      ? "Повторим проверку при отправке"
                       : "Проверяем браузер…"}
                 </span>
               </div>
             )}
 
-            {error && <div className={controls.error} role="alert">{error}</div>}
+            {error && <div className={css.error} role="alert">{error}</div>}
 
             <button type="submit" disabled={busy} data-busy={busy || undefined} className={css.submit}>
               <span>{busy ? (tab === "register" ? "Создаём аккаунт…" : "Входим…") : tab === "login" ? "Войти" : "Создать аккаунт"}</span>
@@ -268,7 +282,7 @@ function Login() {
 
             {tab === "register" && (
               <p className={css.note}>
-                Запиши пароль — сброса по почте сейчас нет. Сразу после создания аккаунта перейдём к музыке.
+                Сохрани пароль. Восстановить его по почте пока нельзя.
               </p>
             )}
             {!allowReg && (

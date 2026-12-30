@@ -75,7 +75,7 @@ function FlipCardView({
       ref={fcRef}
       role="button"
       tabIndex={0}
-      aria-label={`${card.t} — ${card.a}: перевернуть`}
+      aria-label={`${card.t} — ${card.a}. ${flipped ? card.f : "Перевернуть обложку"}`}
       aria-pressed={flipped}
       className={className ? `${css.fc} ${className}` : css.fc}
       style={style}
@@ -113,7 +113,7 @@ export function LandingPage() {
 
   const [navOn, setNavOn] = useState(false);
   const [vis, setVis] = useState<Record<string, boolean>>({});
-  const [isMobile, setIsMobile] = useState(() => (typeof window !== "undefined" ? window.innerWidth <= 780 : false));
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 780);
 
   const [heroFocus, setHeroFocus] = useState(2);
   const [heroFlipped, setHeroFlipped] = useState<boolean[]>([false, false, false, false, false]);
@@ -143,7 +143,7 @@ export function LandingPage() {
   const fileRefs = useRef<(HTMLDivElement | null)[]>([]);
   const targetRef = useRef<HTMLDivElement>(null);
 
-  const [apkVer, setApkVer] = useState("2.7.4");
+  const [apkVer, setApkVer] = useState("");
   const [qrSvg, setQrSvg] = useState<{ count: number; rects: string[] } | null>(null);
 
   useEffect(() => {
@@ -196,7 +196,7 @@ export function LandingPage() {
           setVis((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
         }
       },
-      { threshold: 0.2 },
+      { threshold: 0.05 },
     );
     for (const [, el] of sections) if (el) io.observe(el);
 
@@ -213,11 +213,12 @@ export function LandingPage() {
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const t1 = setTimeout(() => setFanSpreadReady(true), reduce ? 0 : 120);
     const t2 = setTimeout(() => {
+      if (heroHinted) return;
       setHeroFlipped([false, false, true, false, false]);
       setHeroHop(true);
     }, reduce ? 0 : 1150);
     return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, []);
+  }, [heroHinted]);
 
   useEffect(() => {
     if (!vis.facts) return;
@@ -331,23 +332,6 @@ export function LandingPage() {
     return () => clearTimeout(tm);
   }, [vis.sound]);
 
-  const smoothScrollTo = (id: string) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const top = el.getBoundingClientRect().top + scrollY;
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { scrollTo(0, top); return; }
-    const start = scrollY;
-    const dist = top - start;
-    const t0 = performance.now();
-    const dur = 850;
-    const step = (now: number) => {
-      const k = clamp((now - t0) / dur);
-      scrollTo(0, start + dist * easeOut3(k));
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  };
-
   const shuffleFacts = () => {
     if (switchingFacts.current) return;
     switchingFacts.current = true;
@@ -377,7 +361,6 @@ export function LandingPage() {
     dialAnimRef.current = requestAnimationFrame(step);
   };
 
-  const fanSpread = typeof window !== "undefined" && window.innerWidth <= 400 ? 34 : isMobile ? 42 : Math.min((typeof window !== "undefined" ? window.innerWidth : 1440) * 0.058, 104);
   const modeIdx = mix < 0.34 ? 0 : mix < 0.67 ? 1 : 2;
   const upNext = useMemo(() => {
     const nNew = Math.round(mix * 4);
@@ -390,7 +373,7 @@ export function LandingPage() {
 
   return (
     <div ref={rootRef} className={css.landing}>
-      <nav className={`${css.nav} ${css.lg} ${navOn ? css.navOn : ""}`} aria-label="Быстрая навигация">
+      <nav className={`${css.nav} ${css.lg} ${navOn ? css.navOn : ""}`} aria-label="Быстрая навигация" inert={!navOn}>
         <span className={css.word}>Musi<em>X</em></span>
         <Link to="/login" search={{ tab: "login" }} className={css.navIn}>Войти</Link>
         <Link to="/login" search={{ tab: "register" }} className={css.cta}>
@@ -420,28 +403,29 @@ export function LandingPage() {
             <div className={`${css.eyebrow} ${css.rv}`}>Личный стриминг</div>
             <h1 className={css.rv}>Музыка — не&nbsp;фон. Узнавай то, что слушаешь</h1>
             <p className={`${css.lede} ${css.rv} ${css.d1}`}>
-              Твой собственный стриминг на&nbsp;твоих треках: управляемая волна, ИИ-собеседник и&nbsp;живые истории за&nbsp;каждой обложкой.
+              Собери свою библиотеку, настрой «Волну» и&nbsp;узнавай истории любимых песен.
             </p>
             <div className={`${css.heroRow} ${css.rv} ${css.d2}`}>
-              <a
-                className={css.cta}
-                href="#final"
-                onClick={(e) => { e.preventDefault(); smoothScrollTo("final"); }}
-              >
+              <Link to="/login" search={{ tab: "register", intent: "yandex" }} className={css.cta}>
                 <YandexBadge size={30} className={css.yaBadge} />
                 <span>Перенести из Яндекса</span>
                 <ArrowRing size={15} />
-              </a>
+              </Link>
+              <Link to="/login" search={{ tab: "register", intent: "files" }} className={css.link}>
+                Загрузить свои файлы
+              </Link>
               <Link to="/login" search={{ tab: "register", intent: "demo" }} className={css.link}>
-                или начать с демо-библиотеки 5&nbsp;500+ треков <span className={css.chev}>›</span>
+                Слушать демо <span className={css.chev}>›</span>
               </Link>
             </div>
           </div>
           <div className={css.fan}>
             {HERO_CARDS.map((card, i) => {
-              const d = i - heroFocus;
+              // Wrap the fan so the outer covers never slide over the text or off the phone.
+              const radius = Math.floor(HERO_CARDS.length / 2);
+              const d = (i - heroFocus + HERO_CARDS.length + radius) % HERO_CARDS.length - radius;
               const ad = Math.abs(d);
-              const x = d * fanSpread * (ad > 1 ? 0.9 : 1);
+              const x = d * (ad > 1 ? 0.9 : 1);
               const y = ad * (isMobile ? 8 : 14);
               const r = d * (isMobile ? 5 : 6);
               const s = i === heroFocus ? 1.12 : 1 - ad * 0.05;
@@ -454,15 +438,14 @@ export function LandingPage() {
                   style={{
                     zIndex: 20 - ad,
                     opacity: fanSpreadReady ? 1 : 0,
-                    transform: fanSpreadReady ? `translate(${x}px, ${y}px) rotate(${r}deg) scale(${s})` : "translate(0,40px) scale(.84)",
+                    transform: fanSpreadReady ? `translate(calc(${x} * var(--spread)), ${y}px) rotate(${r}deg) scale(${s})` : "translate(0,40px) scale(.84)",
                     transitionDelay: fanSpreadReady ? `${[2, 1, 3, 0, 4].indexOf(i) * 45}ms` : "0ms",
                   }}
                   onClick={() => {
                     setHeroHinted(true);
                     if (i !== heroFocus) {
-                      setHeroFlipped((prev) => prev.map((v, idx) => (idx === heroFocus ? false : v)));
                       setHeroFocus(i);
-                      setTimeout(() => setHeroFlipped((prev) => prev.map((v, idx) => (idx === i ? true : v))), 240);
+                      setHeroFlipped((prev) => prev.map((_, idx) => idx === i));
                     } else {
                       setHeroFlipped((prev) => prev.map((v, idx) => (idx === i ? !v : v)));
                     }
@@ -473,7 +456,7 @@ export function LandingPage() {
             <div className={`${css.fanhint} ${css.hopper}`} style={{ opacity: heroHinted ? 0.58 : 1 }}>
               <span className={`${css.q} ${heroHop ? css.hop : ""}`}>
                 <QuestionIcon />
-                Нажми на обложку — у каждой песни есть история
+                Нажми на обложку, чтобы узнать факт
               </span>
             </div>
           </div>
@@ -717,16 +700,14 @@ export function LandingPage() {
         <div className={`${css.wrap} ${css.split}`}>
           <div style={{ alignSelf: "center", paddingBottom: "7vh" }}>
             <div className={`${css.eyebrow} ${css.rv}`}>Мобильное приложение</div>
-            <h2 className={css.rv} style={{ marginBottom: 22 }}>А ещё можно кайфовать от&nbsp;музыки и&nbsp;на&nbsp;телефоне</h2>
+            <h2 className={css.rv} style={{ marginBottom: 22 }}>MusiX для Android</h2>
             <p className={`${css.lede} ${css.rv} ${css.d1}`}>
-              Нативное приложение с&nbsp;авторскими анимациями и&nbsp;дизайном уровня выше передовых стримингов — с&nbsp;поддержкой lossless, CarPlay и&nbsp;управления со&nbsp;смарт-часов.
+              Слушай музыку в&nbsp;браузере или установи приложение на&nbsp;телефон.
             </p>
             <div className={`${css.perks} ${css.rv} ${css.d2}`}>
               {[
-                ["Авторские анимации и дизайн", "Живые обложки, плавная физика жестов и интерфейс, который ощущается выше передовых стримингов"],
-                ["Честный lossless", "FLAC и оригиналы звучат без пережатия прямо с телефона — дома и в хороших наушниках"],
-                ["CarPlay и смарт-часы", "Управляй музыкой и «Волной» за рулём и с запястья, не доставая телефон из кармана"],
-                ["Единая очередь с компом", "Начал слушать за рабочим столом — продолжил в дороге с той же секунды"],
+                ["Звук без пережатия", "Слушай оригиналы в FLAC и других форматах прямо с телефона."],
+                ["Общая очередь", "Начни на компьютере и продолжи на телефоне с той же секунды."],
               ].map(([b, s]) => (
                 <div key={b} className={`${css.bezel} ${css.perkCard}`}>
                   <div className={css.bezelIn}><b>{b}</b><span>{s}</span></div>
@@ -741,7 +722,7 @@ export function LandingPage() {
                 <span>Скачать для Android</span>
                 <ArrowRing size={15} />
               </a>
-              <span className={css.meta}>APK · версия {apkVer}</span>
+              <span className={css.meta}>APK{apkVer && ` · версия ${apkVer}`}</span>
             </div>
           </div>
           <div className={css.phonewrap}>
@@ -770,7 +751,8 @@ export function LandingPage() {
                 title="Нажми, чтобы скопировать ссылку на APK"
                 onClick={() => {
                   const link = `${window.location.origin}/download/musix.apk`;
-                  void navigator.clipboard?.writeText(link).then(() => toast("Ссылка на APK скопирована"));
+                  if (!navigator.clipboard) return toast("Копирование недоступно");
+                  void navigator.clipboard.writeText(link).then(() => toast("Ссылка на APK скопирована"), () => toast("Не удалось скопировать ссылку"));
                 }}
               >
                 <svg viewBox={`0 0 ${qrSvg.count} ${qrSvg.count}`} shapeRendering="crispEdges" aria-hidden="true">
@@ -793,45 +775,29 @@ export function LandingPage() {
         </div>
         <div className={css.final}>
           <div className={`${css.eyebrow} ${css.rv}`}>Быстрый старт</div>
-          <h2 className={css.rv}>Слушай сразу, пока переезжает твоя медиатека</h2>
+          <h2 className={css.rv}>Как начать слушать</h2>
           <p className={`${css.lede} ${css.finalSub} ${css.rv} ${css.d1}`}>
-            Регистрация занимает пару секунд. Пока твои треки переносятся из Яндекса или загружаются с компьютера, уже открыта демо-библиотека на&nbsp;5&nbsp;500+ песен в&nbsp;lossless.
+            Создай аккаунт MusiX по почте. Затем выбери, откуда добавить музыку.
           </p>
           <div className={css.steps}>
-            <div className={`${css.bezel} ${css.stepCard} ${css.rv} ${css.d1}`}>
-              <div className={css.bezelIn}>
-                <b>01 · РЕГИСТРАЦИЯ</b>
-                <strong>Перенеси из Яндекса по одноразовому коду</strong>
-                Пароль от Яндекса не нужен — нажми кнопку ниже или начни сразу с готового демо-каталога.
-              </div>
-            </div>
-            <div className={`${css.bezel} ${css.stepCard} ${css.rv} ${css.d2}`}>
-              <div className={css.bezelIn}>
-                <b>02 · 5 500+ ТРЕКОВ В LOSSLESS</b>
-                <strong>Не жди окончания импорта в тишине</strong>
-                Загрузка и обработка треков занимают время — пока собирается твоя библиотека, включай нашу подборку в lossless.
-              </div>
-            </div>
-            <div className={`${css.bezel} ${css.stepCard} ${css.rv} ${css.d3}`}>
-              <div className={css.bezelIn}>
-                <b>03 · «ВОЛНА» УЧИТСЯ У ТЕБЯ</b>
-                <strong>Точность приходит за первые часы</strong>
-                «Волна» не угадывает вслепую — лучшие рекомендации под твой вкус раскрываются после первых нескольких часов прослушиваний.
-              </div>
-            </div>
+            {([
+              ["yandex", "Яндекс Музыка", "Подтверди код на странице Яндекса и выбери плейлисты для переноса."],
+              ["files", "Свои файлы", "Выбери музыку на телефоне или компьютере. Подойдут FLAC, MP3 и другие форматы."],
+              ["demo", "Демо-библиотека", "Слушай 5 500+ треков в lossless сразу после подключения подборки."],
+            ] as const).map(([intent, title, description]) => (
+              <Link key={intent} to="/login" search={{ tab: "register", intent }}
+                className={`${css.bezel} ${css.stepCard} ${css.rv} ${css.d1}`}>
+                <div className={css.bezelIn}>
+                  <strong className={css.link}>{title} <span className={css.chev}>›</span></strong>
+                  {description}
+                </div>
+              </Link>
+            ))}
           </div>
-          <Link to="/login" search={{ tab: "register", intent: "yandex" }} className={`${css.cta} ${css.rv}`}>
-            <YandexBadge size={30} className={css.yaBadge} />
-            <span>Перенести из Яндекса</span>
+          <Link to="/login" search={{ tab: "register" }} className={`${css.cta} ${css.noYa} ${css.rv}`}>
+            <span>Создать аккаунт</span>
             <ArrowRing size={15} />
           </Link>
-          <p className={`${css.finalAlt} ${css.rv}`}>
-            Нет Яндекса?{" "}
-            <Link to="/login" search={{ tab: "register", intent: "demo" }} className={css.link}>
-              Начни с демо-библиотеки на 5&nbsp;500+ треков <span className={css.chev}>›</span>
-            </Link>{" "}
-            — lossless доступен сразу после регистрации.
-          </p>
         </div>
       </section>
 
@@ -842,7 +808,7 @@ export function LandingPage() {
           {" · "}
           <a href="/download/musix.apk" className={css.link}>Android</a>
           {" · "}
-          <a href="#final" onClick={(e) => { e.preventDefault(); smoothScrollTo("final"); }} className={css.link}>Старт</a>
+          <Link to="/login" search={{ tab: "register" }} className={css.link}>Регистрация</Link>
         </span>
       </footer>
     </div>

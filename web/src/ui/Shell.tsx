@@ -47,7 +47,7 @@ export function Shell({ children }: { children?: ReactNode } = {}) {
     },
   }), [nav]);
   return (
-    <div className={css.shell} data-cover-lit={path === "/player" || path === "/" || path === "/assistant" || path === "/welcome" || path.startsWith("/artist/") ? "" : undefined}>
+    <div className={css.shell} data-cover-lit={path === "/player" || path === "/" || path === "/assistant" || path.startsWith("/artist/") ? "" : undefined}>
       <Link to="/" className={css.brand} aria-label="MusiX — главная">
         <BrandMark size={30} />
       </Link>

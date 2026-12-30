@@ -17,7 +17,7 @@ export type Row = {
   key: number; name: string; hue: number; phase: Phase; p: number; speed: number;
   uploadId?: string; trackId?: string | null; err?: string; failedAt?: number; facts?: number; gone?: boolean;
 };
-type Sync = { job: string; done: number; total: number; finished: boolean };
+type Sync = { job: string; done: number; total: number; finished: boolean; failed?: boolean };
 type State = { rows: Row[]; sync: Sync | null; added: number; gulp: number };
 
 export const useInbox = create<State>(() => ({ rows: [], sync: null, added: 0, gulp: 0 }));
@@ -155,7 +155,7 @@ subscribe((e) => {
   if ((e.type === "job.progress" || e.type === "job.done") && s && e.job === s.job) {
     const done = e.done ?? s.done;
     if (done > s.done) landed(done - s.done);
-    useInbox.setState({ sync: { ...s, done, total: e.total ?? s.total, finished: e.type === "job.done" } });
+    useInbox.setState({ sync: { ...s, done, total: e.total ?? s.total, finished: e.type === "job.done", failed: e.state === "error" } });
   }
 });
 
