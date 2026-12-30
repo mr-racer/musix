@@ -7,6 +7,7 @@ import app.musix.api.models.TrackOut
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -37,7 +38,11 @@ import javax.inject.Singleton
 class HomeRepository @Inject constructor(private val api: MusixApi, private val db: MusixDatabase) {
     val home: Flow<Home> = db.mirror().kvFlow(KEY).mapNotNull { raw ->
         raw?.let { runCatching { ApiJson.decodeFromString(HomeOut.serializer(), it).model() }.getOrNull() }
-    }
+    }.onEach { sky = it.weather?.kind.orEmpty() }
+
+    /** The weather last seen, for a page that is drawn before [home] has answered it. */
+    @Volatile var sky: String = ""
+        private set
 
     suspend fun refresh() {
         val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000

@@ -19,7 +19,7 @@ class Harness(val server: MockWebServer) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val db: MusixDatabase = Room.inMemoryDatabaseBuilder(ApplicationProvider.getApplicationContext(), MusixDatabase::class.java)
         .allowMainThreadQueries().build()
-    private val sessions = SessionStore(Files.createTempDirectory("s").resolve("session.bin").toFile(), object : Sealer {
+    val sessions = SessionStore(Files.createTempDirectory("s").resolve("session.bin").toFile(), object : Sealer {
         override fun seal(plain: ByteArray) = plain
         override fun open(sealed: ByteArray) = sealed
     }, scope).also { it.updateBlocking { Session(server = server.url("/").toString().trimEnd('/'), accessToken = "t", refreshToken = "r") } }

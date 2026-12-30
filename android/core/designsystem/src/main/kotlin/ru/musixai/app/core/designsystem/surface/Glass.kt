@@ -48,6 +48,8 @@ import ru.musixai.app.core.designsystem.MusixTheme
  * **Matte** — for words: a denser body, so the text holds over any cover.
  * - [Label] — a small chip that says a phrase (a hint, the time while scrubbing, a part's name).
  * - [Deep] — a sheet one reads from (about the song, the assistant, the queue).
+ * - [Plate] — a plate over its own soft picture ([MattePlate]): what is behind is known and light, so in the
+ *   light theme the body may be thinner and the picture's colour still reaches the eye.
  *
  * The matte light bodies are denser than the dark ones: a dark cover through white glass turns it
  * to a muddy grey that dark text loses on; a light one through dark glass does not.
@@ -57,6 +59,7 @@ enum class GlassTone(internal val blur: Dp, internal val lensHeight: Dp, interna
     Clear(6.dp, 24.dp, 48.dp, Color(0x42181820), Color(0x80F4F3FA)),
     Label(6.dp, 16.dp, 32.dp, Color(0x75181820), Color(0xC2FFFFFF)),
     Deep(10.dp, 24.dp, 48.dp, Color(0x6E141420), Color(0xC9F4F3FA)),
+    Plate(9.dp, 24.dp, 48.dp, Color(0x6E141420), Color(0x8FFCFBFF)),
 }
 
 /** The lens of the small tones keeps its depth off: a chip is too thin to show a rim of depth. */

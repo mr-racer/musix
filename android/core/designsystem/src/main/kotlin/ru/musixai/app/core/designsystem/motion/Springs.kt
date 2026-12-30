@@ -22,6 +22,8 @@ object MusixSprings {
     fun <T> menu(): SpringSpec<T> = spring(dampingRatio = 32f / (2f * sqrt(320f)), stiffness = 320f)
     /** A page coming into focus: critically damped over ≈ 560 ms — it arrives, it never bounces. */
     fun <T> page(): SpringSpec<T> = spring(dampingRatio = 1f, stiffness = ((2 * PI / .56) * (2 * PI / .56)).toFloat())
+    /** A spring said the designers' way: [response] seconds to arrive, [damping] 1 = no overshoot. */
+    fun <T> of(response: Float, damping: Float = 1f): SpringSpec<T> = spring(dampingRatio = damping, stiffness = ((2 * PI / response) * (2 * PI / response)).toFloat())
     /** A pop (a cover caught, a check landing): one clear overshoot and done. */
     fun <T> pop(): SpringSpec<T> = spring(dampingRatio = .5f, stiffness = 600f)
 }

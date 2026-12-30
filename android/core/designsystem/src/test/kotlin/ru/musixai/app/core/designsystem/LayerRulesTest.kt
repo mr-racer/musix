@@ -26,7 +26,7 @@ class LayerRulesTest {
 
     @Test fun aLayerImportsOnlyTheLayersUnderIt() {
         val wrong = src.walkTopDown().filter { it.extension == "kt" }.flatMap { f ->
-            val own = f.parentFile.relativeTo(src).path.substringBefore('/')
+            val own = f.parentFile.relativeTo(src).invariantSeparatorsPath.substringBefore('/')
             if (own == "legacy") return@flatMap emptySequence()
             // surface and control are peers: each may use the other
             imports(f).asSequence().map { layerOf(it) }.filter { to -> to == "legacy" || rank.getValue(to) > rank.getValue(own) }
@@ -45,9 +45,9 @@ class LayerRulesTest {
 
     @Test fun onlyTodaysV1UsersImportLegacy() {
         val users = listOf("app", "feature").flatMap { dir ->
-            File(android, dir).walkTopDown().filter { it.extension == "kt" && "/src/main/" in it.path && "/build/" !in it.path }
+            File(android, dir).walkTopDown().filter { it.extension == "kt" && "/src/main/" in it.invariantSeparatorsPath && "/build/" !in it.invariantSeparatorsPath }
                 .filter { f -> imports(f).any { layerOf(it) == "legacy" } }
-                .map { it.relativeTo(android).path }.toList()
+                .map { it.relativeTo(android).invariantSeparatorsPath }.toList()
         }.toSet()
         assertTrue("new legacy users: ${users - legacyUsers}", (users - legacyUsers).isEmpty())
         assertEquals("moved off legacy — drop them from the list", emptySet<String>(), legacyUsers - users)

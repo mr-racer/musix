@@ -33,3 +33,9 @@ fun Modifier.stageTall(stage: Int): Modifier = layout { m, c ->
     val p = m.measure(if (h == c.maxHeight) c else c.copy(minHeight = h, maxHeight = h))
     layout(p.width, c.constrainHeight(p.height)) { p.place(0, 0) }
 }
+
+/**
+ * Something of the shell stands over the page (the open player, an album): read as it runs, never as it
+ * composes. A page that lives by itself — weather, an orb — rests meanwhile. False outside the shell.
+ */
+val LocalPageCovered = compositionLocalOf<() -> Boolean> { { false } }

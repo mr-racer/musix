@@ -44,6 +44,9 @@ class Realtime @Inject constructor(
     private var lastSeq: Long? = null
     private var syncJob: Job? = null
 
+    /** The server has answered this connection's «auth». */
+    @Volatile private var greeted = false
+
     private var visible = false
     private var kept = false
 
@@ -68,12 +71,13 @@ class Realtime @Inject constructor(
             while (true) {
                 if (!sessions.current.signedIn) { delay(5_000); continue }
                 val closed = kotlinx.coroutines.CompletableDeferred<Int>()
+                greeted = false
                 ws = connect(closed)
                 val code = closed.await()
+                if (greeted) backoff = 1_000L  // it did work: the wait grows only while it does not
                 if (code == 4401) runCatching { api.call { identity.getSettingsApiV2SettingsGet() } }  // the authenticator refreshes
                 delay(backoff)
                 backoff = min(backoff * 2, 60_000)
-                if (code == 1000) backoff = 1_000
             }
         }
     }
@@ -95,13 +99,16 @@ class Realtime @Inject constructor(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val msg = runCatching { ApiJson.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
                 when (msg["type"]?.jsonPrimitive?.content) {
-                    "ready" -> { msg["seq"]?.jsonPrimitive?.content?.toLongOrNull()?.let { lastSeq = it }; pull(); _events.tryEmit(msg) }
+                    "ready" -> { greeted = true; msg["seq"]?.jsonPrimitive?.content?.toLongOrNull()?.let { lastSeq = it }; pull(); _events.tryEmit(msg) }
                     "sync.changed" -> { msg["seq"]?.jsonPrimitive?.content?.toLongOrNull()?.let { lastSeq = it }; pull() }
                     "ping" -> Unit
                     else -> _events.tryEmit(msg)
                 }
             }
 
+            // the server closes (4401: the token has expired) and waits for the answer: without it OkHttp never
+            // calls onClosed, and the app sat without its live channel until it was put away and opened again
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); closed.complete(code) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { closed.complete(code) }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { closed.complete(-1) }
         })

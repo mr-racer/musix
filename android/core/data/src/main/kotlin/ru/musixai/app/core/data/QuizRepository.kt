@@ -6,12 +6,18 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import app.musix.api.models.DailyAnswerOut
+import app.musix.api.models.DailyOut
+import app.musix.api.models.DailyQuestion
+import app.musix.api.models.DailyReveal
+import app.musix.api.models.DailyStatus
 import app.musix.api.models.ImageData
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.network.ApiJson
 import ru.musixai.app.core.network.MusixApi
 import ru.musixai.app.core.network.getJson
 import ru.musixai.app.core.network.postJson
+import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,6 +34,28 @@ data class QuizAnswer(val correct: Boolean, val correctOptionId: String?, val sc
     val truthYear get() = truth.str("year")
     val truthTrackId get() = truth.str("track_id")
 }
+
+/** «Игра дня» as it stands: [week] ends with [day]; [streak] counts today only once it is finished. */
+data class DayStatus(
+    val day: LocalDate, val available: Boolean, val total: Int, val answered: Int, val finished: Boolean, val score: Int,
+    val streak: Int, val best: Int, val week: List<Pair<LocalDate, Int?>>,
+)
+data class DayOption(val title: String, val subtitle: String?, val image: Image?)
+/** Kinds: `sound` (a clip, songs), `choice` (words), `pair` (which of two), `years` (a number), `inside` (what is inside a song). */
+data class DayQuestion(val n: Int, val kind: String, val ask: String, val sub: String?, val options: List<DayOption>, val cover: Image?,
+    val lo: Int, val hi: Int, val clipUrl: String?)
+/** What an answer turned out to be. [option]/[value] is what was said, [right]/[rightValue] what was true. */
+data class DayReveal(val n: Int, val correct: Boolean, val option: Int?, val value: Int?, val right: Int?, val rightValue: Int?, val note: String?,
+    val title: String?, val subtitle: String?, val image: Image?, val trackId: String?,
+    /** `pair`: when each of the two came out. */
+    val years: List<Int> = emptyList())
+data class DayGame(val status: DayStatus, val questions: List<DayQuestion>, val answers: List<DayReveal>)
+
+private fun DailyStatus.model() = DayStatus(day, available, total, answered, finished, score, streak, best, week.map { it.day to it.score })
+private fun DailyQuestion.model(images: Map<String, Image>) = DayQuestion(n, kind.value, ask, sub,
+    options.orEmpty().map { DayOption(it.title, it.subtitle, it.image?.let(images::get)) }, cover?.let(images::get), lo ?: 0, hi ?: 0, clipUrl)
+private fun DailyReveal.model(images: Map<String, Image>) = DayReveal(n, correct, option, value, right, rightValue, note, title, subtitle,
+    image?.let(images::get), trackId?.toString(), years.orEmpty())
 
 private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content?.takeIf { it != "null" }
 
@@ -62,6 +90,24 @@ class QuizRepository @Inject constructor(private val api: MusixApi) {
         return QuizAnswer(o["correct"]?.jsonPrimitive?.content == "true", o["correctOptionId"]?.jsonPrimitive?.content?.takeIf { it != "null" },
             o["score"]?.jsonPrimitive?.content?.toDoubleOrNull() ?: 0.0, truth, o["reveal"] as? JsonObject ?: JsonObject(emptyMap()),
             truth.str("cover_art_path")?.let { o.images()[it] })
+    }
+
+    /** The streak and today's place in it: cheap, for the card on the assistant's page. */
+    suspend fun dayStatus(day: LocalDate): DayStatus =
+        ApiJson.decodeFromJsonElement(DailyStatus.serializer(), api.getJson("/api/v2/quiz/daily/status?day=$day")).model()
+
+    /** Ten questions of [day], the same on every device; the ones already answered come back revealed. */
+    suspend fun dayGame(day: LocalDate): DayGame {
+        val o = ApiJson.decodeFromJsonElement(DailyOut.serializer(), api.getJson("/api/v2/quiz/daily?day=$day&lang=ru"))
+        val images = o.images.orEmpty().mapValues { it.value.model() }
+        return DayGame(o.status.model(), o.questions.map { it.model(images) }, o.answers.map { it.model(images) })
+    }
+
+    /** Answers question [n]; said twice it changes nothing. */
+    suspend fun dayAnswer(day: LocalDate, n: Int, option: Int?, value: Int?): Pair<DayReveal, DayStatus> {
+        val body = buildJsonObject { put("n", n); option?.let { put("option", it) }; value?.let { put("value", it) } }
+        val o = ApiJson.decodeFromString(DailyAnswerOut.serializer(), api.postJson("/api/v2/quiz/daily/$day/answers", body.toString()))
+        return o.reveal.model(o.images.orEmpty().mapValues { it.value.model() }) to o.status.model()
     }
 
     private fun JsonObject.images(): Map<String, Image> = (this["images"] as? JsonObject).orEmpty()

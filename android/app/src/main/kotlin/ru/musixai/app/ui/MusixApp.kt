@@ -66,6 +66,7 @@ import ru.musixai.app.core.data.AssistantTurns
 import ru.musixai.app.core.data.AuthRepository
 import ru.musixai.app.core.data.Entry
 import ru.musixai.app.core.designsystem.LocalBottomChromeHeight
+import ru.musixai.app.core.designsystem.LocalPageCovered
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.player.PlayerController
 import ru.musixai.app.feature.auth.LoginRoute
@@ -74,6 +75,7 @@ import ru.musixai.app.core.designsystem.motion.CoverFlight
 import ru.musixai.app.core.designsystem.motion.CoverFlightLayer
 import ru.musixai.app.core.designsystem.LocalStageHeight
 import ru.musixai.app.core.designsystem.motion.LocalCoverFlight
+import ru.musixai.app.core.designsystem.motion.MusixSprings
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.surface.GlassScene
 import kotlin.math.abs
@@ -109,7 +111,7 @@ import androidx.navigation.toRoute
 import ru.musixai.app.feature.settings.SettingsRoute
 import ru.musixai.app.feature.imports.ImportRoute
 import ru.musixai.app.feature.upload.UploadRoute
-import ru.musixai.app.feature.quiz.QuizRoute
+import ru.musixai.app.feature.quiz.GameRoute
 import ru.musixai.app.feature.stats.StatsRoute
 import ru.musixai.app.feature.assistant.AssistantRoute
 import ru.musixai.app.core.designsystem.legacy.SegmentOption
@@ -189,7 +191,7 @@ fun MusixApp(vm: AppViewModel = hiltViewModel()) {
     }
 }
 
-/** Three active bottom-dock tabs: QuizDest stays registered in NavHost for future refactoring. */
+/** Three bottom-dock tabs. «Игра дня» (QuizDest) is no tab: it opens over the assistant, without the bars. */
 private val TAB_ROUTES = listOf(HomeDest::class, AssistantDest::class, LibraryDest::class)
 
 /** The tab the current screen belongs to: the nearest tab root under it in the back stack
@@ -239,6 +241,8 @@ private fun Shell(vm: AppViewModel) {
     val entry by nav.currentBackStackEntryAsState()
     val tab = remember(entry) { nav.currentTab() }
     val isHomeRoot = remember(entry) { entry?.destination?.hasRoute(HomeDest::class) == true }
+    // «Игра дня» has the whole screen: the bars step down out of it and come back after it
+    val bare = remember(entry) { entry?.destination?.hasRoute(QuizDest::class) == true }
     val hasTrack by vm.hasTrack.collectAsStateWithLifecycle()
     val trackActivity by vm.trackActivity.collectAsStateWithLifecycle()
     val assistantBusy by vm.assistantTurns.busy.collectAsStateWithLifecycle()
@@ -287,6 +291,7 @@ private fun Shell(vm: AppViewModel) {
         label = "shellOrbSpeed",
     )
     val playerMostlyOpen by remember { derivedStateOf { fold.p.value < 0.08f } }
+    val pageCovered = remember(fold, albums) { { fold.p.value < 0.08f || albums.isOpen } }
     val orbPaused = reducedMotion || playerMostlyOpen || (!assistantBusy && orbSpeed < 0.02f)
 
     val downThresholdPx = with(density) { 28.dp.toPx() }
@@ -332,7 +337,8 @@ private fun Shell(vm: AppViewModel) {
         }
     }
     val navBarsBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
-    val bottomChromeDp = navBarsBottomDp + MonolithBottomMargin + 6.dp + monolithBodyHeight(hasTrack, effectiveTucked)
+    val bottomChromeDp = navBarsBottomDp + if (bare) 0.dp else MonolithBottomMargin + 6.dp + monolithBodyHeight(hasTrack, effectiveTucked)
+    val barsDown = animateFloatAsState(if (bare) 1f else 0f, if (reducedMotion) tween(0) else MusixSprings.of(.42f), label = "bars")
 
     CompositionLocalProvider(LocalCoverFlight provides flight, LocalToasts provides toasts, LocalPlayerFold provides fold,
         LocalFlightSources provides sources, LocalAlbums provides albums) { SheetHost { Box(
@@ -368,6 +374,7 @@ private fun Shell(vm: AppViewModel) {
                         CompositionLocalProvider(
                             LocalStageHeight provides stage,
                             LocalBottomChromeHeight provides bottomChromeDp,
+                            LocalPageCovered provides pageCovered,
                         ) {
                             Routes(nav, albums, openPlayer = openPlayer, install = vm::install)
                         }
@@ -389,7 +396,7 @@ private fun Shell(vm: AppViewModel) {
                     .graphicsLayer {
                         val e = fold.p.value.coerceIn(0f, 1f)
                         alpha = ((e - 0.45f) / 0.5f).coerceIn(0f, 1f)
-                        translationY = (1f - e) * 22.dp.toPx()
+                        translationY = (1f - e) * 22.dp.toPx() + barsDown.value * (size.height + navBarsBottomDp.toPx() + MonolithBottomMargin.toPx() + 24.dp.toPx())
                     },
             ) {
                 BottomMonolith(
@@ -495,12 +502,12 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
                 onAlbum = albums::open,
             )
         } }
-        composable<AssistantDest> { Page { AssistantTab(onArtist = { nav.navigate(ArtistDest(it)) }, onAlbum = albums::open) } }
+        composable<AssistantDest> { Page { AssistantRoute(onArtist = { nav.navigate(ArtistDest(it)) }, onAlbum = albums::open, onGame = { nav.navigate(QuizDest) }) } }
         composable<LibraryDest> { Page {
             LibraryRoute(onAlbum = albums::open, onArtist = { nav.navigate(ArtistDest(it)) }, onPlaylist = { nav.navigate(PlaylistDest(it)) },
                 onHistory = { nav.navigate(HistoryDest) }, onShelfAlbum = albums::open, stats = { StatsRoute() })
         } }
-        composable<QuizDest> { Page { QuizRoute() } }
+        composable<QuizDest> { Page { GameRoute(onBack = back) } }
         // the album is no destination: it is the shell's layer over the screen it opened from (AlbumLayer)
         composable<ArtistDest> { Page { ArtistRoute(onBack = back, onAlbum = albums::open) } }
         composable<HistoryDest> { Page { HistoryRoute(onBack = back) } }
@@ -512,12 +519,6 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
         composable<UploadDest> { Page { UploadRoute(onBack = back) } }
         composable<CatalogDest>(deepLinks = listOf(navDeepLink<CatalogDest>(basePath = "musix://catalog"))) { Page { CatalogRoute(onBack = back) } }
     }
-}
-
-/** The «Ассистент» tab: v1's `AssistantSection` (the orb page); exact search opens from home. */
-@Composable
-private fun AssistantTab(onArtist: (String) -> Unit, onAlbum: (String) -> Unit) {
-    AssistantRoute(onArtist = onArtist, onAlbum = onAlbum)
 }
 
 @Composable

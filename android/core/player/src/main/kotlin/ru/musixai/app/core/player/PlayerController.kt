@@ -48,14 +48,7 @@ data class PlayerState(
     /** In «Поток»: why the wave picked this track (the chip), and the lines behind it. */
     val reason: String? = null,
     val reasonDetails: List<String> = emptyList(),
-    /** Wall-clock ms when playback was last active (playing, paused from playing, or switched).
-     *  0 if no active playback happened yet (e.g. cold launch with a restored paused item). */
-    val lastActiveAtMs: Long = 0L,
-) {
-    /** True while music is playing or was actively played within [windowMs] (default 30 min). */
-    fun hasActiveSong(nowMs: Long = System.currentTimeMillis(), windowMs: Long = 30L * 60_000L): Boolean =
-        trackId != null && (isPlaying || (lastActiveAtMs > 0L && nowMs - lastActiveAtMs <= windowMs))
-}
+)
 
 /** The UI's handle on [PlaybackService]: one MediaController in-process — the same channel
  *  the notification and the watch use (spec §1: no WebView bridge). */
@@ -111,15 +104,8 @@ class PlayerController @Inject constructor(@ApplicationContext private val ctx: 
         val c = controller ?: return
         val item = c.currentMediaItem
         val queue = (0 until c.mediaItemCount).map { i -> c.getMediaItemAt(i).entry(i) }
-        val nowMs = System.currentTimeMillis()
         _state.update {
             val same = it.trackId == item?.mediaId
-            val becameActive = item != null && (c.isPlaying || it.isPlaying || (it.connected && !same))
-            val lastActive = when {
-                item == null -> 0L
-                becameActive -> nowMs
-                else -> it.lastActiveAtMs
-            }
             it.copy(
                 connected = true,
                 trackId = item?.mediaId,
@@ -137,7 +123,6 @@ class PlayerController @Inject constructor(@ApplicationContext private val ctx: 
                 reasonDetails = item?.mediaMetadata?.extras?.getString(PlayerProtocol.EXTRA_REASON_DETAILS)?.split('\n').orEmpty(),
                 taste = if (same) it.taste else null,
                 tasteLocked = if (same) it.tasteLocked else false,
-                lastActiveAtMs = lastActive,
             )
         }
         if (c.isPlaying) startTicker() else ticker?.cancel()

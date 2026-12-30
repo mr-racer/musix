@@ -58,6 +58,12 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("wave", "Волна", Layer.Motion, listOf(Player, Playlist, Home),
         "Линия рябит, пока играет, и ложится ровно на паузе: высота — на пружине без отскока, фаза бежит только пока играет. Рисуется в отрисовке, без перекомпоновки.",
         "кадры только пока играет") { WaveDemo() },
+    CatalogEntry("weather", "Погода", Layer.Motion, listOf(Assistant),
+        "Снег и дождь как тела: капли разбиваются о полосу, снег ложится на неё слоем и осыпается с краёв. Ничто не исчезает на виду. Касание подбрасывает снег, движение вбок смахивает его.",
+        "кадры только пока идёт", haptic = "Press · Tick под пальцем", states = listOf("Снег", "Дождь", "Ясно")) { WeatherDemo(it) },
+    CatalogEntry("dotRing", "Кольцо времени", Layer.Motion, listOf(Quiz),
+        "Шестьдесят точек вокруг шара: гаснут одна за другой, пока играет отрывок. Рядом — дуга из точек: что из одной песни попало в другую.",
+        "кадры только пока идёт время") { DotRingDemo() },
 
     // — Жесты
     CatalogEntry("press", "Нажатие", Layer.Gesture, ALL,
@@ -75,6 +81,15 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("swipeRemove", "Смахнуть, чтобы убрать", Layer.Gesture, listOf(Player, Playlist, Library),
         "Строка идёт за пальцем влево 1:1, вправо только поддаётся. За 110 dp — корзина и порог; отпустил — строка уходит, тост «Вернуть». Играющую убрать нельзя: «нет»-встряска.",
         "кадры только под пальцем", haptic = "Threshold · ThresholdOff · Reject") { SwipeDemo() },
+    CatalogEntry("cardDeck", "Колода", Layer.Gesture, listOf(Assistant),
+        "Карточки одна за другой, края видны справа. Верхняя уходит влево за пальцем 1:1, следующая выходит вперёд вместе с ней. За один бросок — одна карточка.",
+        "кадры только в пути", haptic = "Press (следующая)") { CardDeckDemo() },
+    CatalogEntry("pagePull", "Резинка страницы", Layer.Gesture, listOf(Assistant),
+        "За краем страница поддаётся и возвращается без отскока. Это одно число, поэтому всё, что стоит над страницей, — поле, шар, свет — едет вместе с ней.",
+        "кадры только в пути") { PagePullDemo() },
+    CatalogEntry("ruler", "Линейка", Layer.Gesture, listOf(Quiz),
+        "Число выбирают шкалой под меткой: идёт за пальцем 1:1, катится по инерции и встаёт на деление. Тик на каждом.",
+        "кадры только в пути", haptic = "Tick на делении") { RulerDemo() },
 
     // — Поверхности
     CatalogEntry("glass", "Стекло: прозрачное и матовое", Layer.Surface, listOf(Home, Library, Player, Auth, Import),
@@ -89,6 +104,12 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("toast", "Тосты", Layer.Surface, listOf(Library, Playlist, Player, Settings),
         "Стопка до трёх: новый впереди, старые меньше и выше. 4 с, держится под пальцем, смахивается вбок.",
         "кадры только в пути") { ToastDemo() },
+    CatalogEntry("mattePlate", "Матовая плита", Layer.Surface, listOf(Assistant, Quiz),
+        "Матовое стекло над своей картинкой: артист, обложка или большой шар размыты и гнутся у кромки. Подложка всегда с собой, поэтому плита одинакова над любым фоном и видна в светлой теме.",
+        STILL, haptic = "по роли") { MattePlateDemo() },
+    CatalogEntry("skyLight", "Свет часа и погоды", Layer.Surface, listOf(Assistant, Quiz),
+        "Четыре мягких пятна за страницей: свои для утра, дня, вечера и ночи, для ясного неба, дождя и снега. Цвета перетекают за 1,2 с.",
+        STILL, states = listOf("Утро", "День", "Вечер", "Ночь")) { SkyLightDemo(it) },
 
     // — Контролы
     CatalogEntry("roundButton", "Круглая кнопка", Layer.Control, listOf(Player, Home, Album, Artist, Settings),
@@ -124,6 +145,12 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("songLine", "Полоса песни", Layer.Control, listOf(Player, Quiz),
         "Разделы блоками (припевы светлее), прослушанное — акцентом, не поверх серого; волна над сыгранным; моменты называют себя за 6 с. Перемотка пальцем 1:1: блоки толще, время и раздел — на матовом стекле, тик на каждой границе.",
         "кадры только пока играет", haptic = "Tick на границе раздела") { SongLineDemo() },
+    CatalogEntry("glassAskField", "Стеклянное поле запроса", Layer.Control, listOf(Assistant, Chat),
+        "Строка на матовом стекле с одной круглой кнопкой: пока пусто, это часы прошлых вопросов, с первой буквой она становится отправкой. Слева может сесть шар.",
+        STILL, haptic = "Press") { AskFieldDemo() },
+    CatalogEntry("glassAction", "Стеклянное действие", Layer.Control, listOf(Assistant, Quiz),
+        "Спутник стеклянного «Слушать» в одном ряду: капсула со значком и словом или круг с одним значком. Значок обновления делает оборот на каждое нажатие.",
+        "кадры только в обороте", haptic = "Press") { GlassActionDemo() },
 
     // — Содержимое
     CatalogEntry("musicAction", "Действие со стрелкой", Layer.Content, listOf(Auth, Upload, Import),
@@ -159,4 +186,7 @@ val CATALOG: List<CatalogEntry> = listOf(
     CatalogEntry("catalogSearch", "Поиск по библиотеке", Layer.Content, listOf(Home, Library),
         "Мгновенный поиск без ИИ: синхронное поле TextFieldState, световой луч вдоль кромки и силуэты загрузки, проявка строк из размытия с подсветкой совпадений.",
         "кадры — пока ищет или проявляется", haptic = "Press (песня)", states = listOf("Подсказки", "Загрузка", "Найдено", "Пусто")) { CatalogSearchDemo(it) },
+    CatalogEntry("dayMeter", "Столбики серии", Layer.Content, listOf(Assistant, Quiz),
+        "Дни подряд как эквалайзер: столбик — день, полоска — верный ответ. Линия под днями соединяет сыгранные подряд, где она рвётся, порвалась и серия.",
+        "кадры только в пути") { DayMeterDemo() },
 )

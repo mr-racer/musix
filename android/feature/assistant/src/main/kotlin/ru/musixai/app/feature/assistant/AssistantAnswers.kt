@@ -1,10 +1,16 @@
 package ru.musixai.app.feature.assistant
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -23,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -38,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -48,7 +54,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.LayerBackdrop
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.text.LinkAnnotation
@@ -66,9 +71,9 @@ import ru.musixai.app.core.data.AsxWho
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.Cover
-import ru.musixai.app.core.designsystem.content.MosaicCover
 import ru.musixai.app.core.designsystem.content.StreamText
 import ru.musixai.app.core.designsystem.content.TrackRow
+import ru.musixai.app.core.designsystem.control.GlassAction
 import ru.musixai.app.core.designsystem.control.GlassPlayButton
 import ru.musixai.app.core.designsystem.control.Pill
 import ru.musixai.app.core.designsystem.control.PillStyle
@@ -78,371 +83,113 @@ import ru.musixai.app.core.designsystem.gesture.HapticPattern
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.Press
 import ru.musixai.app.core.designsystem.gesture.pressable
+import ru.musixai.app.core.designsystem.motion.Arrive
 import ru.musixai.app.core.designsystem.motion.DotOrb
 import ru.musixai.app.core.designsystem.motion.DotOrbState
-import ru.musixai.app.core.designsystem.motion.popIn
 import ru.musixai.app.core.designsystem.motion.Entry
 import ru.musixai.app.core.designsystem.motion.rememberEntry
+import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
 import ru.musixai.app.core.designsystem.motion.rise
 import ru.musixai.app.core.designsystem.surface.GlassTone
-import ru.musixai.app.core.designsystem.surface.LocalToasts
 import ru.musixai.app.core.designsystem.surface.glassInk
 import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.text
 
 /**
- * Renders one turn of the conversation thread:
- * - Streaming draft while the answer is still arriving (via [StreamText])
- * - Playlist result (MosaicCover + GlassPlayButton + Shuffle + Save + shared TrackRows)
- * - Sound search (`audio_search`: GlassPlayButton + Shuffle + TrackRows with reasons)
- * - Lyrics search (`lyrics_search`: hero cover + highlighted lyric quote + actions + more matches)
- * - General answer (subject header + StreamText + collapsible sources + related tracks + «Копнуть глубже»)
- * - Clarify (liquid glass capsules) & Disambiguate (candidate rail)
+ * What came of one question, under its header: the songs with their two actions, a line of lyrics, an answer
+ * in words, or a question back. The question itself, the orb and the stage lines belong to the header
+ * (`AssistantScreen`): here is only what was found.
  */
 @Composable
-internal fun AssistantTurnView(
+internal fun AnswerBody(
     entry: ThreadTurn,
     playingTrackId: String?,
     isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
     skipReveal: Int,
-    glassSource: LayerBackdrop?,
-    waitingOrbState: DotOrbState? = null,
-    waitingOrbColor: Color = orbColorFor(DotOrbState.Working),
-    waitingStage: String = "",
     onSettled: (Boolean) -> Unit,
-    onPlay: (List<AsxTrack>, Int, Boolean) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
-    onSavePlaylist: (Long) -> Unit,
+    onPlay: (List<AsxTrack>, Int) -> Unit,
+    onPlayAll: (List<AsxTrack>) -> Unit,
+    onOthers: () -> Unit,
+    onSave: () -> Unit,
     onAsk: (String, AsxOptions) -> Unit,
-    hidePromptHeading: Boolean = false,
     onArtistId: (String) -> Unit,
     onArtistSlug: (String) -> Unit,
     onAlbumId: (String) -> Unit,
     onPlayTrack: (Track) -> Unit,
 ) {
     val c = MusixTheme.colors
-    val intentAccent = orbColorFor(orbStateForIntent(entry.intent))
+    val accent = orbColorFor(orbStateForIntent(entry.intent))
     val turn = entry.turn
-    val streaming = turn == null && !entry.failed
-
+    val quiet = MusixTheme.text.reading.copy(lineHeight = 1.55.em, color = c.textMuted)
     Column(Modifier.fillMaxWidth()) {
-        if (!hidePromptHeading) {
-            // The listener's question as the chapter heading
-            Text(
-                entry.query,
-                style = MusixTheme.text.heading.copy(fontSize = 18.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.28.em, letterSpacing = (-0.015).em, color = c.text),
+        when {
+            // the answer is still being written
+            turn == null && !entry.failed -> if (!entry.stream.isNullOrBlank()) StreamText(
+                text = entry.stream, style = MusixTheme.text.reading.copy(fontSize = 15.5.sp, lineHeight = 1.62.em, color = c.text),
+                live = true, streaming = true, accent = accent, skip = skipReveal, onSettled = onSettled,
             )
-            Spacer(Modifier.height(14.dp))
-        }
-
-        // Live streaming text while the model writes before the final turn lands
-        if (streaming && !entry.stream.isNullOrBlank()) {
-            StreamText(
-                text = entry.stream,
-                style = MusixTheme.text.reading.copy(fontSize = 15.5.sp, lineHeight = 1.62.em, color = c.text),
-                live = true,
-                streaming = true,
-                accent = intentAccent,
-                skip = skipReveal,
-                onSettled = onSettled,
-            )
-            return@Column
-        }
-
-        // Animated thinking orb while waiting for the first token / fast-path result
-        if (streaming && waitingOrbState != null) {
-            Column(
-                Modifier.fillMaxWidth().padding(vertical = 44.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                DotOrb(waitingOrbState, waitingOrbColor, size = 128.dp, hero = true)
-                if (waitingStage.isNotBlank()) {
-                    Text(
-                        waitingStage,
-                        style = MusixTheme.text.body.copy(fontSize = 14.5.sp, color = c.textMuted),
+            turn == null -> Text("Не получилось. Проверьте связь и попробуйте ещё раз.", style = quiet)
+            turn.empty -> Text(turn.search?.message?.takeIf { it.isNotBlank() } ?: "Ничего не нашлось. Попробуйте сказать иначе.", style = quiet)
+            else -> {
+                if (turn.clarify.isNotEmpty()) ClarifyBlock(turn.clarify) { onAsk(entry.query, AsxOptions(intent = it.intent)) }
+                if (turn.disambiguate.isNotEmpty()) DisambiguateRail(turn.disambiguate) {
+                    onAsk(entry.query, AsxOptions(intent = "general", subjectTrackId = it.trackId, subjectArtistSlug = it.artistSlug))
+                }
+                turn.playlist?.let { SongsAnswer(it, entry, playingTrackId, isPlaying, accent, onPlay, onPlayAll, onOthers, onSave) }
+                turn.search?.let { s ->
+                    if (turn.intent == "audio_search" || s.best?.matchedOn == "audio") {
+                        val list = remember(s) { AsxPlaylist(null, (listOfNotNull(s.best?.track) + s.hits.map { it.track }).distinctBy { it.id ?: it }, s.message) }
+                        SongsAnswer(list, entry, playingTrackId, isPlaying, accent, onPlay, onPlayAll, onOthers, onSave)
+                    } else LyricsSearchAnswer(s, entry.query, playingTrackId, isPlaying, accent, onPlay, onPlayAll, onArtistId)
+                }
+                turn.answer?.let { a ->
+                    GeneralAnswer(
+                        answer = a, query = entry.query, contextId = turn.contextId, live = entry.live, skipReveal = skipReveal,
+                        playingTrackId = playingTrackId, isPlaying = isPlaying, accent = accent, onSettled = onSettled,
+                        onPlayRelated = { onPlay(a.related, it) }, onAsk = onAsk, onArtistId = onArtistId, onArtistSlug = onArtistSlug,
+                        onAlbumId = onAlbumId, onPlayTrack = onPlayTrack,
                     )
                 }
             }
-            return@Column
-        }
-
-        if (entry.failed) {
-            Text(
-                "Не удалось получить ответ. Проверь связь и попробуй спросить иначе.",
-                style = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = c.textMuted),
-            )
-            return@Column
-        }
-
-        if (turn == null) return@Column
-
-        if (turn.empty) {
-            Text(
-                turn.search?.message?.takeIf { it.isNotBlank() } ?: "Ничего не нашлось — попробуй переформулировать.",
-                style = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = c.textMuted),
-            )
-            return@Column
-        }
-
-        if (turn.clarify.isNotEmpty()) {
-            ClarifyBlock(turn.clarify, glassSource) { choice ->
-                onAsk(entry.query, AsxOptions(intent = choice.intent))
-            }
-        }
-        if (turn.disambiguate.isNotEmpty()) {
-            DisambiguateRail(turn.disambiguate) { who ->
-                onAsk(
-                    entry.query,
-                    AsxOptions(
-                        intent = "general",
-                        subjectTrackId = who.trackId,
-                        subjectArtistSlug = who.artistSlug,
-                    ),
-                )
-            }
-        }
-        turn.playlist?.let { pl ->
-            PlaylistAnswer(
-                playlist = pl,
-                saved = entry.savedPlaylistId != null,
-                saving = entry.savingPlaylist,
-                playingTrackId = playingTrackId,
-                isPlaying = isPlaying,
-                queuedOrder = queuedOrder,
-                accent = intentAccent,
-                glassSource = glassSource,
-                onPlay = { idx, shuffle -> onPlay(pl.tracks, idx, shuffle) },
-                onToggleQueue = onToggleQueue,
-                onSave = { onSavePlaylist(entry.id) },
-            )
-        }
-        turn.search?.let { s ->
-            if (turn.intent == "audio_search" || s.best?.matchedOn == "audio") {
-                SoundSearchAnswer(
-                    search = s,
-                    live = entry.live,
-                    skipReveal = skipReveal,
-                    playingTrackId = playingTrackId,
-                    isPlaying = isPlaying,
-                    queuedOrder = queuedOrder,
-                    accent = intentAccent,
-                    glassSource = glassSource,
-                    onPlay = onPlay,
-                    onToggleQueue = onToggleQueue,
-                )
-            } else {
-                LyricsSearchAnswer(
-                    search = s,
-                    query = entry.query,
-                    playingTrackId = playingTrackId,
-                    isPlaying = isPlaying,
-                    queuedOrder = queuedOrder,
-                    accent = intentAccent,
-                    glassSource = glassSource,
-                    onPlay = onPlay,
-                    onToggleQueue = onToggleQueue,
-                    onArtistId = onArtistId,
-                )
-            }
-        }
-        turn.answer?.let { a ->
-            GeneralAnswer(
-                answer = a,
-                query = entry.query,
-                contextId = turn.contextId,
-                live = entry.live,
-                skipReveal = skipReveal,
-                playingTrackId = playingTrackId,
-                isPlaying = isPlaying,
-                queuedOrder = queuedOrder,
-                accent = intentAccent,
-                onSettled = onSettled,
-                onPlayRelated = { idx -> onPlay(a.related, idx, false) },
-                onToggleQueue = onToggleQueue,
-                onAsk = onAsk,
-                onArtistId = onArtistId,
-                onArtistSlug = onArtistSlug,
-                onAlbumId = onAlbumId,
-                onPlayTrack = onPlayTrack,
-            )
         }
     }
 }
 
-/* ==================== 1 · Playlist ==================== */
+/* ==================== 1 · Songs: a ready request, a playlist, a search by sound ==================== */
 
 @Composable
-private fun PlaylistAnswer(
-    playlist: AsxPlaylist,
-    saved: Boolean,
-    saving: Boolean,
+private fun SongsAnswer(
+    list: AsxPlaylist,
+    turn: ThreadTurn,
     playingTrackId: String?,
     isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
     accent: Color,
-    glassSource: LayerBackdrop?,
-    onPlay: (Int, Boolean) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
+    onPlay: (List<AsxTrack>, Int) -> Unit,
+    onPlayAll: (List<AsxTrack>) -> Unit,
+    onOthers: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val c = MusixTheme.colors
-    val haptics = LocalMusixHaptics.current
-    val toasts = LocalToasts.current
-    val tracks = playlist.tracks
-    val totalMs = remember(tracks) { tracks.sumOf { it.track?.durationMs ?: 210_000L } }
-    val covers = remember(tracks) { tracks.mapNotNull { it.cover }.distinctBy { it.id }.take(4) }
-    val listPlaying = isPlaying && tracks.any { it.id != null && it.id == playingTrackId }
-
-    val entry = rememberEntry(playlist)
+    val tracks = list.tracks
+    val on = isPlaying && tracks.any { it.id != null && it.id == playingTrackId }
+    val entry = rememberEntry(turn.id)
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.rise(delayMs = 0, distance = 16.dp, scaleFrom = 0.92f, durationMs = 500, entry = entry)) {
-                MosaicCover(covers, size = 96.dp, radius = 12.dp, develop = true)
-            }
-            Column(Modifier.weight(1f).rise(delayMs = 65, distance = 14.dp, durationMs = 460, entry = entry)) {
-                Text(
-                    playlist.title?.takeIf { it.isNotBlank() } ?: "Подборка",
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MusixTheme.text.heading.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 1.15.em, letterSpacing = (-0.025).em, color = c.text),
-                )
-                Text(
-                    "${tracks.size} ${ruSongs(tracks.size)} · ${fmtMinutes(totalMs)}",
-                    Modifier.padding(top = 5.dp),
-                    style = MusixTheme.text.number.copy(fontSize = 13.sp, color = c.textSubtle),
-                )
-            }
+        list.blurb?.takeIf { it.isNotBlank() }?.let {
+            Text(it, Modifier.padding(bottom = 14.dp).rise(delayMs = COME_MS, distance = 14.dp, durationMs = 400, entry = entry),
+                style = MusixTheme.text.reading.copy(lineHeight = 1.42.em, color = MusixTheme.colors.textMuted))
         }
-
-        // Actions: liquid glass Play + Shuffle + Save
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 16.dp, bottom = 10.dp)
-                .rise(delayMs = 120, distance = 12.dp, scaleFrom = 0.97f, durationMs = 430, entry = entry),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            GlassPlayButton(
-                playing = listPlaying,
-                onClick = { if (tracks.isNotEmpty()) onPlay(0, false) },
-                source = glassSource,
-                size = 44.dp,
-                label = if (listPlaying) "Пауза" else "Слушать",
-                onArt = false,
-            )
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .pressable(role = Press.Icon, haptic = HapticCue.Press) { if (tracks.isNotEmpty()) onPlay(0, true) }
-                    .liquidGlass(CircleShape, GlassTone.Chip, shadow = false, source = glassSource, onArt = false),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(MusixIcons.Shuffle, "Перемешать", Modifier.size(19.dp), tint = glassInk(onArt = false))
-            }
-            Spacer(Modifier.weight(1f))
-            Pill(
-                text = when {
-                    saved -> "Сохранено"
-                    saving -> "Сохраняю…"
-                    else -> "Сохранить"
-                },
-                onClick = if (!saved && !saving) {
-                    {
-                        haptics.perform(HapticPattern.Create, fromUser = true)
-                        onSave()
-                        toasts?.show("Подборка сохранена в библиотеке")
-                    }
-                } else null,
-                style = PillStyle.Soft,
-                leading = {
-                    Icon(
-                        if (saved) MusixIcons.Check else MusixIcons.Plus,
-                        null,
-                        Modifier.size(16.dp).popIn(saved),
-                        tint = if (saved) Color(0xFF5EE6A8) else c.text,
-                    )
-                },
-            )
+        Row(Modifier.rise(delayMs = COME_MS + STEP_MS, distance = 14.dp, durationMs = 400, entry = entry), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPlayButton(on, { onPlayAll(tracks) }, source = null, size = 44.dp, label = if (on) "Пауза" else "Слушать", onArt = false)
+            GlassAction(MusixIcons.Refresh, onOthers, source = null, label = "Другие", turns = turn.edition + if (turn.changing) 1 else 0)
+            GlassAction(if (turn.savedPlaylistId != null) MusixIcons.Check else MusixIcons.Plus, onSave, source = null,
+                description = if (turn.savedPlaylistId != null) "Плейлист сохранён" else "Сохранить плейлист", enabled = !turn.savingPlaylist)
         }
-
-        TrackListBlock(tracks, playingTrackId, isPlaying, queuedOrder, accent, entry = entry, baseDelayMs = 165, onPlay = { onPlay(it, false) }, onToggleQueue = onToggleQueue)
+        SongRows(tracks, playingTrackId, isPlaying, accent, entry, COME_MS + 2 * STEP_MS, turn.changing, Modifier.padding(top = 8.dp)) { onPlay(tracks, it) }
     }
 }
 
-/* ==================== 2 · Audio / Sound Search ==================== */
-
-@Composable
-private fun SoundSearchAnswer(
-    search: AsxSearch,
-    live: Boolean,
-    skipReveal: Int,
-    playingTrackId: String?,
-    isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
-    accent: Color,
-    glassSource: LayerBackdrop?,
-    onPlay: (List<AsxTrack>, Int, Boolean) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
-) {
-    val c = MusixTheme.colors
-    val all = remember(search) {
-        val seen = HashSet<String>()
-        buildList {
-            search.best?.track?.let { t -> val tid = t.id; if (tid == null || seen.add(tid)) add(t) }
-            for (h in search.hits) { val tid = h.track.id; if (tid == null || seen.add(tid)) add(h.track) }
-        }
-    }
-    val listPlaying = isPlaying && all.any { it.id != null && it.id == playingTrackId }
-
-    val entry = rememberEntry(search)
-    Column(Modifier.fillMaxWidth()) {
-        search.message?.takeIf { it.isNotBlank() }?.let { msg ->
-            StreamText(
-                text = msg,
-                style = MusixTheme.text.reading.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = c.text),
-                live = live,
-                accent = accent,
-                skip = skipReveal,
-                modifier = Modifier.padding(bottom = 14.dp),
-            )
-        }
-
-        if (all.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                GlassPlayButton(
-                    playing = listPlaying,
-                    onClick = { onPlay(all, 0, false) },
-                    source = glassSource,
-                    size = 44.dp,
-                    label = if (listPlaying) "Пауза" else "Слушать всё",
-                    onArt = false,
-                )
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .pressable(role = Press.Icon, haptic = HapticCue.Press) { onPlay(all, 0, true) }
-                        .liquidGlass(CircleShape, GlassTone.Chip, shadow = false, source = glassSource, onArt = false),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(MusixIcons.Shuffle, "Перемешать", Modifier.size(19.dp), tint = glassInk(onArt = false))
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${all.size} ${ruSongs(all.size)}",
-                    style = MusixTheme.text.number.copy(fontSize = 13.sp, color = c.textSubtle),
-                )
-            }
-            TrackListBlock(all, playingTrackId, isPlaying, queuedOrder, accent, entry = entry, baseDelayMs = 115, onPlay = { onPlay(all, it, false) }, onToggleQueue = onToggleQueue)
-        }
-    }
-}
+/** When the first thing of an answer starts to come in, and how far apart the next ones are. */
+private const val COME_MS = 60
+private const val STEP_MS = 26
 
 /* ==================== 3 · Lyrics Search ==================== */
 
@@ -452,15 +199,12 @@ private fun LyricsSearchAnswer(
     query: String,
     playingTrackId: String?,
     isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
     accent: Color,
-    glassSource: LayerBackdrop?,
-    onPlay: (List<AsxTrack>, Int, Boolean) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
+    onPlay: (List<AsxTrack>, Int) -> Unit,
+    onPlayAll: (List<AsxTrack>) -> Unit,
     onArtistId: (String) -> Unit,
 ) {
     val c = MusixTheme.colors
-    val toasts = LocalToasts.current
     val best = search.best ?: search.hits.firstOrNull()
     val rest = remember(search, best) {
         val bid = best?.track?.id
@@ -529,40 +273,14 @@ private fun LyricsSearchAnswer(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                GlassPlayButton(
-                    playing = playingBest,
-                    onClick = { onPlay(all, 0, false) },
-                    source = glassSource,
-                    size = 44.dp,
-                    label = if (playingBest) "Пауза" else "Слушать",
-                    onArt = false,
-                )
-                if (tr.id != null) {
-                    val queued = (queuedOrder[tr.id] ?: 0) > 0
-                    Pill(
-                        text = if (queued) "Будет следующей" else "Следующей",
-                        onClick = {
-                            onToggleQueue(tr)
-                            if (!queued) toasts?.show("Следующей: «${tr.title}»")
-                        },
-                        style = PillStyle.Soft,
-                        leading = {
-                            Icon(
-                                if (queued) MusixIcons.Check else MusixIcons.QueueNext,
-                                null,
-                                Modifier.size(16.dp).popIn(queued),
-                                tint = if (queued) Color(0xFF5EE6A8) else c.text,
-                            )
-                        },
-                    )
-                }
+                GlassPlayButton(playingBest, { onPlayAll(all) }, source = null, size = 44.dp, label = if (playingBest) "Пауза" else "Слушать", onArt = false)
             }
         }
 
         if (rest.isNotEmpty()) {
             Spacer(Modifier.height(22.dp))
             Text("Ещё совпадения", Modifier.padding(bottom = 6.dp), style = MusixTheme.text.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textSubtle))
-            TrackListBlock(rest, playingTrackId, isPlaying, queuedOrder, accent, onPlay = { idx -> onPlay(all, idx + 1, false) }, onToggleQueue = onToggleQueue)
+            SongRows(rest, playingTrackId, isPlaying, accent, entry, 120) { onPlay(all, it + 1) }
         }
     }
 }
@@ -578,11 +296,9 @@ private fun GeneralAnswer(
     skipReveal: Int,
     playingTrackId: String?,
     isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
     accent: Color,
     onSettled: (Boolean) -> Unit,
     onPlayRelated: (Int) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
     onAsk: (String, AsxOptions) -> Unit,
     onArtistId: (String) -> Unit,
     onArtistSlug: (String) -> Unit,
@@ -756,7 +472,7 @@ private fun GeneralAnswer(
         if (answer.related.isNotEmpty()) {
             Spacer(Modifier.height(20.dp))
             Text("Есть у тебя", Modifier.padding(bottom = 6.dp), style = MusixTheme.text.caption.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = c.textSubtle))
-            TrackListBlock(answer.related, playingTrackId, isPlaying, queuedOrder, accent, onPlay = onPlayRelated, onToggleQueue = onToggleQueue)
+            SongRows(answer.related, playingTrackId, isPlaying, accent, rememberEntry(answer), 0, onPlay = onPlayRelated)
         }
 
         // «Копнуть глубже»: follow-ups so the listener can keep reading & exploring
@@ -814,61 +530,50 @@ private fun GeneralAnswer(
 
 /* ==================== Shared TrackList, Clarify, Disambiguate ==================== */
 
+/**
+ * The songs. Every row comes in the same way, one a breath after another, whether it is the first or the
+ * twelfth (the owner, 2026-12-30: the first five jumped out while the rest already stood). Other songs take
+ * the places of the old ones row by row; until they are here the old ones only step back a little.
+ */
 @Composable
-private fun TrackListBlock(
+private fun SongRows(
     tracks: List<AsxTrack>,
     playingTrackId: String?,
     isPlaying: Boolean,
-    queuedOrder: Map<String, Int>,
     accent: Color,
-    entry: Entry? = null,
-    baseDelayMs: Int = 0,
+    entry: Entry,
+    delayMs: Int,
+    waiting: Boolean = false,
+    modifier: Modifier = Modifier,
     onPlay: (Int) -> Unit,
-    onToggleQueue: (AsxTrack) -> Unit,
 ) {
-    val toasts = LocalToasts.current
-    Column(Modifier.fillMaxWidth()) {
-        tracks.forEachIndexed { i, t ->
-            val now = t.id != null && t.id == playingTrackId
-            val qPos = t.id?.let { queuedOrder[it] } ?: 0
-            val dur = t.track?.durationMs?.takeIf { it > 0 }?.let(::fmtDuration).orEmpty()
-            val sub = if (!t.reason.isNullOrBlank()) "${t.artist} · ${t.reason}" else t.artist
-            val rowMod = if (entry != null) {
-                Modifier.rise(
-                    delayMs = baseDelayMs + minOf(i, 10) * 38,
-                    distance = 14.dp,
-                    scaleFrom = 0.97f,
-                    durationMs = 440,
-                    entry = entry,
+    val reduced = rememberReducedMotion()
+    val dim = animateFloatAsState(if (waiting) .45f else 1f, if (reduced) tween(0) else tween(260, if (waiting) 160 else 0), label = "wait")
+    Column(modifier.fillMaxWidth().graphicsLayer { alpha = dim.value }) {
+        tracks.forEachIndexed { i, track ->
+            val wait = minOf(i, 14) * STEP_MS
+            AnimatedContent(
+                track, Modifier.rise(delayMs = delayMs + wait, distance = 14.dp, durationMs = 400, entry = entry),
+                transitionSpec = {
+                    if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                    else (fadeIn(tween(320, 140 + wait, Arrive)) + slideInVertically(tween(320, 140 + wait, Arrive)) { it / 4 }) togetherWith
+                        (fadeOut(tween(140, wait)) + slideOutVertically(tween(140, wait)) { -it / 6 })
+                },
+                contentKey = { it.id ?: it.title }, label = "song",
+            ) { t ->
+                TrackRow(
+                    title = t.title, number = "${i + 1}", duration = t.track?.durationMs?.takeIf { it > 0 }?.let(::fmtDuration).orEmpty(),
+                    onClick = { onPlay(i) }, modifier = Modifier.heightIn(min = 58.dp), sub = if (t.reason.isNullOrBlank()) t.artist else "${t.artist} · ${t.reason}",
+                    now = t.id != null && t.id == playingTrackId, playing = isPlaying, accent = accent, divider = i < tracks.lastIndex,
+                    art = { Cover(t.cover, t.title, t.artist, size = 40.dp, radius = 8.dp, shadow = false) },
                 )
-            } else Modifier
-            Box(rowMod) {
-            TrackRow(
-                title = t.title,
-                number = "${i + 1}",
-                duration = dur,
-                onClick = { onPlay(i) },
-                sub = sub,
-                now = now,
-                playing = isPlaying,
-                queued = qPos,
-                onQueue = if (t.id != null) {
-                    {
-                        onToggleQueue(t)
-                        if (qPos == 0) toasts?.show("Следующей: «${t.title}»")
-                    }
-                } else null,
-                accent = accent,
-                divider = i < tracks.lastIndex,
-                art = { Cover(t.cover, t.title, t.artist, size = 40.dp, radius = 8.dp, shadow = false) },
-            )
             }
         }
     }
 }
 
 @Composable
-private fun ClarifyBlock(options: List<AsxChoice>, glassSource: LayerBackdrop?, onPick: (AsxChoice) -> Unit) {
+private fun ClarifyBlock(options: List<AsxChoice>, onPick: (AsxChoice) -> Unit) {
     val c = MusixTheme.colors
     Column(Modifier.fillMaxWidth().rise(distance = 10.dp, durationMs = 380), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -884,7 +589,7 @@ private fun ClarifyBlock(options: List<AsxChoice>, glassSource: LayerBackdrop?, 
                     .fillMaxWidth()
                     .height(48.dp)
                     .pressable(role = Press.Chip, haptic = HapticCue.Press) { onPick(o) }
-                    .liquidGlass(shape, GlassTone.Chip, shadow = false, source = glassSource, onArt = false)
+                    .liquidGlass(shape, GlassTone.Chip, shadow = false, source = null, onArt = false)
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

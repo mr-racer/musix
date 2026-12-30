@@ -77,21 +77,33 @@ class AssistantRepository @Inject constructor(private val api: MusixApi, private
     }
 
     /** The turn's JSON once it is done (or failed), each progress frame passed on as it lands. */
-    suspend fun awaitTurn(turn: String, onFrame: (JsonObject) -> Unit): JsonObject {
+    suspend fun awaitTurn(turn: String, onFrame: (JsonObject) -> Unit): JsonObject = awaitTurn({ turn }, onFrame)
+
+    /** [ask] starts the turn. The socket is listened to before that: a quick turn says all it has to say
+     *  while the answer with its id is still on the way. */
+    suspend fun awaitTurn(ask: suspend () -> String, onFrame: (JsonObject) -> Unit): JsonObject {
         val done = CompletableDeferred<Unit>()
         val watcher = kotlinx.coroutines.coroutineScope {
+            val known = CompletableDeferred<String>()
+            val heard = kotlinx.coroutines.channels.Channel<JsonObject>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+            val ear = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                realtime.events.collect { e -> if (e["type"]?.jsonPrimitive?.content?.startsWith("assistant.") == true) heard.trySend(e) }
+            }
             val job = launch {
-                realtime.events.collect { e ->
+                val turn = known.await()
+                for (e in heard) {
                     // the socket names it `turnId` (api/realtime.py route()); reading `turn` dropped
                     // every frame, so stages and streamed text never showed and each answer
                     // waited for the 3 s poll (2026-10-02)
-                    if ((e["turnId"] ?: e["turn"])?.jsonPrimitive?.content != turn) return@collect
+                    if ((e["turnId"] ?: e["turn"])?.jsonPrimitive?.content != turn) continue
                     when (e["type"]?.jsonPrimitive?.content) {
                         "assistant.stage" -> (e["frame"] as? JsonObject)?.let(onFrame)
                         "assistant.done" -> done.complete(Unit)
                     }
                 }
             }
+            val turn = ask()
+            known.complete(turn)
             // the socket is the fast path; a poll every 3 s covers a dropped socket
             withTimeoutOrNull(180_000) {
                 while (!done.isCompleted) {
@@ -101,7 +113,7 @@ class AssistantRepository @Inject constructor(private val api: MusixApi, private
                     withTimeoutOrNull(3_000) { done.await() }
                 }
             }
-            job.cancel()
+            ear.cancel(); job.cancel()
             api.getJson("/api/v2/assistant/turns/$turn").jsonObject
         }
         return watcher
