@@ -115,12 +115,27 @@ const ERR: Record<string, string> = { mismatch: "Файл пришёл с оши
 let timer: ReturnType<typeof setTimeout> | undefined;
 let asking = false;
 
+// Only the first-library screen subscribes. Reuse the existing poll loop, including
+// sync.changed notifications, so it never races a second status request.
+type Monitor = { batchSize: number; onError: (failed: boolean) => void };
+let monitor: Monitor | undefined;
+export function monitorUploads(value: Monitor) {
+  monitor = value;
+  return () => { if (monitor === value) monitor = undefined; };
+}
+
 async function poll(): Promise<void> {
   const want = useInbox.getState().rows.filter((r) => !r.gone && r.uploadId && (r.phase === "sound" || r.phase === "facts"));
   if (!want.length || asking) return;
   asking = true;
   try {
-    const got = await ok(api.GET("/api/v2/uploads", { params: { query: { ids: want.map((r) => r.uploadId).join(",") } } }));
+    const size = Math.max(1, monitor?.batchSize ?? want.length);
+    const got = [];
+    for (let i = 0; i < want.length; i += size) {
+      const ids = want.slice(i, i + size).map((r) => r.uploadId).join(",");
+      got.push(...await ok(api.GET("/api/v2/uploads", { params: { query: { ids } } })));
+    }
+    monitor?.onError(false);
     let n = 0;
     for (const st of got) {
       const r = useInbox.getState().rows.find((x) => x.uploadId === st.id);
@@ -132,7 +147,7 @@ async function poll(): Promise<void> {
     }
     if (n) landed(n);
   } catch {
-    /* the next turn asks again */
+    monitor?.onError(true); // the next turn asks again
   } finally {
     asking = false;
   }

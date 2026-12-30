@@ -1,17 +1,21 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, ok, type Schemas } from "../../api/client";
-import { summaryQuery } from "../../api/queries";
+import { db } from "../../api/db";
+import { homeQuery, instanceQuery, summaryQuery } from "../../api/queries";
 import { sync } from "../../api/sync";
 import { coverUrl, HERO_CARDS } from "../../landing/data";
 import { SilkCanvas } from "../../landing/SilkCanvas";
 import { linkQuery, sourcesQuery } from "../../library/AddMusic";
-import { addFiles, AUDIO, retry, trackSync, useInbox } from "../../library/inbox";
+import { addFiles, AUDIO, cancel, trackSync, useInbox } from "../../library/inbox";
 import { useMirror } from "../../library/mirror";
 import { keyOf, type Source } from "../../library/YandexPicker";
+import { plural } from "../../lib/format";
+import { count, DemoProgress, FileProgress, Progress } from "../../welcome/Progress";
 import { BrandMark } from "../../ui/Brand";
 import { Cover } from "../../ui/Cover";
+import { Icon } from "../../ui/icons";
 import { toast } from "../../ui/toast";
 import { YandexBadge } from "../../ui/YandexBadge";
 import css from "./welcome.module.css";
@@ -42,15 +46,6 @@ function Arrow({ busy = false }: { busy?: boolean }) {
   );
 }
 
-function formatEta(seconds: number): string {
-  if (seconds < 60) return `~${Math.max(10, Math.round(seconds / 5) * 5)} сек`;
-  const mins = Math.round(seconds / 60);
-  if (mins < 60) return `~${mins} мин`;
-  const hrs = Math.floor(mins / 60);
-  const rem = mins % 60;
-  return rem > 0 ? `~${hrs} ч ${rem} мин` : `~${hrs} ч`;
-}
-
 function copyPlainText(text: string): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
     return navigator.clipboard.writeText(text).then(() => true, () => fallbackCopy(text));
@@ -75,57 +70,10 @@ function fallbackCopy(text: string): boolean {
   }
 }
 
-function FileStart({ primary }: { primary: boolean }) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [dropOver, setDropOver] = useState(false);
-  const [warning, setWarning] = useState("");
-  const rows = useInbox((s) => s.rows).filter((r) => !r.gone);
-  const failed = rows.filter((r) => r.phase === "error");
-  const ready = rows.filter((r) => r.phase === "done" || r.phase === "dupe").length;
-  const sending = rows.some((r) => ["queue", "hash", "send"].includes(r.phase));
-
-  function choose(list: File[]) {
-    if (!list.length) return;
-    const valid = list.filter((f) => AUDIO.test(f.name) && f.size > 0);
-    setWarning(valid.length === list.length ? "" : "Пустые файлы и неподдерживаемые форматы пропущены. Выбери аудиофайлы, например MP3 или FLAC.");
-    if (valid.length) addFiles(valid);
-  }
-
+function DemoFan() {
   return (
-    <div
-      className={`${css.uploadDrop} ${dropOver ? css.uploadOver : ""}`}
-      onDragOver={(e) => { e.preventDefault(); setDropOver(true); }}
-      onDragLeave={() => setDropOver(false)}
-      onDrop={(e) => { e.preventDefault(); setDropOver(false); choose([...e.dataTransfer.files]); }}
-    >
-      <h2 className={css.sideTitle}>Свои файлы</h2>
-      <p>Выбери музыку на устройстве<span className={css.dragHint}> или перетащи файлы сюда</span>. Подойдут MP3, FLAC, WAV, M4A и другие аудиоформаты.</p>
-      <button type="button" className={`${css.cta} ${primary ? "" : css.ctaSec}`} onClick={() => fileRef.current?.click()}>
-        <span>Выбрать файлы</span><Arrow />
-      </button>
-      <input ref={fileRef} type="file" multiple hidden accept="audio/*,.flac,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.aif,.aiff,.alac,.wv,.ape,.mp4"
-        onChange={(e) => { choose([...(e.target.files ?? [])]); e.target.value = ""; }} />
-      {warning && <div role="alert" className={css.err}>{warning}</div>}
-      {rows.length > 0 && (
-        <>
-          <p role="status">
-            В библиотеке {ready} из {rows.length}.{" "}
-            {sending ? "Идёт отправка. Оставь вкладку открытой." : ready + failed.length < rows.length ? "Обрабатываем звук и собираем факты." : ""}
-          </p>
-          {failed.length > 0 && (
-            <div className={css.err} role="alert">
-              Файлов с ошибкой — {failed.length}.{" "}
-              {failed.some((r) => r.uploadId) && "Выбери заново файлы, которые не прошли обработку. "}
-              {failed.some((r) => !r.uploadId) && (
-                <button type="button" className={css.retry} onClick={() => failed.filter((r) => !r.uploadId).forEach((r) => retry(r.key))}>
-                  Повторить отправку
-                </button>
-              )}
-            </div>
-          )}
-          <Link className={css.skip} to="/library">Открыть библиотеку ›</Link>
-        </>
-      )}
+    <div className={css.demoFan} aria-hidden="true">
+      {["queen", "mj", "daft", "weeknd", "billie"].map((k) => <img key={k} src={coverUrl(k)} alt="" />)}
     </div>
   );
 }
@@ -151,25 +99,61 @@ function Welcome() {
   const [yandexError, setYandexError] = useState("");
   const [step, setStep] = useState<"choose" | "importing">("choose");
   const [busyYandex, setBusyYandex] = useState(false);
-  const [busyDemo, setBusyDemo] = useState(false);
-  const [demoReady, setDemoReady] = useState(false);
+  const [demoView, setDemoView] = useState(false);
+  const [demoTotal, setDemoTotal] = useState<number>();
+  const [phase, setPhase] = useState<"connecting" | "sync" | "opening" | null>(null);
+  const busy = phase !== null;
   const [err, setErr] = useState("");
   const initialTrackIdsRef = useRef<Set<string>>(new Set());
   const importStartedAtRef = useRef<number>(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [quiet, setQuiet] = useState(false);
+  const [warning, setWarning] = useState("");
+  const [dropOver, setDropOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const replaceKey = useRef<number | undefined>(undefined);
+  // Only show this visit's files, never names left by another signed-in user.
+  const [startKey] = useState(() => useInbox.getState().rows.at(-1)?.key ?? 0);
+  const hasFiles = useInbox((s) => s.rows.some((r) => !r.gone && r.key > startKey));
+  const [showSources, setShowSources] = useState(false);
+  const fileView = !demoView && step === "choose" && hasFiles && !showSources;
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+
+  const pick = useCallback((key?: number) => {
+    replaceKey.current = key;
+    fileRef.current?.click();
+  }, []);
+
+  function choose(list: File[], replace?: number) {
+    if (!list.length || busy || busyYandex) return;
+    const valid = list.filter((f) => AUDIO.test(f.name) && f.size > 0);
+    setWarning(valid.length === list.length ? "" : "Пустые файлы и неподдерживаемые форматы пропущены. Выбери аудиофайлы, например MP3 или FLAC.");
+    if (!valid.length) return;
+    setShowSources(false);
+    setErr("");
+    addFiles(valid);
+    if (replace !== undefined) cancel(replace);
+  }
 
   const syncProgress = useInbox((s) => s.sync);
   // job.done counts processed entries, including unavailable tracks. Check the actual
   // personal library before claiming a first import succeeded.
   const completedJob = step === "importing" && syncProgress?.finished && !syncProgress.failed ? syncProgress.job : null;
-  const quota = useQuery({ queryKey: ["me"], queryFn: () => ok(api.GET("/api/v2/me")) }).data?.trackQuota;
+  const account = useQuery({ queryKey: ["me"], queryFn: () => ok(api.GET("/api/v2/me")) }).data;
+  const quota = account?.trackQuota;
+  const demoCount = useQuery(instanceQuery).data?.demoCatalogCount;
+  const demoAvailable = demoCount !== 0 || !!account?.demoTracks || !!demoTotal;
   const result = useQuery({
     ...summaryQuery,
     queryKey: [...summaryQuery.queryKey, "after-import", completedJob ?? ""],
     enabled: !!completedJob,
+    retry: false,
   });
   const emptyImport = !!completedJob && result.data?.counts.tracks === 0;
-  const finished = !!completedJob && !result.isPending && !emptyImport;
+  const finished = !!completedJob && result.isSuccess && result.data.counts.tracks > 0;
   const [factIdx, setFactIdx] = useState(0);
   const codeBox = useRef<HTMLDivElement>(null);
   const yandexCard = useRef<HTMLDivElement>(null);
@@ -231,20 +215,23 @@ function Welcome() {
   }, [step, syncProgress?.failed, emptyImport]);
 
   useEffect(() => {
-    if (step === "importing") window.scrollTo(0, 0);
-    else if (yandexError) yandexCard.current?.scrollIntoView({ block: "nearest" });
-  }, [step, yandexError]);
+    if (yandexError && step === "choose" && !demoView && !fileView) yandexCard.current?.scrollIntoView({ block: "nearest" });
+    else window.scrollTo(0, 0);
+  }, [step, yandexError, fileView, demoView]);
 
-  // Rotate verified facts and tick ETA clock during import
+  // A missed job.done (e.g. the phone was asleep) must not leave the user waiting forever.
   useEffect(() => {
-    if (step !== "importing" || finished) return;
-    const tFact = setInterval(() => setFactIdx((i) => (i + 1) % HERO_CARDS.length), 5500);
-    const tClock = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => {
-      clearInterval(tFact);
-      clearInterval(tClock);
-    };
-  }, [step, finished]);
+    setQuiet(false);
+    if (step !== "importing" || completedJob) return;
+    const delay = setTimeout(() => setQuiet(true), 45_000);
+    return () => clearTimeout(delay);
+  }, [step, completedJob, syncProgress?.done]);
+
+  useEffect(() => {
+    if (step !== "importing" || completedJob || demoView) return;
+    const timer = setInterval(() => setFactIdx((i) => (i + 1) % HERO_CARDS.length), 9000);
+    return () => clearInterval(timer);
+  }, [step, completedJob, demoView]);
 
   async function copyCode() {
     if (!session) return;
@@ -280,7 +267,7 @@ function Welcome() {
     try {
       initialTrackIdsRef.current = new Set((mirror?.tracks ?? []).map((t) => t.id));
       importStartedAtRef.current = Date.now();
-      setNowMs(importStartedAtRef.current);
+      setErr("");
 
       const payload = chosen.map((s) => s.source);
       const total = chosen.reduce((acc, s) => acc + s.trackCount, 0);
@@ -296,41 +283,56 @@ function Welcome() {
     }
   }
 
-  async function enableDemo() {
+  // A failed sync or home read can be retried without starting the import again.
+  async function openHome(demo = false) {
+    if (busy) return;
     setErr("");
-    setBusyDemo(true);
+    let total = demo ? demoTotal : undefined;
+    let message = "Не удалось подключить демо-библиотеку. Попробуй ещё раз.";
     try {
-      await ok(api.POST("/api/v2/library/demo"));
-      await sync().catch(() => undefined);
-      await qc.invalidateQueries({ queryKey: ["me"] });
-      await qc.invalidateQueries({ queryKey: ["home"] });
-      await qc.invalidateQueries({ queryKey: ["library-summary"] });
-      await qc.invalidateQueries({ queryKey: ["stats"] });
-      setDemoReady(true);
-      toast("Демо-библиотека подключена");
-      await nav({ to: "/", replace: true });
+      if (demo) {
+        setDemoView(true);
+        if (!total) {
+          setPhase("connecting");
+          const res = await ok(api.POST("/api/v2/library/demo"));
+          if (!res.total) {
+            setErr("В демо-библиотеке пока нет треков. Выбери другой источник музыки.");
+            return;
+          }
+          total = res.total;
+          setDemoTotal(total);
+        }
+      }
+      message = demo ? "Не удалось синхронизировать демо-библиотеку. Попробуй ещё раз."
+        : "Не удалось обновить библиотеку. Попробуй ещё раз.";
+      setPhase("sync");
+      await sync();
+      if (!active.current) return;
+      const minimum = total ?? 1;
+      if (await db.tracks.count() < minimum) {
+        setErr("Библиотека ещё обновляется. Повтори проверку через несколько секунд.");
+        return;
+      }
+      setPhase("opening");
+      message = "Не удалось открыть главную. Музыка сохранена. Попробуй ещё раз.";
+      for (const key of ["me", "library-summary", "stats"]) {
+        void qc.invalidateQueries({ queryKey: [key], refetchType: "none" });
+      }
+      const home = await qc.fetchQuery({ ...homeQuery, staleTime: 0, retry: false, networkMode: "always" });
+      if (home.counts.tracks < minimum) {
+        setErr("Главная ещё обновляется. Повтори проверку через несколько секунд.");
+        return;
+      }
+      if (active.current) await nav({ to: "/", replace: true });
     } catch {
-      setErr("Не удалось подключить подборку — попробуй ещё раз");
+      setErr(message);
     } finally {
-      setBusyDemo(false);
+      setPhase(null);
     }
   }
 
   const doneCount = syncProgress?.done ?? 0;
   const totalCount = syncProgress?.total ?? 0;
-  const pctNum = totalCount > 0 ? Math.min(100, Math.round((doneCount / totalCount) * 100)) : 0;
-  const ringPct = finished ? 1 : totalCount > 0 ? Math.max(0.06, Math.min(1, doneCount / totalCount)) : 0.08;
-  const elapsedSec = importStartedAtRef.current > 0 ? Math.max(1, (nowMs - importStartedAtRef.current) / 1000) : 0;
-  const etaLabel = useMemo(() => {
-    if (completedJob && !finished) return "проверяем библиотеку…";
-    if (finished) return totalCount ? "треков проверено" : "новых треков для переноса нет";
-    if (!syncProgress || totalCount === 0) return "подключаемся к Яндекс Музыке…";
-    if (doneCount === 0) return elapsedSec > 90 ? "пока нет обновлений — проверь библиотеку позже" : "ожидаем первые треки";
-    const avgSec = Math.min(45, Math.max(2, elapsedSec / doneCount));
-    const remSec = Math.max(0, (totalCount - doneCount) * avgSec);
-    return remSec > 5 ? `обработано ${pctNum}% · осталось ${formatEta(remSec)}` : "завершаем обработку последних треков…";
-  }, [completedJob, finished, syncProgress, totalCount, doneCount, elapsedSec, pctNum]);
-
   const arrivedCovers = useMemo(() => {
     if (!mirror || step !== "importing") return { covers: [] as string[], latest: null as { title: string; artist: string } | null };
     const fresh = mirror.tracks
@@ -350,20 +352,48 @@ function Welcome() {
   }, [mirror, step]);
 
   const fact = HERO_CARDS[factIdx]!;
-  const files = <FileStart primary={intent === "files"} />;
+  const home = (
+    <>
+      {err && <div role="alert" className={css.err}>{err}</div>}
+      <button type="button" className={css.cta} disabled={busy} data-busy={busy || undefined} onClick={() => void openHome()}>
+        <span>{busy ? phase === "opening" ? "Открываем главную…" : "Обновляем библиотеку…" : err ? "Повторить проверку" : "На главную"}</span>
+        <Arrow busy={busy} />
+      </button>
+    </>
+  );
+
+  const drop = {
+    onDragOver: (e: React.DragEvent) => { e.preventDefault(); setDropOver(true); },
+    onDragLeave: () => setDropOver(false),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); setDropOver(false); choose([...e.dataTransfer.files]); },
+  };
+  const files = (
+    <div {...drop} className={[css.uploadDrop, dropOver && css.uploadOver].filter(Boolean).join(" ")}>
+      <span className={css.fileIcon} aria-hidden="true"><Icon name="Upload" size={24} /></span>
+      <h2 className={css.sideTitle}>Свои файлы</h2>
+      <p>Выбери музыку на устройстве<span className={css.dragHint}> или перетащи файлы сюда</span>. Подойдут MP3, FLAC, WAV, M4A и другие аудиоформаты.</p>
+      <button type="button" className={[css.cta, intent === "files" ? "" : css.ctaSec].join(" ")}
+        disabled={busyYandex} onClick={() => hasFiles ? setShowSources(false) : pick()}>
+        <span>{hasFiles ? "Вернуться к загрузке" : "Выбрать файлы"}</span><Arrow />
+      </button>
+      {warning && <div role="alert" className={css.err}>{warning}</div>}
+    </div>
+  );
+  const demoButton = (
+    <button type="button" className={[css.cta, intent === "demo" || step === "importing" ? "" : css.ctaSec].join(" ")}
+      disabled={busy || busyYandex || !demoAvailable} onClick={() => void openHome(true)}>
+      <span>{!demoAvailable ? "Демо пока недоступно" : demoTotal || account?.demoTracks ? "Открыть демо" : "Слушать демо"}</span>
+      {demoAvailable && <Arrow />}
+    </button>
+  );
   const demo = (
     <div className={css.bezel}>
       <div className={css.cardSide}>
-        <div className={css.demoFan} aria-hidden="true">
-          {["queen", "mj", "daft", "weeknd", "billie"].map((k) => <img key={k} src={coverUrl(k)} alt="" />)}
-        </div>
+        <DemoFan />
         <h2 className={css.sideTitle}>Демо-библиотека</h2>
-        <p className={css.copy}>5&nbsp;500+ треков в lossless. Они не занимают твой лимит. Отключить подборку можно в настройках аккаунта.</p>
-        {err && <div className={css.err} role="alert">{err}</div>}
-        <button type="button" className={`${css.cta} ${intent === "demo" ? "" : css.ctaSec}`}
-          disabled={busyDemo || busyYandex} data-busy={busyDemo || undefined} onClick={() => void enableDemo()}>
-          <span>{busyDemo ? "Подключаем…" : "Слушать демо"}</span><Arrow busy={busyDemo} />
-        </button>
+        <p className={css.copy}>{demoCount ? count(demoCount) + " " + plural(demoCount, "трек", "трека", "треков") + " в lossless. " : ""}
+          Демо не занимает твой лимит. Отключить подборку можно в настройках аккаунта.</p>
+        {demoButton}
       </div>
     </div>
   );
@@ -401,8 +431,8 @@ function Welcome() {
               </p>
             )}
             {yandexError && <div className={css.err} role="alert">{yandexError}</div>}
-            <button type="button" className={session ? css.retry : css.cta}
-              disabled={busyYandex || busyDemo} data-busy={busyYandex || undefined} onClick={() => void startYandexAuth()}>
+            <button type="button" className={session ? css.retry : [css.cta, intent === "files" || intent === "demo" ? css.ctaSec : ""].join(" ")}
+              disabled={busyYandex || busy} data-busy={busyYandex || undefined} onClick={() => void startYandexAuth()}>
               <span>{busyYandex ? "Запрашиваем код…" : session || yandexError ? "Запросить новый код" : "Подключить Яндекс"}</span>
               {!session && <Arrow busy={busyYandex} />}
             </button>
@@ -442,7 +472,7 @@ function Welcome() {
             </div>
             {chosen.length > 50 && <div className={css.err} role="alert">За раз можно перенести до 50 плейлистов.</div>}
             {yandexError && <div className={css.err} role="alert">{yandexError}</div>}
-            <button type="button" className={css.cta} disabled={busyYandex || busyDemo || !chosen.length || chosen.length > 50}
+            <button type="button" className={css.cta} disabled={busyYandex || busy || !chosen.length || chosen.length > 50}
               data-busy={busyYandex || undefined} onClick={() => void startYandexImport()}>
               <span>{busyYandex ? "Запускаем перенос…" : "Перенести выбранное"}</span><Arrow busy={busyYandex} />
             </button>
@@ -459,23 +489,57 @@ function Welcome() {
       </div>
 
       <header className={css.top}>
-        <Link to="/" className={css.brand}>
+        <div className={css.brand}>
           <BrandMark size={32} />
           <span className={css.word}>Musi<em>X</em></span>
-        </Link>
-        <Link to="/" className={css.skip} style={{ whiteSpace: "nowrap" }}>
-          {step === "choose" ? "Пропустить" : "На главную"} ›
-        </Link>
+        </div>
+        {fileView || demoView ? (
+          <button type="button" className={css.skip} disabled={busy} onClick={() => {
+            setErr("");
+            if (fileView) setShowSources(true);
+            setDemoView(false);
+          }}>{demoView && step === "importing" ? "К переносу" : "Другой источник"} ›</button>
+        ) : !finished && !busy && (
+          <Link to="/" preload={false} className={css.skip}>{step === "choose" ? "Пропустить" : "Продолжить в фоне"} ›</Link>
+        )}
       </header>
 
-      {step === "choose" ? (
+      <input ref={fileRef} type="file" multiple hidden accept="audio/*,.flac,.mp3,.m4a,.aac,.ogg,.oga,.opus,.wav,.aif,.aiff,.alac,.wv,.ape,.mp4"
+        onChange={(e) => { choose([...(e.target.files ?? [])], replaceKey.current); e.target.value = ""; }} />
+
+      {demoView ? (
+        <main className={css.wrap}>
+          <div className={css.demoFocus}>
+            <DemoFan />
+            <h1 className={css.h1}>{err ? "Демо-библиотека" : phase === "opening" ? "Открываем главную"
+              : demoTotal ? "Обновляем библиотеку" : "Подключаем демо"}</h1>
+            {err ? (
+              <>
+                <div role="alert" className={css.err}>{err}</div>
+                <button type="button" className={css.cta} onClick={() => void openHome(true)}>
+                  <span>{demoTotal ? "Повторить проверку" : "Попробовать ещё раз"}</span><Arrow />
+                </button>
+              </>
+            ) : (
+              <>
+                {demoTotal ? <DemoProgress total={demoTotal} /> : <Progress label="Добавляем подборку в аккаунт" />}
+                <p className={css.copy}>Загружать файлы не нужно. Главная откроется автоматически, когда библиотека обновится.</p>
+              </>
+            )}
+          </div>
+        </main>
+      ) : fileView ? (
+        <main {...drop} className={[css.wrap, dropOver && css.uploadOver].filter(Boolean).join(" ")}>
+          <FileProgress startKey={startKey} pick={pick} warning={warning} home={home} busy={busy} />
+        </main>
+      ) : step === "choose" ? (
         <main className={css.wrap}>
           <h1 className={css.h1}>Откуда добавить музыку?</h1>
           <p className={css.lede}>
             {quota && !quota.exempt && quota.limit > 0 && <>Можно добавить до {quota.limit.toLocaleString("ru-RU")} своих треков. </>}
             Источник можно выбрать и позже в библиотеке.
           </p>
-          <div className={css.paths}>
+          <div className={css.paths} data-picker={!!session || linked || !!yandexError || undefined}>
             {intent === "files" ? files : intent === "demo" ? demo : yandex}
             <div className={css.sideCol}>
               {intent === "files" || intent === "demo" ? yandex : files}
@@ -485,71 +549,40 @@ function Welcome() {
         </main>
       ) : (
         <main className={css.wrap}>
-          <div className={css.showGrid}>
-            <div>
-              <div className={css.eyebrow}>
-                Яндекс Музыка
-              </div>
-              <div className={css.ringRow}>
-                <div className={css.ringBox}>
-                  <svg viewBox="0 0 60 60">
-                    <circle className={css.bgc} cx="30" cy="30" r="26" />
-                    <circle
-                      className={`${css.fg} ${!finished && doneCount === 0 ? css.fgIndet : ""}`}
-                      cx="30"
-                      cy="30"
-                      r="26"
-                      style={{ strokeDashoffset: 163.4 * (1 - ringPct) }}
-                    />
-                  </svg>
-                </div>
-                <div>
-                  <div className={css.countNum} role="status">
-                    {totalCount ? `${doneCount} из ${totalCount}` : finished ? "Готово" : "Готовим треки…"}
-                  </div>
-                  <div className={css.countSub}>{etaLabel}</div>
-                </div>
-              </div>
-
+          <div className={css.showGrid} data-single={!!completedJob && !arrivedCovers.covers.length || undefined}>
+            <section>
+              <span className={css.eyebrow}>Яндекс Музыка</span>
               <h1 className={css.h1}>
-                {finished ? "Синхронизация завершена" : "Переносим музыку из Яндекса"}
+                {finished ? "Синхронизация завершена" : completedJob ? "Проверяем библиотеку" : "Переносим музыку из Яндекса"}
               </h1>
-              <p className={css.copy} style={{ marginBottom: 16 }}>
-                {finished
-                  ? result.isError
-                    ? "Не удалось проверить результат синхронизации с Яндекс Музыкой. Открой библиотеку и проверь треки."
-                    : "Проверь результат в библиотеке. Некоторые треки могут быть недоступны в Яндекс Музыке."
-                  : "Перенос продолжится в фоне. Пока мы собираем плейлисты, можно слушать демо-библиотеку."}
-              </p>
-              {!finished && (
-                <div className={css.factCard}>
-                  <span className={css.factQ}>История трека</span>
-                  <p className={css.factBody}>{fact.f}</p>
-                  <span className={css.factWho}><b>{fact.t}</b> · {fact.a}</span>
+              {!completedJob ? (
+                <>
+                  <Progress label={doneCount ? "Обработано" : "Готовим треки"} current={doneCount} total={totalCount} />
+                  <p className={css.copy}>
+                    {quiet ? "Давно нет обновлений от Яндекс Музыки. Можно проверить, появились ли треки в библиотеке."
+                      : "Перенос продолжится в фоне. Недоступные треки пропустим."}
+                    {demoAvailable && !quiet && " Пока ждёшь, можно послушать демо."}
+                  </p>
+                  <div className={css.rowAct}>
+                    {quiet && home}
+                    {demoAvailable && demoButton}
+                  </div>
+                </>
+              ) : finished ? (
+                <>
+                  <p className={css.copy} role="status">
+                    В библиотеке {count(result.data.counts.tracks)} {plural(result.data.counts.tracks, "трек", "трека", "треков")}.
+                    Некоторые песни могут быть недоступны в Яндекс Музыке.
+                  </p>
+                  <div className={css.rowAct}>{home}</div>
+                </>
+              ) : result.isError && !result.isFetching ? (
+                <div className={css.err} role="alert">
+                  Не удалось проверить результат синхронизации с Яндекс Музыкой.
+                  <button type="button" className={css.retry} onClick={() => void result.refetch()}>Повторить проверку</button>
                 </div>
-              )}
-
-              {err && <div role="alert" className={css.err} style={{ marginBottom: 14 }}>{err}</div>}
-
-              <div className={css.rowAct}>
-                {!demoReady && !finished && (
-                  <button
-                    type="button"
-                    className={css.cta}
-                    disabled={busyDemo}
-                    data-busy={busyDemo || undefined}
-                    onClick={() => void enableDemo()}
-                  >
-                    <span>{busyDemo ? "Подключаем 5 500+ треков…" : "Слушать демо"}</span>
-                    <Arrow busy={busyDemo} />
-                  </button>
-                )}
-                <Link to="/library" className={`${css.cta} ${demoReady || finished ? "" : css.ctaSec}`}>
-                  <span>Открыть библиотеку</span>
-                  <Arrow />
-                </Link>
-              </div>
-            </div>
+              ) : <Progress label="Проверяем добавленные треки" />}
+            </section>
 
             <div className={css.arrivedPanel}>
               {arrivedCovers.covers.length > 0 ? (
@@ -563,30 +596,15 @@ function Welcome() {
                   </div>
                   {arrivedCovers.latest && (
                     <div className={css.latestNote}>
-                      <span>Уже в фонотеке: <b>{arrivedCovers.latest.title}</b> · {arrivedCovers.latest.artist}</span>
-                      <span className={css.statusPct}>{doneCount}/{totalCount}</span>
+                      <span>Уже в фонотеке · <b>{arrivedCovers.latest.title}</b> · {arrivedCovers.latest.artist}</span>
                     </div>
                   )}
                 </>
-              ) : (
-                <div className={css.bezel}>
-                  <div className={css.statusCard}>
-                    <div className={css.statusHead}>
-                      <span className={css.statusBadge}>
-                        <span className={finished ? css.doneDot : css.liveDot} aria-hidden="true" />
-                        {finished ? "Импорт завершён" : doneCount > 0 ? "Проверяем и переносим треки" : "Собирается очередь треков"}
-                      </span>
-                      <span className={css.statusPct}>{finished ? "100%" : doneCount > 0 ? `${pctNum}%` : "в фоне"}</span>
-                    </div>
-
-                    <div className={css.barTrack}>
-                      {doneCount === 0 && !finished ? (
-                        <div className={css.barIndet} />
-                      ) : (
-                        <div className={css.barFill} style={{ width: `${finished ? 100 : Math.max(4, pctNum)}%` }} />
-                      )}
-                    </div>
-                  </div>
+              ) : !completedJob && (
+                <div className={css.factCard}>
+                  <span className={css.factQ}>История трека</span>
+                  <p className={css.factBody}>{fact.f}</p>
+                  <span className={css.factWho}><b>{fact.t}</b> · {fact.a}</span>
                 </div>
               )}
             </div>
