@@ -55,3 +55,4 @@ Tokens live in `design/tokens/*.json`; `make design` regenerates `design/gen/` f
 | Библиотека «Стена» и статистика | `design/reference/library/` | 2026-10-11 |
 | Настройки | `design/reference/settings/` | 2026-10-14 |
 | Артист «Кадр» | `design/reference/artist/` | 2026-10-17 |
+| Ассистент на телефоне и «Игра дня» | `design/reference/android-assistant/` | 2026-12-30 |

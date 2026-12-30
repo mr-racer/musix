@@ -1,0 +1,206 @@
+/* assistant.css — the assistant tab, second round, 2026-12-30.
+   Three sets of components, switched by data-kit (field, back, actions) and data-tile (requests):
+   lens  — the app's own glass (surface/Glass.kt: Deep and Chip), a real refraction, no painted highlights
+   solid — tonal, no edge and no glass, one connected group of buttons
+   glow  — the light comes from the content: the orb lights the field, the covers light the button */
+@property --c{syntax:'<color>';inherits:false;initial-value:#7d8cff}
+.phone{--stick:38px;--key:var(--float);--good:oklch(76% .15 155);--fh:56px;
+  --deep:rgba(20,20,32,.43);--chip:rgba(24,24,32,.36);--rim-a:rgba(255,255,255,.5);--rim-b:rgba(255,255,255,.09);--rim-c:rgba(255,255,255,.3);--lift:0 4px 24px rgba(0,0,0,.2);
+  --tone:#24242e;--tone2:#2e2e3a;--tone-dn:#363644}
+.phone[data-theme=light]{--good:oklch(52% .14 155);
+  --deep:rgba(248,247,253,.62);--chip:rgba(255,255,255,.56);--rim-a:#fff;--rim-b:rgba(255,255,255,.62);--rim-c:#fff;--lift:0 1px 3px rgba(86,74,140,.1),0 6px 22px rgba(86,74,140,.13);
+  --tone:#e3e1ec;--tone2:#d9d6e5;--tone-dn:#cdc9dd}
+.phone .stage{inset:0}
+.phone .page{background:none}
+.phone .scroller{bottom:0;-webkit-mask-image:none;mask-image:none}
+
+/* ---------- the app's glass: tint, blur and lens from glass.js, a specular rim lit from the upper left ---------- */
+.phone .lg,.phone[data-theme=light] .lg:not(.on-art){--glass-ink:var(--text);--glass-ink2:var(--muted);background:var(--chip);border:0;box-shadow:var(--lift);color:var(--text)}
+.phone .lg.deep,.phone[data-theme=light] .lg.deep:not(.on-art){background:var(--deep)}
+.lg::after,.rim::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(135deg,var(--rim-a),var(--rim-b) 34%,var(--rim-b) 64%,var(--rim-c));-webkit-mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);pointer-events:none}
+
+/* ---------- the shell, as accepted ---------- */
+.mono-bg{position:absolute;left:12px;right:12px;bottom:14px;height:119px;border-radius:28px;z-index:23}
+/* the bars step down while the game is open */
+.mono-bg,.phone .mini,.phone .tabbar{opacity:calc(1 - var(--shell,0));transform:translateY(calc(var(--shell,0) * 36px))}
+.phone .mini{left:17px;right:17px;bottom:70px;height:58px;padding:0 2px 0 8px;background:none}
+.phone .mini-line{left:12px;right:12px;top:auto;bottom:0}
+.phone .tabbar{left:17px;right:17px;bottom:19px;height:47px;padding:0;background:none;box-shadow:none}
+.phone .tab{height:47px;justify-content:center;border-radius:23px;color:rgba(var(--ink),.8)}
+.phone .tab[aria-current=page]{color:var(--text);background:rgba(var(--ink),.1)}
+.phone .toasts{bottom:146px}
+.stage::after{content:"";position:absolute;left:0;right:0;bottom:0;height:74px;z-index:21;pointer-events:none;background:linear-gradient(to top,var(--bg) 30%,transparent)}
+.orb-cv{display:block}
+
+/* ---------- the room: light and weather, behind both pages ---------- */
+.sky{position:absolute;left:0;right:0;top:0;height:640px;z-index:0;pointer-events:none;-webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
+.sky i{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c),transparent);transition:--c 1.2s ease,opacity 1.2s ease}
+.sky i:nth-child(1){width:560px;height:560px;left:-240px;top:-190px}.sky i:nth-child(2){width:460px;height:460px;right:-210px;top:60px}.sky i:nth-child(3){width:600px;height:480px;right:-160px;top:-270px}.sky i:nth-child(4){width:440px;height:440px;left:-190px;top:230px}
+.wx{position:absolute;left:0;top:0;pointer-events:none;z-index:1;opacity:calc(1 - var(--out,0))}
+#pgHome{z-index:2}
+.cap-cv{position:absolute;left:calc(var(--pad) - 6px);top:-34px;pointer-events:none;z-index:2;opacity:calc(1 - var(--out,0))}
+.plow{position:absolute;left:calc(var(--pad) + 14px);right:calc(var(--pad) + 14px);top:-16px;height:28px;z-index:3}
+.olayer{position:absolute;inset:0;z-index:22;pointer-events:none;overflow:hidden}
+.horb{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}.horb span{position:absolute;left:0;top:0;transform-origin:0 0}
+
+/* ---------- the hero ---------- */
+.sc-in{position:relative;padding-bottom:172px}
+.hero{position:relative;padding:206px var(--pad) 0;z-index:2}
+.phone[data-size="360"] .hero{padding-top:178px}.phone[data-size="448"] .hero{padding-top:220px}
+.gr{text-align:center;min-height:calc(86px * var(--fs));opacity:calc((1 - var(--out,0)) * var(--gv,1))}
+.gr h1{font:700 calc(28px * var(--fs))/1.08 var(--sans);letter-spacing:-.034em;text-wrap:balance}
+.gr p{margin:7px auto 0;max-width:330px;font:400 calc(15px * var(--fs))/1.4 var(--read);color:var(--muted);text-wrap:balance}
+.gr p button{color:var(--text);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:4px;text-decoration-color:rgba(var(--ink),.38)}
+.gr p button:active{opacity:.6}
+.veil{position:absolute;inset:0 0 auto;height:104px;z-index:4;pointer-events:none;opacity:0;background:linear-gradient(color-mix(in srgb,var(--bg) 74%,transparent) 30%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(#000 58%,transparent);mask-image:linear-gradient(#000 58%,transparent)}
+#sc{z-index:auto;transform-origin:50% 42%}
+
+/* ---------- the field ---------- */
+.fwrap{position:sticky;top:var(--stick);z-index:5;padding:0 var(--pad);margin-top:16px}
+.field{position:relative;display:flex;align-items:center;height:var(--fh);border-radius:28px;padding:0 6px 0 calc(20px + var(--dock,0) * 33px);opacity:calc(1 - var(--out,0));transition:transform .3s var(--spring)}
+.field:active{transform:scale(.99)}
+.field .seat{position:absolute;left:0;top:0;width:0;height:0;z-index:1}
+.field input{flex:1;min-width:0;height:100%;background:none;border:0;outline:0;color:var(--text);font:400 calc(16px * var(--fs)) var(--sans);letter-spacing:-.01em;caret-color:var(--brand);user-select:text;-webkit-user-select:text;text-overflow:ellipsis}
+.field input::placeholder{color:var(--muted);opacity:1}
+/* one round button: the clock of the past questions turns into «send» as soon as there is something to send */
+.fb{position:relative;width:44px;height:44px;border-radius:50%;flex:none;color:var(--text);transition:transform .25s var(--spring)}.fb:active{transform:scale(.9)}
+.fb::before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--text);transform:scale(.4);opacity:0;transition:transform .34s var(--spring),opacity .16s}
+.fb i{position:absolute;inset:0;display:grid;place-items:center;transition:transform .34s var(--spring),opacity .16s}.fb i:last-child{color:var(--bg);opacity:0;transform:translateY(12px) scale(.6)}
+.has .fb::before{transform:none;opacity:1}.has .fb i:first-child{opacity:0;transform:rotate(-70deg) scale(.6)}.has .fb i:last-child{opacity:1;transform:none}
+.fb svg.ic{width:21px;height:21px}
+.an-field{position:absolute!important;left:12px;right:12px;bottom:143px;z-index:4;opacity:1;transition:transform .4s var(--std),opacity .25s}
+.an-field[hidden]{display:none}.an-field.wait{transform:translateY(20px);opacity:0;pointer-events:none}.an-field:not(.has) .fb{pointer-events:none}
+/* solid */
+.phone[data-kit=solid] :is(.field,.back,.act){background:var(--tone)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important}
+.phone[data-kit=solid] :is(.field,.back,.act)::after{display:none}
+.phone[data-kit=solid] .field{border-radius:20px}
+/* glow: the edge is lit where the orb is: from above at rest, from the left when it sits inside */
+.phone[data-kit=glow] :is(.field,.back,.act){--deep:rgba(12,12,18,.55);--chip:rgba(12,12,18,.42);box-shadow:none!important}
+.phone[data-theme=light][data-kit=glow] :is(.field,.back,.act){--deep:rgba(255,255,255,.74);--chip:rgba(255,255,255,.62);box-shadow:0 0 0 .5px rgba(52,42,96,.12)!important}
+.phone[data-kit=glow] .field{--gx:calc(50% - var(--dock,0) * (50% - 27px));box-shadow:0 0 0 .5px var(--hair2)!important}
+.phone[data-kit=glow] .field::after{padding:1.5px;background:radial-gradient(calc(150px - var(--dock,0) * 40px) 60px at var(--gx) calc(var(--dock,0) * 50%),var(--lit,#cfc6ff),transparent)}
+.phone[data-kit=glow] .field::before{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(calc(130px - var(--dock,0) * 50px) 44px at var(--gx) calc(var(--dock,0) * 50%),var(--lit,#cfc6ff),transparent);opacity:.24;pointer-events:none}
+
+/* ---------- back ---------- */
+.back{position:absolute!important;left:calc(var(--pad) - 4px);top:58px;z-index:6;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--text);opacity:var(--in,0);transition:transform .25s var(--spring)}
+.back svg.ic{width:22px;height:22px;transform:translateX(-1.5px)}.back:active{transform:scale(.9)}
+.phone[data-kit=solid] .back{background:none!important;left:calc(var(--pad) - 12px)}.phone[data-kit=solid] .back svg.ic{width:28px;height:28px}
+.phone[data-kit=glow] .back{--deep:transparent}
+/* the name comes up beside «back» once the header has gone */
+.an-bar{position:absolute;left:0;right:0;top:0;height:112px;z-index:5;opacity:0;pointer-events:none}.an-bar::before{content:"";position:absolute;inset:0;background:linear-gradient(color-mix(in srgb,var(--bg) 74%,transparent) 30%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(#000 58%,transparent);mask-image:linear-gradient(#000 58%,transparent)}.an-bar b{position:absolute;left:calc(var(--pad) + 52px);right:var(--pad);top:47px;font:650 calc(17px * var(--fs))/22px var(--sans);letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ---------- requests ---------- */
+.below{position:relative;z-index:1}
+.sec{padding:0 var(--pad);margin-top:26px}.below .sec:first-child{margin-top:18px}
+.sec-h{display:flex;align-items:center;justify-content:space-between;min-height:44px;gap:12px;opacity:calc(1 - var(--out,0))}
+.sec-h h2{font:650 calc(19px * var(--fs))/1.2 var(--sans);letter-spacing:-.022em}
+.more{display:inline-flex;align-items:center;gap:7px;height:44px;padding:0 2px 0 12px;font:500 calc(14px * var(--fs)) var(--sans);color:var(--muted);transition:transform .25s var(--spring)}
+.more:active{transform:scale(.95)}.more svg.ic{width:17px;height:17px;transition:transform .6s var(--swift)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:4px}
+.tile{position:relative;display:block;min-height:calc(96px + 50px * var(--fs));border-radius:26px;text-align:left;opacity:calc(1 - var(--out,0));transition:transform .4s var(--spring);-webkit-tap-highlight-color:transparent}
+.tile:active,.tile.down{transform:scale(.965);transition-duration:.1s}
+/* matte glass over the request's own picture: .und is blurred and bent once (glass.js, matte), .rim is the tint and the lit edge */
+.under{position:absolute;inset:1px;border-radius:25px;overflow:hidden;clip-path:inset(0 round 25px)}.und{position:absolute;inset:-27px}
+.und::before{content:"";position:absolute;right:-6px;top:-20px;width:190px;height:190px;border-radius:50%;background:radial-gradient(closest-side,var(--t),transparent);opacity:.6}
+.und img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 25%}
+.und canvas{position:absolute;right:-26px;top:-8px;width:190px;height:190px}
+.rim{position:absolute;inset:0;border-radius:inherit;background:var(--deep);box-shadow:var(--lift)}
+.tile-in{position:relative;z-index:1;display:flex;flex-direction:column;align-items:flex-start;width:100%;min-height:inherit;padding:14px 14px 13px}
+.sock{position:relative;width:64px;height:64px;flex:none}
+.ico{position:absolute;left:0;top:0;width:64px;height:64px;display:block}.ico.fly{z-index:0;will-change:transform}
+.ico img{position:absolute;object-fit:cover;display:block}
+.ico.who img{inset:3px;width:58px;height:58px;border-radius:50%;box-shadow:0 4px 14px rgba(0,0,0,.28)}
+.ico.who.n2 img{width:46px;height:46px;inset:auto}.ico.who.n2 img:first-child{left:0;top:2px}.ico.who.n2 img:last-child{left:27px;top:18px;box-shadow:0 0 0 2.5px rgba(20,20,30,.5),0 4px 14px rgba(0,0,0,.28)}
+.ico.cov img{width:44px;height:44px;border-radius:8px;box-shadow:0 4px 12px rgba(0,0,0,.34);left:16px;top:12px;transform-origin:50% 120%}
+.ico.cov img:nth-child(1){z-index:3;transform:rotate(-3deg)}.ico.cov img:nth-child(2){z-index:2;transform:translateX(9px) rotate(11deg)}.ico.cov img:nth-child(3){z-index:1;transform:translateX(-9px) rotate(-17deg)}
+.tile b{margin-top:auto;padding-top:10px;font:600 calc(15.5px * var(--fs))/1.18 var(--sans);letter-spacing:-.014em;text-wrap:balance}
+.tile small{margin-top:3px;max-width:100%;font:400 calc(12.5px * var(--fs))/1.3 var(--sans);color:var(--muted);text-wrap:balance;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* lens */
+.phone[data-tile=lens] .und img{opacity:.66}.phone[data-tile=lens][data-theme=light] .und img{opacity:.6}
+.phone[data-tile=lens][data-theme=light] .tile{--deep:rgba(252,251,255,.56)}.phone[data-theme=light] .gcard{--deep:rgba(252,251,255,.56)}
+/* solid: a tone of the request's colour, the picture large and cut by the corner */
+.phone[data-tile=solid] .tile{background:color-mix(in oklab,var(--t) 17%,var(--tone));border-radius:24px}.phone[data-tile=solid] .tile :is(.under,.rim){display:none}
+.phone[data-tile=solid] .tile-in{padding-bottom:14px}.phone[data-tile=solid] .sock{align-self:flex-end;margin:-6px -4px 0 0;transform:scale(1.18);transform-origin:100% 0}.phone[data-tile=solid] .tile b{padding-top:6px}.phone[data-tile=solid] .tile[data-ico=cov] .sock{margin-right:12px}
+.phone[data-tile=solid][data-theme=light] .tile{background:color-mix(in oklab,var(--t) 16%,#f0eef6)}
+/* glow: no plate, only the light of the picture */
+.phone[data-tile=glow] .tile .rim{background:none;box-shadow:none}.phone[data-tile=glow] .rim::after{background:radial-gradient(150px 120px at 20% 0,var(--t,rgba(var(--ink),.4)),rgba(var(--ink),.12))}
+.phone[data-tile=glow] .under{background:rgba(var(--ink),.035)}.phone[data-tile=glow] .und :is(img,canvas){display:none}.phone[data-tile=glow] .und::before{left:-20px;right:auto;top:-30px;width:230px;height:210px;opacity:.42}
+
+/* ---------- the day's cards: a stack under the finger ---------- */
+.pips{display:flex;gap:5px}.pips i{width:6px;height:6px;border-radius:50%;background:rgba(var(--ink),.2);transition:background .25s,transform .35s var(--spring)}.pips i.on{background:var(--text);transform:scale(1.15)}
+.deck{position:relative;height:calc(232px + 120px * (var(--fs) - 1));margin-top:4px;touch-action:pan-y;cursor:grab;opacity:calc(1 - var(--out,0))}
+.dcard{--bgc:color-mix(in oklab,hsl(var(--ch) var(--cs) 34%) 34%,#17171d);position:absolute;inset:0 26px 0 0;border-radius:28px;overflow:hidden;background:var(--bgc);color:var(--text);box-shadow:0 0 0 .5px var(--hair2),0 10px 26px rgba(0,0,0,.3);will-change:transform;transform-origin:0 60%;text-align:left}
+.phone[data-theme=light] .dcard{--bgc:color-mix(in oklab,hsl(var(--ch) var(--cs) 70%) 20%,#fff);box-shadow:0 0 0 .5px rgba(52,42,96,.1),0 10px 24px rgba(52,42,96,.13)}
+.dcard .dim{position:absolute;inset:0;background:var(--bg);opacity:var(--dim,0);pointer-events:none;z-index:9}
+.dcard .face{position:absolute;inset:0;padding:18px 18px 17px;display:flex;flex-direction:column}
+.dcard .full{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:60% 22%}
+.dcard.art{color:#fff}.dcard.art .scr{position:absolute;inset:0;background:linear-gradient(to top,rgba(8,8,12,.88) 6%,rgba(8,8,12,.5) 44%,rgba(8,8,12,0) 80%)}
+.dcard h3{font:700 calc(22px * var(--fs))/1.1 var(--sans);letter-spacing:-.03em;text-wrap:balance}
+.dcard p{margin-top:6px;font:400 calc(14.5px * var(--fs))/1.4 var(--read);color:var(--muted);text-wrap:pretty}
+.dcard.art p{color:rgba(255,255,255,.84)}
+.dcard .go{display:inline-flex;align-items:center;gap:4px;margin-top:10px;font:600 calc(14px * var(--fs)) var(--sans)}.dcard .go svg.ic{width:16px;height:16px}
+.d-link{position:relative;display:flex;justify-content:space-between;align-items:center;margin:auto 6px}.d-link img{width:88px;height:88px;border-radius:9px;box-shadow:0 8px 20px rgba(0,0,0,.35);position:relative}
+.d-link svg{flex:1;height:60px;margin:0 -2px;overflow:visible}.d-link circle{fill:rgba(var(--ink),.8)}
+.d-num{display:flex;align-items:center;justify-content:space-between;margin:auto 0}.d-num b{display:block;font:700 calc(104px * var(--fs))/.8 var(--sans);letter-spacing:-.07em}.d-num em{display:block;margin-top:12px;font:600 calc(20px * var(--fs)) var(--sans);letter-spacing:-.02em;font-style:normal}.d-num img{width:104px;height:104px;border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.35)}
+.d-cov img{flex:0 1 84px;min-height:34px;width:auto;aspect-ratio:1;align-self:flex-start;border-radius:10px;box-shadow:0 8px 20px rgba(0,0,0,.35);margin-bottom:auto}.d-cov h3{margin-top:12px}
+.heart img{position:absolute;right:18px;top:18px;width:56px;height:56px;border-radius:8px;box-shadow:0 6px 16px rgba(0,0,0,.35)}.heart h3{margin-top:auto}
+.pulse{width:calc(100% - 62px);height:72px;overflow:visible;margin-top:6px}.pulse circle{fill:hsl(var(--ch) 62% 72%)}.phone[data-theme=light] .pulse circle{fill:hsl(var(--ch) 60% 42%)}
+.dcard.top .pulse circle{animation:beat 1.7s ease-out 2 backwards}@keyframes beat{0%{opacity:.15}8%{opacity:1}60%{opacity:1}}
+.yrs{display:flex;gap:30px;margin:auto 0}.yrs b{display:block;font:700 calc(58px * var(--fs))/.86 var(--sans);letter-spacing:-.06em;color:rgba(var(--ink),.5);font-variant-numeric:tabular-nums}.yrs em{display:block;margin-top:9px;font:500 calc(15px * var(--fs)) var(--sans);font-style:normal;color:var(--muted)}.yrs .on b{color:var(--text)}
+/* the line: turn the card over and the song is there */
+.flip{position:absolute;inset:0;transform-style:preserve-3d;transition:transform .62s cubic-bezier(.3,1.2,.4,1)}.dcard.turned .flip{transform:rotateY(180deg)}
+.flip>*{backface-visibility:hidden;-webkit-backface-visibility:hidden}.flip .back{transform:rotateY(180deg)}
+.flip .face{background:var(--bgc);border-radius:28px;overflow:hidden;box-shadow:0 0 0 .5px var(--hair2),0 10px 26px rgba(0,0,0,.3)}.phone[data-theme=light] .flip .face{box-shadow:0 0 0 .5px rgba(52,42,96,.1),0 10px 24px rgba(52,42,96,.13)}
+.phone .dcard.line{overflow:visible;background:none;box-shadow:none;perspective:1000px}.dcard.line .dim{border-radius:28px}
+.flip .face.back{left:0;top:0;width:100%;height:100%;place-items:initial;opacity:1}
+.bars{margin:auto 0;display:grid;gap:12px}.bars i{display:block;height:15px;border-radius:8px;background:rgba(var(--ink),.16)}
+.d-song{display:flex;align-items:center;gap:16px;margin:auto 0}.d-song img{width:120px;height:120px;border-radius:10px;box-shadow:0 8px 22px rgba(0,0,0,.4)}
+
+/* ---------- under the field while typing ---------- */
+.hints{position:absolute;left:0;right:0;top:104px;bottom:0;padding:10px var(--pad) 0;z-index:3}
+.modes{display:flex;gap:8px;margin-bottom:14px}
+.mode{height:40px;padding:0 15px;border-radius:20px;font:500 calc(14px * var(--fs)) var(--sans);color:var(--muted);background:rgba(var(--ink),.07);transition:transform .25s var(--spring),background .2s,color .2s}
+.mode:active{transform:scale(.96)}.mode[aria-pressed=true]{background:var(--text);color:var(--bg)}
+.ex{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:54px;font:400 calc(16px * var(--fs))/1.3 var(--read);border-bottom:1px solid var(--hair);transition:transform .25s var(--spring)}
+.ex:active{transform:scale(.99)}.ex svg.ic{width:17px;height:17px;color:var(--subtle)}
+
+/* ---------- the answer: no page of its own, the same room ---------- */
+.ans{position:absolute;inset:0;z-index:20}
+/* the header is one row on one axis: back, the name, the orb */
+.an-top{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center;gap:12px;padding:36px calc(var(--pad) - 4px) 0 calc(var(--pad) + 52px)}
+.an-top h2{position:relative;font:700 calc(24px * var(--fs))/1.14 var(--sans);letter-spacing:-.032em;text-wrap:balance;transform-origin:0 0}
+.an-top .seat{position:relative;display:block;width:88px;height:88px}
+.an-u{margin:8px var(--pad) 0;font:400 calc(15px * var(--fs))/1.42 var(--read);color:var(--muted);text-wrap:pretty}.an-u.say{color:var(--text);font-size:calc(16px * var(--fs));line-height:1.48}
+/* opacity stands on the leaves: a faded parent would switch the glass of its buttons off */
+.an-body>:is(.an-u,.an-list),.acts>.act{opacity:var(--in,0)}
+.an-stage{position:absolute;left:0;right:0;text-align:center;font:500 calc(16px * var(--fs)) var(--sans);color:transparent;background:linear-gradient(100deg,rgba(var(--ink),.5) 40%,var(--text) 50%,rgba(var(--ink),.5) 60%) 0 0/240% 100%;-webkit-background-clip:text;background-clip:text;animation:shimt 1.6s linear infinite}
+@keyframes shimt{from{background-position:120% 0}to{background-position:-60% 0}}
+/* the actions */
+.acts{display:flex;align-items:center;gap:8px;margin:14px var(--pad) 0}
+.act{position:relative;height:42px;border-radius:21px;padding:0 16px;display:inline-flex;align-items:center;justify-content:center;gap:7px;font:600 calc(14.5px * var(--fs)) var(--sans);letter-spacing:-.012em;white-space:nowrap;transition:transform .3s var(--spring),flex-grow .36s var(--spring),border-radius .3s var(--std)}
+.act:active{transform:scale(.96)}.act svg.ic{width:17px;height:17px}.act.main{padding:0 18px 0 14px}.act.sq{width:42px;padding:0}
+/* the finger gets 48 px, the eye 42 */
+.act::before{content:"";position:absolute;inset:-3px}
+.pg{position:relative;width:15px;height:15px;flex:none}.pg i{position:absolute;inset:0;background:currentColor;transition:clip-path .34s var(--swift)}
+.pg i:first-child{clip-path:polygon(8% 0,54% 26%,54% 74%,8% 100%)}.pg i:last-child{clip-path:polygon(53% 25.5%,98% 50%,98% 50%,53% 74.5%)}
+[aria-pressed=true] .pg i:first-child{clip-path:polygon(8% 2%,38% 2%,38% 98%,8% 98%)}[aria-pressed=true] .pg i:last-child{clip-path:polygon(62% 2%,92% 2%,92% 98%,62% 98%)}
+/* solid: one connected group, the pressed part takes room from its neighbours */
+.phone[data-kit=solid] .acts{gap:3px}.phone[data-kit=solid] .act{flex:1 1 auto;border-radius:8px;margin:0}.phone[data-kit=solid] .act:first-child{border-radius:21px 8px 8px 21px;background:var(--text)!important;color:var(--bg)}.phone[data-kit=solid] .act:last-child{border-radius:8px 21px 21px 8px;flex-grow:.4}
+.phone[data-kit=solid] .act:active{transform:none;flex-grow:2.1;border-radius:21px}
+/* glow: «Слушать» takes the colours of the covers that were found */
+.phone[data-kit=glow] .act.main{color:#fff;background:radial-gradient(90% 150% at 0 0,var(--g0,#54408c),transparent 70%),radial-gradient(90% 150% at 100% 10%,var(--g1,#8c4060),transparent 70%),var(--g2,#2d4a7a)!important}
+.phone[data-kit=glow] .act.main::after{background:linear-gradient(180deg,rgba(255,255,255,.34),transparent 70%)}
+.phone[data-kit=glow] .act:not(.main){background:rgba(var(--ink),.07)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}.phone[data-kit=glow] .act:not(.main)::after{display:none}
+.an-list{padding:8px calc(var(--pad) - 2px) 0}
+.an-list .trow{min-height:58px}.an-list .trow .art{width:46px;height:46px;border-radius:7px;margin-right:8px}.an-list .trow.two::after{left:58px}
+.trow.now b{color:var(--acc)}
+/* the history: a stored answer shows what is in it */
+.hhead{padding:8px 8px 6px}.hhead h3{font:650 calc(18px * var(--fs)) var(--sans);letter-spacing:-.02em}.hhead p{margin-top:2px;font:400 calc(13px * var(--fs))/1.4 var(--read);color:var(--subtle)}
+.hrow{display:flex;align-items:center;gap:14px;width:100%;min-height:64px;padding:6px 8px;border-radius:14px;transition:transform .25s var(--spring),background .2s}.hrow:active{transform:scale(.985);background:rgba(var(--ink),.06)}
+.hc{position:relative;width:62px;height:44px;flex:none}.hc img{position:absolute;top:2px;width:40px;height:40px;border-radius:7px;object-fit:cover;box-shadow:0 0 0 2px var(--float)}.hc img:nth-child(1){left:0;z-index:3}.hc img:nth-child(2){left:17px;z-index:2;top:5px;width:34px;height:34px}.hc img:nth-child(3){left:34px;z-index:1;top:8px;width:28px;height:28px;opacity:.8}
+.hrow .x{min-width:0;flex:1}.hrow b{display:block;font:500 calc(15px * var(--fs))/1.25 var(--sans);letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.hrow small{display:block;margin-top:2px;font:400 calc(13px * var(--fs)) var(--sans);color:var(--subtle)}
+#anIn{padding-bottom:160px}.ans:has(.an-field:not([hidden])) #anIn{padding-bottom:222px}
+
+/* ---------- the game: the same room, the bars step away ---------- */
+.grow{position:absolute;inset:0;overflow:hidden}.grow-in{position:absolute;inset:0}
+#pgHome{transform-origin:50% 42%}
