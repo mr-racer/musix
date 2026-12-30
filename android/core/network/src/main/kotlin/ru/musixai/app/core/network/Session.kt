@@ -13,6 +13,8 @@ data class Session(
     val role: String? = null,
     /** epoch ms when the access token stops working (refresh ~1 min before) */
     val accessExpiresAt: Long = 0,
+    // Existing installations go straight home. A fresh session checks its library once.
+    val pendingMusic: Boolean = false,
 ) {
     val signedIn: Boolean get() = refreshToken != null
 

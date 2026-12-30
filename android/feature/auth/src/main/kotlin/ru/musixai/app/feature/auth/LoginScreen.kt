@@ -1,162 +1,148 @@
 package ru.musixai.app.feature.auth
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ru.musixai.app.core.designsystem.motion.rise
-import ru.musixai.app.core.designsystem.MusixFontFamilies
+import kotlinx.coroutines.flow.drop
+import ru.musixai.app.core.data.Registration
 import ru.musixai.app.core.designsystem.MusixTheme
-import ru.musixai.app.core.designsystem.BrandMark
-import ru.musixai.app.core.designsystem.legacy.CtaButton
-import ru.musixai.app.core.designsystem.legacy.Eyebrow
-import ru.musixai.app.core.designsystem.surface.LiquidGlass
-import ru.musixai.app.core.designsystem.surface.GlassScene
-import ru.musixai.app.core.designsystem.legacy.MusixField
-import ru.musixai.app.core.designsystem.legacy.TabPair
+import ru.musixai.app.core.designsystem.content.*
+import ru.musixai.app.core.designsystem.control.GlassField
+import ru.musixai.app.core.designsystem.gesture.HapticCue
+import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.pressable
+import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
+import ru.musixai.app.core.designsystem.surface.LargeTitleHeader
+import ru.musixai.app.core.designsystem.text
 
 @Composable
 fun LoginRoute(vm: AuthViewModel = hiltViewModel()) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    MusixTheme(dark = true) { LoginScreen(ui, vm::edit, vm::saveServer, vm::submit) }  // v1's login is dark in both themes
+    LoginScreen(ui, vm::edit, vm::saveServer, vm::submit, vm::checkServer)
 }
 
-/** v1 `LoginScreen` in its native form: the hero (brand, headline, pitch) over the aurora
- *  and the glass sign-in card; the feature tour stays on the web. */
 @Composable
-fun LoginScreen(ui: AuthUi, edit: (AuthUi.() -> AuthUi) -> Unit, saveServer: (String) -> Unit, submit: () -> Unit) {
-    GlassScene(Modifier.fillMaxSize(), background = { Aurora() }) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().imePadding()
-                .padding(start = 18.dp, end = 18.dp, top = 56.dp, bottom = 40.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // v1 `.login-rise` (fadeInUp 600 ms): brand → title .08 s → line .16 s, the card .14 s
-            Row(Modifier.rise(0, distance = 20.dp, durationMs = 600), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                BrandMark(46.dp)
-                Text("MUSIX", style = MusixTheme.type.mono.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.3.em, color = Color(0xD9EEEEF3)))
-            }
-            Text(
-                "Подними свой Spotify у себя дома",
-                modifier = Modifier.padding(top = 22.dp, bottom = 12.dp).rise(80, distance = 20.dp, durationMs = 600),
-                style = MusixTheme.type.display.copy(fontSize = 30.sp, color = Color(0xFFF1EEFF), textAlign = TextAlign.Center),
-            )
-            Text(
-                "Бесплатно, на твоих файлах и без буллшита в рекомендациях. Не только слушай музыку — узнавай её.",
-                modifier = Modifier.widthIn(max = 440.dp).rise(160, distance = 20.dp, durationMs = 600),
-                style = MusixTheme.type.body.copy(fontSize = 15.sp, lineHeight = 1.55.em, color = Color(0x99EEEEF3), textAlign = TextAlign.Center),
-            )
-            Spacer(Modifier.height(28.dp))
-            LiquidGlass(Modifier.fillMaxWidth().widthIn(max = 460.dp).rise(140, distance = 20.dp, durationMs = 600)) {
-                Column(Modifier.padding(horizontal = 24.dp, vertical = 28.dp)) {
-                    ServerRow(ui, edit, saveServer)
-                    Eyebrow("Общий сервер", Modifier.padding(bottom = 18.dp), color = Color(0x80EEEEF3))
-                    TabPair(listOf("Войти", "Регистрация"), if (ui.register) 1 else 0, { i -> edit { copy(register = i == 1) } },
-                        Modifier.padding(bottom = 18.dp))
-                    MusixField(ui.email, { v -> edit { copy(email = v) } }, "email",
-                        keyboard = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next, autoCorrectEnabled = false))
-                    Spacer(Modifier.height(10.dp))
-                    MusixField(ui.password, { v -> edit { copy(password = v) } }, "пароль", password = true,
-                        keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = if (ui.register) ImeAction.Next else ImeAction.Go),
-                        actions = KeyboardActions(onGo = { submit() }))
-                    if (ui.register) {
-                        Spacer(Modifier.height(10.dp))
-                        MusixField(ui.invite, { v -> edit { copy(invite = v.take(12)) } }, "инвайт-код (12 символов)",
-                            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Go, autoCorrectEnabled = false),
-                            actions = KeyboardActions(onGo = { submit() }),
-                            textStyle = MusixTheme.type.label.copy(fontSize = 14.sp, letterSpacing = 0.1.em))
+fun LoginScreen(ui: AuthUi, edit: (AuthUi.() -> AuthUi) -> Unit, saveServer: (String) -> Unit,
+                submit: () -> Unit, retry: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val haptics = LocalMusixHaptics.current
+    val c = MusixTheme.colors
+    val text = MusixTheme.text
+    // Passwords live only in memory. Keep edits through rotation, never in the saved state bundle.
+    val email = remember { TextFieldState(ui.email) }
+    val password = remember(ui.server, ui.editingServer) { TextFieldState(ui.password) }
+    val invite = remember(ui.server, ui.editingServer) { TextFieldState(ui.invite) }
+    fun capture() = edit {
+        copy(email = email.text.toString(), password = password.text.toString(), invite = invite.text.toString().trim())
+    }
+    LaunchedEffect(email, password, invite) {
+        snapshotFlow { Triple(email.text.toString(), password.text.toString(), invite.text.toString()) }
+            .drop(1).collect { capture() }
+    }
+    val send = {
+        focus.clearFocus()
+        capture()
+        if (!ui.busy && ui.copy(email = email.text.toString(), password = password.text.toString(),
+                invite = invite.text.toString()).problem() != null) haptics.perform(HapticCue.Reject, fromUser = true)
+        submit()
+    }
+    BackHandler(enabled = ui.editingServer) { edit { copy(editingServer = false) } }
+    val index = if (ui.register) 1 else 0
+    val progress by animateFloatAsState(index.toFloat(), tween(if (rememberReducedMotion()) 0 else 220), label = "auth tab")
+    MusicPage {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val small = maxHeight < 520.dp
+            val showBrand = maxHeight >= 390.dp
+            val compact = maxWidth.value / LocalDensity.current.fontScale < 308f
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
+                .padding(bottom = 12.dp)) {
+                if (ui.editingServer) {
+                    val draft = remember(ui.server) { TextFieldState(ui.server) }
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        MusicBar(onBack = { edit { copy(editingServer = false) } })
+                        Text("Сервер MusiX", style = text.title, color = c.text)
+                        GlassField(draft, "musixai.ru", keyboardType = KeyboardType.Uri, neutral = true,
+                            onSubmit = { saveServer(draft.text.toString()) })
+                        ui.error?.let { MusicError(it) }
+                        MusicAction("Сохранить", { saveServer(draft.text.toString()) })
                     }
-                    ui.error?.let {
-                        Spacer(Modifier.height(10.dp))
-                        Text(it, Modifier.fillMaxWidth().background(Color(0x1FFF5050), RoundedCornerShape(11.dp))
-                            .border(1.dp, Color(0x38FF5050), RoundedCornerShape(11.dp)).padding(horizontal = 13.dp, vertical = 9.dp),
-                            style = MusixTheme.type.body.copy(fontSize = 13.sp, color = Color(0xFFFF9090)))
+                } else {
+                    if (showBrand) {
+                        Box(Modifier.padding(horizontal = 20.dp)) { MusicBar() }
+                        Spacer(Modifier.height(if (small) 4.dp else 48.dp))
                     }
-                    Spacer(Modifier.height(18.dp))
-                    CtaButton(
-                        when { ui.busy -> "Подождите…"; ui.register -> "Создать аккаунт"; else -> "Войти" },
-                        submit, Modifier.fillMaxWidth(), enabled = !ui.busy,
-                    )
+                    LargeTitleHeader(listOf("Вход", "Регистрация"), index, { progress }, { if (compact) .85f else 0f },
+                        onSelect = { i ->
+                            focus.clearFocus()
+                            if (index != i) edit { copy(register = i == 1) }
+                        }, toolsWidth = 0.dp, veilColor = Color.Transparent)
+                    Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        when {
+                            ui.register && ui.checking -> Text("Проверяем доступность регистрации…", style = text.body, color = c.textMuted)
+                            ui.register && ui.registration == null -> {
+                                MusicError("Не удалось проверить доступность регистрации. Проверь интернет.")
+                                MusicAction("Попробовать ещё раз", retry)
+                            }
+                            ui.register && ui.registration == Registration.Closed ->
+                                Text("Регистрация на этом сервере закрыта. Если у тебя есть аккаунт, выбери «Вход».",
+                                    style = text.body, color = c.textMuted)
+                            else -> {
+                                GlassField(email, "Электронная почта", Modifier.semantics { contentDescription = "Электронная почта" },
+                                    imeAction = ImeAction.Next, keyboardType = KeyboardType.Email, neutral = true, enabled = !ui.busy)
+                                key(index) {
+                                    GlassField(password, "Пароль", Modifier.semantics { contentDescription = "Пароль" },
+                                        imeAction = if (ui.needsInvite) ImeAction.Next else ImeAction.Go,
+                                        onSubmit = if (ui.needsInvite) null else send,
+                                        keyboardType = KeyboardType.Password, neutral = true, enabled = !ui.busy)
+                                }
+                                if (ui.register) Text("Пароль от 8 символов", Modifier.padding(start = 16.dp),
+                                    style = text.caption, color = c.textMuted)
+                                if (ui.needsInvite) {
+                                    GlassField(invite, "Код приглашения", keyboardType = KeyboardType.Ascii, neutral = true,
+                                        imeAction = ImeAction.Go, onSubmit = send, enabled = !ui.busy)
+                                    Text("Код можно получить у владельца сервера.", style = text.caption, color = c.textMuted)
+                                }
+                                ui.error?.let { MusicError(it) }
+                                Spacer(Modifier.height(2.dp))
+                                MusicAction(when {
+                                    ui.busy && ui.register -> "Создаём аккаунт…"
+                                    ui.busy -> "Входим…"
+                                    ui.register -> "Создать аккаунт"
+                                    else -> "Войти"
+                                }, send, busy = ui.busy)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.weight(1f))
+                    Row(Modifier.fillMaxWidth().pressable(!ui.busy) { focus.clearFocus(); edit { copy(editingServer = true) } }
+                        .heightIn(min = 48.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(ui.server.substringAfter("://"), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = text.caption, color = c.textMuted)
+                        Text("Сменить сервер", style = text.label, color = c.textMuted)
+                    }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun ServerRow(ui: AuthUi, edit: (AuthUi.() -> AuthUi) -> Unit, saveServer: (String) -> Unit) {
-    var draft by remember(ui.server) { mutableStateOf(ui.server) }
-    if (!ui.editingServer) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Сервер: ", style = MusixTheme.type.body.copy(fontSize = 12.5.sp, color = Color(0x8CEEEEF3)))
-            Text(ui.server.removePrefix("https://").removePrefix("http://"), Modifier.weight(1f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis, style = MusixTheme.type.body.copy(fontSize = 12.5.sp, color = Color(0xD9EEEEF3)))
-            Text("Сменить", Modifier.pressable { edit { copy(editingServer = true) } }.padding(horizontal = 10.dp, vertical = 4.dp),
-                style = MusixTheme.type.body.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0x8CEEEEF3)))
-        }
-    } else {
-        Column(Modifier.padding(bottom = 14.dp)) {
-            MusixField(draft, { draft = it }, "musixai.ru",
-                keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-                actions = KeyboardActions(onDone = { saveServer(draft) }))
-            Spacer(Modifier.height(10.dp))
-            CtaButton("Подключиться", { saveServer(draft) }, Modifier.fillMaxWidth())
-        }
-    }
-}
-
-/** `.login-hero-block` + the two `.login-aurora` blobs (blurred circles ≈ radial fades). */
-@Composable
-private fun Aurora() {
-    Canvas(Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        drawRect(Brush.radialGradient(0f to Color(0xFF1C1830), 0.45f to Color(0xFF12101C), 1f to Color(0xFF0A0A10),
-            center = Offset(w * 0.7f, -h * 0.1f), radius = maxOf(w * 1.2f, h * 0.9f)))
-        val vmax = maxOf(w, h) / 100f
-        drawCircle(Brush.radialGradient(listOf(Color(0x52583DA6), Color.Transparent), center = Offset(-12 * vmax + 23 * vmax, -18 * vmax + 23 * vmax), radius = 23 * vmax * 1.3f),
-            radius = 23 * vmax * 1.3f, center = Offset(11 * vmax, 5 * vmax))
-        drawCircle(Brush.radialGradient(listOf(Color(0x33007489), Color.Transparent), center = Offset(w + 10 * vmax - 20 * vmax, h + 16 * vmax - 20 * vmax), radius = 20 * vmax * 1.3f),
-            radius = 20 * vmax * 1.3f, center = Offset(w - 10 * vmax, h - 4 * vmax))
     }
 }

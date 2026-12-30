@@ -1,5 +1,7 @@
 package ru.musixai.app.feature.catalog
 
+import ru.musixai.app.core.designsystem.content.MusicAction
+import ru.musixai.app.core.designsystem.content.MusicProgress
 import ru.musixai.app.feature.catalog.Screen.Album
 import ru.musixai.app.feature.catalog.Screen.Artist
 import ru.musixai.app.feature.catalog.Screen.Assistant
@@ -124,6 +126,12 @@ val CATALOG: List<CatalogEntry> = listOf(
         "кадры только пока играет", haptic = "Tick на границе раздела") { SongLineDemo() },
 
     // — Содержимое
+    CatalogEntry("musicAction", "Действие со стрелкой", Layer.Content, listOf(Auth, Upload, Import),
+        "Стеклянная кнопка для перехода к следующему шагу.", STILL) { MusicAction("Войти", {}) },
+    CatalogEntry("musicProgress", "Прогресс библиотеки", Layer.Content, listOf(Upload, Import),
+        "Счётчик доступных треков и пояснение текущего этапа.", STILL) {
+        MusicProgress("Можно слушать", "Индексация продолжится на сервере.", 3, 10)
+    },
     CatalogEntry("cover", "Обложка", Layer.Content, listOf(Home, Library, Album, Artist, Playlist, Player, Quiz),
         "Картинка с blurhash, без неё — свой градиент по названию и инициалы. Мозаика — для плейлистов.",
         STILL) { CoverDemo() },

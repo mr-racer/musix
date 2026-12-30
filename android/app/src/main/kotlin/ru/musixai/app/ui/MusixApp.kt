@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import ru.musixai.app.core.data.AssistantTurns
 import ru.musixai.app.core.data.AuthRepository
+import ru.musixai.app.core.data.Entry
 import ru.musixai.app.core.designsystem.LocalBottomChromeHeight
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.player.PlayerController
@@ -151,7 +152,7 @@ class AppViewModel @Inject constructor(
 ) : ViewModel() {
     /** The library has a shelf the listener has not seen: a dot on its icon. */
     val newShelf = shelves.unseen.stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val signedIn = auth.signedIn.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val entry = auth.entry.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     // Distinct track presence & transitions only — never recomposes the shell on 4 Hz positionMs ticks
     val hasTrack = player.state.map { it.trackId != null }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, player.state.value.trackId != null)
@@ -169,11 +170,22 @@ class AppViewModel @Inject constructor(
 /** The root: the login flow until a session exists, then the app shell. */
 @Composable
 fun MusixApp(vm: AppViewModel = hiltViewModel()) {
-    val signedIn by vm.signedIn.collectAsStateWithLifecycle()
-    when (signedIn) {
+    val entry by vm.entry.collectAsStateWithLifecycle()
+    val window = androidx.activity.compose.LocalActivity.current?.window
+    if (window != null && (entry == Entry.Login || entry == Entry.FirstMusic)) {
+        val dark = MusixTheme.isDark
+        DisposableEffect(window, dark) {
+            val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            val previous = bars.isAppearanceLightStatusBars
+            bars.isAppearanceLightStatusBars = !dark
+            onDispose { bars.isAppearanceLightStatusBars = previous }
+        }
+    }
+    when (entry) {
         null -> Box(Modifier.fillMaxSize().background(MusixTheme.colors.bg))
-        false -> LoginRoute()
-        true -> Shell(vm)
+        Entry.Login -> LoginRoute()
+        Entry.FirstMusic -> FirstMusic()
+        Entry.Home -> Shell(vm)
     }
 }
 

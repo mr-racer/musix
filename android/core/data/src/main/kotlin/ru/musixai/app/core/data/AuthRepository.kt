@@ -8,12 +8,19 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import ru.musixai.app.core.network.getJson
 import ru.musixai.app.core.network.MusixApi
 import ru.musixai.app.core.network.SessionStore
 import ru.musixai.app.core.network.SignOutSignal
 import ru.musixai.app.core.network.withTokens
 import javax.inject.Inject
 import javax.inject.Singleton
+
+enum class Entry { Login, FirstMusic, Home }
+enum class Registration { Open, Invite, Closed }
+data class Instance(val registration: Registration, val demoCount: Int?)
 
 @Singleton
 class AuthRepository @Inject constructor(
@@ -23,6 +30,28 @@ class AuthRepository @Inject constructor(
     private val outbox: Outbox,
     signOut: SignOutSignal,
 ) {
+    val entry = sessions.session.map {
+        when {
+            !it.signedIn -> Entry.Login
+            it.pendingMusic -> Entry.FirstMusic
+            else -> Entry.Home
+        }
+    }.distinctUntilChanged()
+
+    suspend fun completeWelcome() {
+        sessions.update { it.copy(pendingMusic = false) }
+    }
+
+    suspend fun instance(): Instance {
+        val info = api.getJson("/api/v2/instance").jsonObject
+        val mode = when (info["registration"]?.jsonPrimitive?.content) {
+            "open" -> Registration.Open
+            "closed" -> Registration.Closed
+            else -> Registration.Invite
+        }
+        return Instance(mode, info["demoCatalogCount"]?.jsonPrimitive?.content?.toIntOrNull())
+    }
+
     val signedIn: Flow<Boolean> = sessions.session.map { it.signedIn }.distinctUntilChanged()
     val server: Flow<String> = sessions.session.map { it.server }.distinctUntilChanged()
     val accountId: String? get() = sessions.current.accountId
@@ -40,13 +69,18 @@ class AuthRepository @Inject constructor(
     suspend fun login(email: String, password: String) {
         val t = api.call { identity.loginApiV2AuthLoginPost(LoginIn(email = email.trim(), password = password, device = device())) }
         guard.claim(t.accountId.toString())  // before the session flips: no frame shows the last account's data
-        sessions.update { it.withTokens(t) }
+        sessions.update { it.withTokens(t).copy(pendingMusic = true) }
     }
 
-    suspend fun register(email: String, password: String, invite: String) {
-        val t = api.call { identity.registerApiV2AuthRegisterPost(RegisterIn(email = email.trim(), password = password, device = device(), inviteCode = invite.trim())) }
+    suspend fun register(email: String, password: String, invite: String?) {
+        val code = invite?.trim()?.takeIf(String::isNotEmpty)
+        val challenge = if (code == null) api.call { identity.challengeApiV2AuthChallengePost() } else null
+        val nonce = challenge?.let { registrationNonce(it.token, it.difficulty, it.expiresIn) }
+        val payload = RegisterIn(email = email.trim(), password = password, device = device(),
+            inviteCode = code, powToken = challenge?.token, powNonce = nonce)
+        val t = api.call { identity.registerApiV2AuthRegisterPost(payload) }
         guard.claim(t.accountId.toString())
-        sessions.update { it.withTokens(t) }
+        sessions.update { it.withTokens(t).copy(pendingMusic = true) }
     }
 
     /** Local sign-out always succeeds; the server calls are best effort. Unsent listens and

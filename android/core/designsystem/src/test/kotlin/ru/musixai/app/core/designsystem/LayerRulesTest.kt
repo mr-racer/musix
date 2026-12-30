@@ -38,12 +38,9 @@ class LayerRulesTest {
     /** v1 users as of 2026-11-14. A screen that moves to the library leaves the list; nothing joins it. */
     private val legacyUsers = setOf(
         "app/src/main/kotlin/ru/musixai/app/ui/MusixApp.kt",
-        "feature/auth/src/main/kotlin/ru/musixai/app/feature/auth/LoginScreen.kt",
-        "feature/imports/src/main/kotlin/ru/musixai/app/feature/imports/ImportScreen.kt",
         "feature/library/src/main/kotlin/ru/musixai/app/feature/library/Detail.kt",
         "feature/quiz/src/main/kotlin/ru/musixai/app/feature/quiz/QuizScreen.kt",
         "feature/settings/src/main/kotlin/ru/musixai/app/feature/settings/SettingsScreen.kt",
-        "feature/upload/src/main/kotlin/ru/musixai/app/feature/upload/UploadScreen.kt",
     )
 
     @Test fun onlyTodaysV1UsersImportLegacy() {

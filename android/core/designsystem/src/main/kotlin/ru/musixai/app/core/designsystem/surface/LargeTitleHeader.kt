@@ -114,6 +114,8 @@ fun LargeTitleHeader(
     Box(modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().graphicsLayer { alpha = smoothstep(fold) }.drawBehind {
+                // A fixed header can opt out of the scroll veil, including the middle stops.
+                if (veilColor.alpha == 0f) return@drawBehind
                 drawRect(Brush.verticalGradient(0f to veilColor, 0.62f to veilColor.copy(alpha = 0.95f), 0.82f to veilColor.copy(alpha = 0.7f), 1f to Color.Transparent))
             },
         ) {
