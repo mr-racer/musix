@@ -198,6 +198,26 @@ def _sound_of_one_artist(message: str, filters: Filters) -> bool:
     return True
 
 
+# «как Sade», «в духе Muse»: the words that turn a name into a comparison
+_LIKE = (
+    r"(?:как(?: у)?|в (?:духе|стиле|манере)|вроде|типа|наподобие|похож\w*(?: по \w+)? на"
+    r"|like|similar to|in the (?:style|spirit|vein) of)"
+    r"(?: (?:группы?|певицы|певца|исполнител\w+|артист\w*))?"
+)
+
+
+def compared_artist(message: str, filters: Filters) -> Optional[str]:
+    """The artist the request compares with rather than asks for: «что-то спокойное как Sade»
+    wants the sound of Sade by others, and answering with twenty songs of hers is the one
+    thing it did not mean (the owner, 2026-12-30). Read off the sentence, not left to the
+    model: it files the name under `artist` either way."""
+    name = fold(filters.artist or "")
+    text = fold(message)
+    if not name or filters.work or any(w.startswith(_WEB_STEMS) for w in text.split()):
+        return None
+    return filters.artist if re.search(rf"(?:^| ){_LIKE} {re.escape(name)}(?: |$)", text) else None
+
+
 def _fame_of_one_artist(message: str, filters: Filters) -> bool:
     """«популярные медленные песни Coldplay»: the model took the sound and dropped the
     fame (eval F3, 3 of 3). Which songs are popular only the web knows; the sound keys
@@ -442,7 +462,10 @@ class Planner:
                 raw.get("sound"), message, names=(filters.song, filters.artist, filters.work)
             )
 
-        if intent == "playlist" and _sound_of_one_artist(message, filters):
+        if intent in ("audio_search", "playlist") and compared_artist(message, filters):
+            filters.like, filters.artist = filters.artist, None
+            intent = "audio_search"
+        elif intent == "playlist" and _sound_of_one_artist(message, filters):
             intent = "audio_search"
         elif intent == "audio_search" and _fame_of_one_artist(message, filters):
             intent = "playlist"

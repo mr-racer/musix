@@ -33,3 +33,15 @@ quiz_skill = sa.Table(
     sa.Column("out_of_band", sa.Integer, nullable=False),
     sa.Column("updated_at", TS, nullable=False, server_default=sa.func.now()),
 )
+
+quiz_days = sa.Table(  # the game of the day: one row for each day a listener opened it
+    "quiz_days",
+    metadata,
+    sa.Column("account_id", U, primary_key=True),
+    sa.Column("day", sa.Date, primary_key=True),
+    sa.Column("questions", JSONB, nullable=False),  # with the right answers: never sent whole
+    sa.Column("answers", JSONB, nullable=False, server_default="[]"),
+    sa.Column("score", sa.SmallInteger),
+    sa.Column("created_at", TS, nullable=False, server_default=sa.func.now()),
+    sa.Column("finished_at", TS),
+)

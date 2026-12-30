@@ -1,7 +1,8 @@
+import datetime as dt
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from musix.api.deps import Auth, Session
 from musix.contexts.assistant import schemas as S
@@ -75,6 +76,50 @@ async def home(
         p.account_id,
         lang if lang in ("ru", "en") else "ru",
         hour if hour is not None and 0 <= hour <= 23 else None,
+    )
+
+
+@router.get("/assistant/front", response_model=S.AssistantFrontOut)
+async def front(
+    p: Auth,
+    s: Session,
+    request: Request,
+    day: dt.date,
+    hour: Annotated[int, Query(ge=0, le=23)],
+    tz: Annotated[int, Query(ge=-840, le=840)] = 180,
+    sky: str = "",
+    lang: str = "ru",
+) -> S.AssistantFrontOut:
+    """The assistant's page: the greeting, ready requests by four and the deck, by the
+    listener's own `day` and `hour` and the `sky` over them (clear, cloudy, rain, snow).
+    No list is computed here: a tile is answered by `POST /assistant/turns`."""
+    st = request.app.state
+    return await service.front(
+        s,
+        st.settings.public_base_url,
+        st.secrets.media_hmac,
+        p.account_id,
+        lang=lang if lang in ("ru", "en") else "ru",
+        day=day,
+        hour=hour,
+        tz=tz,
+        sky=sky if sky in ("clear", "cloudy", "rain", "snow") else "",
+    )
+
+
+@router.get("/assistant/history", response_model=S.PastTurnsOut)
+async def history(
+    p: Auth,
+    s: Session,
+    request: Request,
+    before: dt.datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=60)] = 30,
+) -> S.PastTurnsOut:
+    """What was asked before, newest first. The answers are kept: open one by its
+    `turnId` with `GET /assistant/turns/{turnId}`, nothing is computed again."""
+    st = request.app.state
+    return await service.history(
+        s, st.settings.public_base_url, st.secrets.media_hmac, p.account_id, before, limit
     )
 
 

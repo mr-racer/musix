@@ -1,3 +1,4 @@
+import datetime as dt
 import hashlib
 import hmac
 import time
@@ -5,13 +6,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import FileResponse
 
 from musix.api.deps import Auth, Session
 from musix.contexts.media.delivery import load_images, sign
+from musix.contexts.quiz import daily, service
 from musix.contexts.quiz import schemas as S
-from musix.contexts.quiz import service
 from musix.errors import Conflict, NotFound, Unauthorized
 from musix.quiz.errors import AlreadyAnswered, NoRoundAvailable, RoundNotFound
 
@@ -19,6 +20,7 @@ router = APIRouter(prefix="/quiz", tags=["quiz"])
 # <audio> sends no Authorization header: the snippet route checks a signature instead
 public = APIRouter(prefix="/quiz", tags=["quiz"])
 AUDIO_TTL = int(service.ROUND_TTL_SEC) + 60
+CLIP_TTL = 36 * 3600  # a day's game may be opened in the morning and finished at night
 
 
 def _audio(
@@ -76,6 +78,42 @@ async def answer(
     except AlreadyAnswered as e:
         raise Conflict("round already answered") from e
     out["images"] = await _images(request, s, [out["truth"].get("cover_art_path")])
+    return out
+
+
+@router.get("/daily/status", response_model=S.DailyStatus)
+async def daily_status(p: Auth, s: Session, day: dt.date) -> Any:
+    """`day` is the listener's own date."""
+    return await daily.status(s, p.account_id, day)
+
+
+@router.get("/daily", response_model=S.DailyOut)
+async def daily_game(p: Auth, s: Session, request: Request, day: dt.date, lang: str = "ru") -> Any:
+    """The day's questions, dealt when first opened, and what has been answered so far."""
+    st = request.app.state
+    out = await daily.open_day(s, p.account_id, day, lang if lang in ("ru", "en") else "ru")
+    for q in out["questions"]:
+        path = f"/api/v2/quiz/daily/{day.isoformat()}/clip/{p.account_id}/{q['n']}"
+        q["clip_url"] = (
+            str(st.settings.public_base_url) + sign(st.secrets.media_hmac, path, CLIP_TTL)
+            if q.pop("has_audio")
+            else None
+        )
+        q["options"] = q["options"] or []
+    seen = [o["image"] for q in out["questions"] for o in q["options"]]
+    seen += [q["cover"] for q in out["questions"]] + [a["image"] for a in out["answers"]]
+    out["images"] = await _images(request, s, seen)
+    return out
+
+
+@router.post("/daily/{day}/answers", response_model=S.DailyAnswerOut)
+async def daily_answer(
+    day: dt.date, body: S.DailyAnswerIn, p: Auth, s: Session, request: Request
+) -> Any:
+    """In order, once each; sent again, it returns what was answered. Writes no listen and
+    no signal (I-1/I-2)."""
+    out = await daily.answer(s, p.account_id, day, body.n, body.option, body.value)
+    out["images"] = await _images(request, s, [out["reveal"]["image"]])
     return out
 
 
@@ -142,3 +180,15 @@ async def option_audio(
 ) -> Any:
     _check(request, e, s)
     return await _serve(db, account_id, round_id, option_id)
+
+
+@public.get("/daily/{day}/clip/{account_id}/{n}", include_in_schema=False)
+async def daily_clip(
+    day: dt.date, account_id: uuid.UUID, n: int, e: int, s: str, db: Session, request: Request
+) -> Response:
+    _check(request, e, s)
+    return Response(
+        await daily.sound_of(db, account_id, day, n),
+        media_type="audio/mp4",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400"},
+    )

@@ -76,7 +76,11 @@ async def get(
             secret,
             [t.cover_image_id for t in ts]
             + [subject.get("image_id"), next_album.get("cover_image_id")]
-            + [e.get("image_id") for e in ((row.result or {}).get("entities") or []) if isinstance(e, dict)],
+            + [
+                e.get("image_id")
+                for e in ((row.result or {}).get("entities") or [])
+                if isinstance(e, dict)
+            ],
         ),
         created_at=row.created_at,
         finished_at=row.finished_at,
@@ -238,7 +242,7 @@ async def _assistant(
     prev = [str(t) for t in ((req.get("slots") or {}).get("last_playlist_ids") or [])]
 
     try:
-        quick = await fast.answer(sm, q, llm, account_id, req, sink)
+        quick = await fast.answer(sm, q, llm, account_id, req, sink, ml)
     except Exception:  # the library path is a shortcut: the agent still answers
         log.warning("[assistant] fast path failed — the agent takes the turn", exc_info=True)
         quick = None
@@ -388,17 +392,21 @@ async def _enrich(
         if ans and ans.get("answer"):
             subj = ans.get("subject") or {}
             my_albums = (
-                await s.execute(
-                    sa.text(
-                        "SELECT DISTINCT al.id, al.title, coalesce(al.original_year, al.year) AS year,"
-                        " coalesce(ar.name, '') AS artist, al.cover_image_id"
-                        " FROM albums al JOIN tracks t ON t.album_id = al.id"
-                        " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
-                        " WHERE t.account_id = :a AND t.deleted_at IS NULL"
-                    ),
-                    {"a": account_id},
+                (
+                    await s.execute(
+                        sa.text(
+                            "SELECT DISTINCT al.id, al.title, coalesce(al.original_year, al.year) AS year,"
+                            " coalesce(ar.name, '') AS artist, al.cover_image_id"
+                            " FROM albums al JOIN tracks t ON t.album_id = al.id"
+                            " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
+                            " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                        ),
+                        {"a": account_id},
+                    )
                 )
-            ).mappings().all()
+                .mappings()
+                .all()
+            )
             q_fold = f" {fold(req.get('message', ''))} "
             # If the listener asked about an album in their library, attach it as the subject card.
             if subj.get("kind") != "song":
@@ -421,7 +429,7 @@ async def _enrich(
                         "kind": "album",
                         "album_id": str(matched_album["id"]),
                         "title": matched_album["title"],
-                        "subtitle": " В· ".join(str(p) for p in sub_parts) or "Р°Р»СЊР±РѕРј",
+                        "subtitle": " · ".join(str(p) for p in sub_parts) or "альбом",
                         "image_id": str(matched_album["cover_image_id"])
                         if matched_album["cover_image_id"]
                         else None,
@@ -472,7 +480,7 @@ async def _enrich(
                 ft = fold(al["title"])
                 if len(ft) < 4 or ft in seen_names:
                     continue
-                quoted = f"В«{al['title']}В»" in raw_ans or f'"{al["title"]}"' in raw_ans
+                quoted = f"«{al['title']}»" in raw_ans or f'"{al["title"]}"' in raw_ans
                 if quoted or (len(ft) >= 5 and f" {ft} " in text):
                     links.append({"kind": "album", "name": al["title"], "album_id": str(al["id"])})
                     seen_names.add(ft)
@@ -496,20 +504,23 @@ async def _enrich(
                     ft = fold(title)
                     if len(ft) < 4 or ft in seen_names:
                         continue
-                    if f"В«{title}В»" in raw_ans or f'"{title}"' in raw_ans:
+                    if f"«{title}»" in raw_ans or f'"{title}"' in raw_ans:
                         links.append({"kind": "song", "name": title, "track_id": str(tid)})
                         seen_names.add(ft)
                     if len(links) >= 18:
                         break
-            entities = await _resolve_entities(
-                s, account_id, raw_ans, ans.get("mentions") or []
-            )
+            entities = await _resolve_entities(s, account_id, raw_ans, ans.get("mentions") or [])
             if entities:
                 out["entities"] = entities
                 # Keep `links` populated in exact v2 shape so both web and older clients work seamlessly
                 out["links"] = [
                     (
-                        {"kind": "artist", "name": e["name"], "slug": e["slug"], "artist_id": e["artist_id"]}
+                        {
+                            "kind": "artist",
+                            "name": e["name"],
+                            "slug": e["slug"],
+                            "artist_id": e["artist_id"],
+                        }
                         if e["kind"] == "artist"
                         else {"kind": "album", "name": e["name"], "album_id": e["album_id"]}
                         if e["kind"] == "album"
@@ -759,6 +770,95 @@ async def home(
     )
 
 
+async def front(
+    s: AsyncSession,
+    base: str,
+    secret: bytes,
+    account_id: uuid.UUID,
+    *,
+    lang: str,
+    day: dt.date,
+    hour: int,
+    tz: int,
+    sky: str,
+) -> S.AssistantFrontOut:
+    from musix.contexts.assistant import front as F
+    from musix.contexts.library.service import get_tracks
+    from musix.contexts.media.delivery import load_images
+
+    got = await F.build(s, account_id, lang=lang, day=day, hour=hour, tz=tz, sky=sky)
+    ts = await get_tracks(s, account_id, _track_ids(got["cards"]))
+    images = [i for d in got["deals"] for t in d for i in t["images"]]
+    images += (got["greeting"]["request"] or {}).get("images") or []
+    images += [i for c in got["cards"] for i in c.get("images") or []]
+    images += [t.cover_image_id for t in ts]
+    return S.AssistantFrontOut(
+        **got,
+        tracks={str(t.id): t for t in ts},
+        images=await load_images(s, base, secret, images),
+    )
+
+
+_HISTORY = sa.text("""
+SELECT id, request->>'message' AS q, result->>'intent' AS intent, result->>'fast' AS fast, created_at,
+       CASE WHEN request->'hint'->>'kind' = 'ready' THEN request->'hint'->>'name' END AS key,
+       CASE WHEN jsonb_typeof(result->'playlist'->'tracks') = 'array'
+            THEN jsonb_array_length(result->'playlist'->'tracks') ELSE 0 END AS songs,
+       (SELECT array_agg(x->>'track_id') FROM (
+          SELECT x FROM jsonb_path_query(result, '$.playlist.tracks[0 to 11]') AS x) y) AS first,
+       left(result->'answer'->>'answer', 200) AS said
+FROM assistant_turns
+WHERE account_id = :a AND kind = 'assistant' AND status = 'done' AND result->>'intent' IS NOT NULL
+  AND (CAST(:before AS timestamptz) IS NULL OR created_at < :before)
+  AND coalesce(result->'clarify', '[]') IN ('null'::jsonb, '[]'::jsonb)
+ORDER BY created_at DESC LIMIT :n""")
+
+
+async def history(
+    s: AsyncSession,
+    base: str,
+    secret: bytes,
+    account_id: uuid.UUID,
+    before: dt.datetime | None,
+    limit: int,
+) -> S.PastTurnsOut:
+    """Past turns with something to show for them: a list shows three of its covers, an
+    answer its first words. The turn itself opens by `GET /assistant/turns/{id}`."""
+    from musix.contexts.media.delivery import load_images
+
+    rows = (await s.execute(_HISTORY, {"a": account_id, "before": before, "n": limit + 1})).all()
+    wanted = {uuid.UUID(t) for r in rows for t in r.first or [] if t}
+    pictured = await s.execute(
+        sa.select(tracks.c.id, tracks.c.cover_image_id).where(
+            tracks.c.account_id == account_id, tracks.c.id.in_(wanted)
+        )
+    )
+    cover: dict[uuid.UUID, str | None] = {t.id: t.cover_image_id for t in pictured}
+    items = []
+    for r in rows[:limit]:
+        if not r.songs and not r.said:
+            continue
+        seen = dict.fromkeys(c for t in r.first or [] if t and (c := cover.get(uuid.UUID(t))))
+        items.append(
+            S.PastTurn(
+                turn_id=r.id,
+                q=r.q or "",
+                intent=r.intent,
+                fast=r.fast,
+                key=r.key,
+                at=r.created_at,
+                songs=r.songs,
+                covers=[str(c) for c in list(seen)[:3]],
+                said=" ".join(r.said.split()) if r.said and not r.songs else None,
+            )
+        )
+    return S.PastTurnsOut(
+        items=items,
+        more=rows[limit - 1].created_at if len(rows) > limit else None,
+        images=await load_images(s, base, secret, [c for i in items for c in i.covers]),
+    )
+
+
 async def _resolve_entities(
     s: AsyncSession, account_id: uuid.UUID, answer_text: str, raw_mentions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -770,16 +870,20 @@ async def _resolve_entities(
     lower_answer = answer_text.lower()
 
     artist_rows = (
-        await s.execute(
-            sa.text(
-                "SELECT DISTINCT ar.id, ar.name, ar.slug,"
-                " COALESCE(ar.photo_id, ar.image_id, ar.cutout_id) AS image_id"
-                " FROM artists ar JOIN tracks t ON t.primary_artist_id = ar.id"
-                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
-            ),
-            {"a": account_id},
+        (
+            await s.execute(
+                sa.text(
+                    "SELECT DISTINCT ar.id, ar.name, ar.slug,"
+                    " COALESCE(ar.photo_id, ar.image_id, ar.cutout_id) AS image_id"
+                    " FROM artists ar JOIN tracks t ON t.primary_artist_id = ar.id"
+                    " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                ),
+                {"a": account_id},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     by_artist: dict[str, dict[str, Any]] = {}
     for r in artist_rows:
@@ -788,19 +892,23 @@ async def _resolve_entities(
             by_artist[k] = dict(r)
 
     album_rows = (
-        await s.execute(
-            sa.text(
-                "SELECT al.id, al.title, COALESCE(al.original_year, al.year) AS year, al.cover_image_id,"
-                " COALESCE(ar.name, MIN(t.artist_display)) AS artist_name"
-                " FROM albums al"
-                " JOIN tracks t ON t.album_id = al.id"
-                " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
-                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
-                " GROUP BY al.id, al.title, al.original_year, al.year, al.cover_image_id, ar.name"
-            ),
-            {"a": account_id},
+        (
+            await s.execute(
+                sa.text(
+                    "SELECT al.id, al.title, COALESCE(al.original_year, al.year) AS year, al.cover_image_id,"
+                    " COALESCE(ar.name, MIN(t.artist_display)) AS artist_name"
+                    " FROM albums al"
+                    " JOIN tracks t ON t.album_id = al.id"
+                    " LEFT JOIN artists ar ON ar.id = al.album_artist_id"
+                    " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                    " GROUP BY al.id, al.title, al.original_year, al.year, al.cover_image_id, ar.name"
+                ),
+                {"a": account_id},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     by_album: dict[str, list[dict[str, Any]]] = {}
     for r in album_rows:
@@ -809,16 +917,20 @@ async def _resolve_entities(
             by_album.setdefault(k, []).append(dict(r))
 
     track_rows = (
-        await s.execute(
-            sa.text(
-                "SELECT t.id, t.title, COALESCE(t.title_display, t.title) AS title_display,"
-                " t.artist_display, t.cover_image_id"
-                " FROM tracks t"
-                " WHERE t.account_id = :a AND t.deleted_at IS NULL"
-            ),
-            {"a": account_id},
+        (
+            await s.execute(
+                sa.text(
+                    "SELECT t.id, t.title, COALESCE(t.title_display, t.title) AS title_display,"
+                    " t.artist_display, t.cover_image_id"
+                    " FROM tracks t"
+                    " WHERE t.account_id = :a AND t.deleted_at IS NULL"
+                ),
+                {"a": account_id},
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     by_track: dict[str, list[dict[str, Any]]] = {}
     for r in track_rows:
@@ -828,7 +940,9 @@ async def _resolve_entities(
             if k:
                 by_track.setdefault(k, []).append(d)
 
-    def _pick_by_artist(cands: list[dict[str, Any]], artist_hint: str | None, key: str) -> dict[str, Any] | None:
+    def _pick_by_artist(
+        cands: list[dict[str, Any]], artist_hint: str | None, key: str
+    ) -> dict[str, Any] | None:
         if not cands:
             return None
         if artist_hint:

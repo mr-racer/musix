@@ -165,6 +165,9 @@ class Filters:
     # A film or game the request is about, already expanded and confirmed.
     work: Optional[str] = None
     artist: Optional[str] = None
+    # «спокойное как Sade»: an artist to sound LIKE, never one to stay inside. When it is
+    # set, `artist` is not.
+    like: Optional[str] = None
     song: Optional[str] = None
     count: Optional[int] = None
     # What the song's sound profile can check, as ``contexts.sound.query.SoundKey``s:

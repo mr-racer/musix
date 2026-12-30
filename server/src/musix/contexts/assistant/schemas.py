@@ -27,6 +27,7 @@ class TurnHint(Model):
         "lyrics",
         "about_artist",
         "about_song",
+        "ready",
     ]
     artist_slug: str | None = Field(default=None, max_length=200)
     track_id: uuid.UUID | None = None
@@ -52,6 +53,8 @@ class AssistantTurnIn(Model):
     allow_web: bool | None = None
     now_playing_track_id: uuid.UUID | None = None
     hint: TurnHint | None = None
+    # minutes east of UTC on the listener's phone: «вечер» and «июль» are theirs, not the server's
+    tz: int = Field(default=180, ge=-840, le=840)
     limit: int = Field(default=15, ge=1, le=40)
     lang: Literal["ru", "en"] = "ru"
 
@@ -121,4 +124,73 @@ class AssistantHomeOut(Model):
     orbit: list[dict[str, Any]]
     cards: list[dict[str, Any]]
     sky: list[dict[str, Any]]
+    images: dict[str, ImageData]
+
+
+class ReadyRequest(Model):
+    """One tile. A tap sends `name` as the message with `hint: {kind: "ready", name: key}`."""
+
+    key: str
+    name: str
+    line: str
+    icon: Literal["orb", "covers", "artist"]
+    orb: str  # the state of the orb it works in (DotOrbState's name)
+    images: list[str]
+
+
+class FrontGreeting(Model):
+    """`text` + `link` (tappable, opens `request`) + `tail` read as one sentence."""
+
+    title: str
+    text: str
+    link: str | None
+    tail: str
+    request: ReadyRequest | None
+
+
+class FrontYear(Model):
+    name: str
+    year: int
+
+
+class FrontCard(Model):
+    kind: Literal["line", "sample", "years", "song", "artist"]
+    title: str | None = None
+    text: str | None = None
+    line: str | None = None
+    track_id: uuid.UUID | None = None
+    artist_slug: str | None = None
+    images: list[str] = Field(default_factory=list)
+    years: list[FrontYear] = Field(default_factory=list)
+
+
+class AssistantFrontOut(Model):
+    """The assistant's page for this hour, this weather and this listener, without an LLM."""
+
+    greeting: FrontGreeting
+    part: Literal["morning", "day", "evening", "night"]
+    sky: str
+    deals: list[list[ReadyRequest]]
+    cards: list[FrontCard]
+    placeholder: str
+    examples: dict[str, list[str]]
+    tracks: dict[str, TrackOut]
+    images: dict[str, ImageData]
+
+
+class PastTurn(Model):
+    turn_id: uuid.UUID
+    q: str
+    intent: str | None
+    fast: str | None
+    key: str | None  # the ready request it was, to ask for other songs of it
+    at: dt.datetime
+    songs: int
+    covers: list[str]
+    said: str | None
+
+
+class PastTurnsOut(Model):
+    items: list[PastTurn]
+    more: dt.datetime | None  # `before` of the next page
     images: dict[str, ImageData]

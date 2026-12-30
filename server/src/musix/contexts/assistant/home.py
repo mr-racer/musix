@@ -114,23 +114,24 @@ def _mood(hour: int) -> str:
     return "Тихое и ночное"
 
 
-def _lyric_line(rows: list[Any], rnd: random.Random) -> str | None:
+def lyric_line(title: str, text: str) -> str | None:
     """A line people remember: the most repeated one of a song (the hook), 18–60 chars,
     without the title in it (that would answer itself)."""
-    for title, text in rows:
-        counts: dict[str, int] = {}
-        for raw in text.splitlines():
-            line = raw.strip().strip(",.!?;:—-").strip()
-            words = re.findall(r"\w+", line.lower())
-            if not (18 <= len(line) <= 60) or line[:1] in "[(" or fold(title) in fold(line):
-                continue
-            if len(set(words)) < 4:  # «and they say, and they say» is a stutter, not a line
-                continue
-            counts[line] = counts.get(line, 0) + 1
-        best = sorted(counts.items(), key=lambda kv: -kv[1])
-        if best and best[0][1] >= 2:
-            return best[0][0]
-    return None
+    counts: dict[str, int] = {}
+    for raw in text.splitlines():
+        line = raw.strip().strip(",.!?;:—-").strip()
+        words = re.findall(r"\w+", line.lower())
+        if not (18 <= len(line) <= 60) or line[:1] in "[(" or fold(title) in fold(line):
+            continue
+        if len(set(words)) < 4:  # «and they say, and they say» is a stutter, not a line
+            continue
+        counts[line] = counts.get(line, 0) + 1
+    best = max(counts.items(), key=lambda kv: kv[1], default=None)
+    return best[0] if best is not None and best[1] >= 2 else None
+
+
+def _lyric_line(rows: list[Any]) -> str | None:
+    return next((x for title, text in rows if (x := lyric_line(title, text))), None)
 
 
 def _cut(text: str, limit: int) -> str | None:
@@ -238,7 +239,7 @@ async def build(
             }
         )
     orbit.append({"q": _mood(hour), "intent": "audio_search", "hint": {"kind": "mood"}})
-    line = _lyric_line(list((await s.execute(_LYRIC_SOURCES, a)).all()), rnd)
+    line = _lyric_line(list((await s.execute(_LYRIC_SOURCES, a)).all()))
     if line:
         orbit.append(
             {

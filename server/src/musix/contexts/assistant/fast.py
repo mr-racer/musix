@@ -11,7 +11,8 @@ tracks (2026-10-23). These kinds are answered here in 1–3 s:
 - `hits` — the artist's most popular songs by Deezer's chart, those the listener owns;
   their own most played when Deezer is unreachable;
 - `best` — the artist's songs the listener played most;
-- `similar` — sound-alikes of one track: its own CLAP vector, no text prompt.
+- `similar` — sound-alikes of one track: its own CLAP vector, no text prompt;
+- `ready` — a ready request of the assistant's front page (`ready.py`): no model at all.
 
 The kind comes from the page's `hint` (the orbit and the cards know what they ask) or
 from a strict reading of the text; anything unsure goes to the agent as before."""
@@ -235,8 +236,11 @@ async def answer(
     account_id: uuid.UUID,
     req: dict[str, Any],
     sink: Any,
+    ml: Any = None,
 ) -> dict[str, Any] | None:
     """The turn's result in the agent's payload shape, or None to hand it to the agent."""
+    if (req.get("hint") or {}).get("kind") == "ready":
+        return await _ready(sm, q, ml, account_id, req, sink)
     async with sm() as s:
         hint = req.get("hint") or await parse(s, account_id, req.get("message", ""))
         kind = (hint or {}).get("kind")
@@ -290,6 +294,67 @@ async def answer(
             "personal": (personal or {}).get("info"),
         },
         "fast": kind,
+    }
+
+
+_BY_ID = sa.text(f"{_TRACK} AND t.id = ANY(:ids)")
+
+
+async def _ready(
+    sm: SM,
+    q: AsyncQdrantClient,
+    ml: Any,
+    account_id: uuid.UUID,
+    req: dict[str, Any],
+    sink: Any,
+) -> dict[str, Any] | None:
+    """A tile of the front page. Chosen by rules and worded by hand, so it holds neither the
+    GPU nor the listener: the stage lines say what is really being done meanwhile."""
+    import datetime as dt
+
+    from musix.contexts.assistant import front, ready
+
+    key = str((req.get("hint") or {}).get("name") or "")
+    if ready.parse(key) is None:
+        return None
+    tz = int(req.get("tz") or 0)
+    today = (dt.datetime.now(dt.UTC) + dt.timedelta(minutes=tz)).date()
+    prev = [str(t) for t in ((req.get("slots") or {}).get("last_playlist_ids") or [])]
+
+    def say(human: str) -> None:
+        sink.on_status({"stage": "library", "human": human})
+
+    kind = key.split(":")[0]
+    intent = "playlist" if kind in ("month", "repeat", "forgot", "never") else "audio_search"
+    async with sm() as s:
+        words = await front.about(s, account_id, key, today.toordinal())
+        sink.on_status(
+            {"stage": "plan", "intent": intent, "fast": "ready", "human": words["first"]}
+        )
+        got = await ready.collect(
+            s, q, ml, account_id, key, req.get("limit") or LIMIT, tz, prev, say
+        )
+        ids = got[0] if got else []
+        found = {
+            str(r["id"]): dict(r)
+            for r in (
+                await s.execute(_BY_ID, {"a": account_id, "ids": [uuid.UUID(t) for t in ids]})
+            ).mappings()
+        }
+    rows = [found[t] for t in ids if t in found]
+    return {
+        "intent": intent,
+        "human": "",
+        "slots": {"last_intent": intent, "last_playlist_ids": [*prev, *ids][-120:]},
+        "playlist": {
+            # the name on the tile is the title of the list: the page flies it there
+            "title": req.get("message") or words["name"],
+            "steps": [],
+            "tracks": [_track(r, "ready") for r in rows],
+            "blurb": words["about"] if rows else None,
+            "source": "ready",
+        },
+        "fast": "ready",
     }
 
 

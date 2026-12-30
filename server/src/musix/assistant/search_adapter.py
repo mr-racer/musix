@@ -8,6 +8,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+import numpy as np
 import sqlalchemy as sa
 from qdrant_client import AsyncQdrantClient, models
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -143,6 +144,35 @@ class SearchAdapter:
         )
         hits = [(str(p.id), float(p.score)) for p in res.points if str(p.id) != media_file_id]
         return await self._pairs(hits, "audio")
+
+    async def around_artist(self, artist_slug: str, limit: int) -> list[tuple[str, TrackHit]]:
+        """Other artists' tracks closest to the middle of one artist's sound («как Sade»), as
+        ``(media_file_id, hit)``. Empty when the library has nothing of theirs to go by."""
+        async with self.sm() as s:
+            aid = await s.scalar(sa.select(artists.c.id).where(artists.c.slug == artist_slug))
+        if aid is None:
+            return []
+        own = models.FieldCondition(key="artist_ids", match=models.MatchValue(value=str(aid)))
+        mine, _ = await self.q.scroll(
+            TRACKS,
+            scroll_filter=owned_by(self.account, [own]),
+            limit=400,
+            with_vectors=["clap"],
+            with_payload=False,
+        )
+        vs = [np.asarray(p.vector["clap"], np.float32) for p in mine if isinstance(p.vector, dict)]
+        vs = [v / n for v in vs if (n := float(np.linalg.norm(v))) > 0]
+        if not vs:
+            return []
+        others = models.Filter(must=owned_by(self.account, []).must, must_not=[own])
+        res = await self.q.query_points(
+            TRACKS,
+            query=np.mean(vs, axis=0).tolist(),
+            using="clap",
+            limit=limit,
+            query_filter=others,
+        )
+        return await self._pairs([(str(p.id), float(p.score)) for p in res.points], "audio")
 
     async def track_hits(self, media_file_ids: list[str]) -> list[TrackHit]:
         """Tracks the sound profile brought into the pool, as hits like CLAP's own."""

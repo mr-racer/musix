@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from musix.assistant.branches.audio import AudioBranch, _rrf
 from musix.assistant.config import AgentConfig
 from musix.assistant.contracts import Filters, Plan
@@ -471,3 +473,49 @@ async def test_like_track_title_must_be_in_the_message() -> None:
     plan = _like_plan("Moon", [], "спокойное")  # the planner made «Moon» up
     res = await AudioBranch(_agent(svc)).run("что-нибудь спокойное", plan)
     assert [h.track.track_id for h in res.tracks] == ["z"]
+
+
+# ------------------------------------------------- «… как <артист>»
+
+
+@pytest.mark.parametrize(
+    ("message", "artist", "like"),
+    [
+        ("Спокойное как Sade", "Sade", True),
+        ("что-то спокойное, как у Sade", "Sade", True),
+        ("в духе Muse, но с пианино", "Muse", True),
+        ("похожее на The 1975", "The 1975", True),
+        ("something calm like Sade", "Sade", True),
+        ("Спокойные песни Sade", "Sade", False),
+        ("странное что-нибудь у Radiohead со скрипками", "Radiohead", False),
+        ("фиты как у Drake", "Drake", False),  # credits are the web's
+        ("что-то как Sadex", "Sade", False),
+    ],
+)
+def test_an_artist_compared_with_is_not_asked_for(message: str, artist: str, like: bool) -> None:
+    from musix.assistant.planner import compared_artist
+
+    assert (compared_artist(message, Filters(artist=artist)) == artist) is like
+
+
+class LikeArtistService(LikeService):
+    async def around_artist(self, artist_slug: str, limit: int) -> list[tuple[str, TrackHit]]:
+        assert artist_slug == "sade"
+        return [(f"mf-{h.track.track_id}", h) for h in self.near[:limit]]
+
+
+async def test_like_an_artist_ranks_what_was_asked_among_the_others() -> None:
+    near = [_named(t, t.upper()) for t in ("a", "b", "c", "d")]
+    profiles = {
+        "a": _profile("a"),
+        "b": _profile("b", instruments=["piano"]),
+        "c": _profile("c", instruments=["piano"]),
+        "d": _profile("d", instruments=["piano"]),
+    }
+    agent = _agent(LikeArtistService(profiles, near))
+    agent.library_artist_ref = lambda raw: ("Sade", "sade") if raw else (raw, None)
+    plan = _like_plan("", [SQ.SoundKey("piano", word="пианино")], "с пианино")
+    plan.filters.song, plan.filters.like = None, "Sade"
+    res = await AudioBranch(agent).run("как Sade, но с пианино", plan)
+    assert [h.track.track_id for h in res.tracks] == ["b", "c", "d"]
+    assert res.title.startswith("Похожее на Sade")

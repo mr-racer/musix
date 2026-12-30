@@ -49,6 +49,10 @@ class AudioBranch:
             like = await self._run_like_track(message, plan, service)
             if like is not None:
                 return like
+        if (plan.filters.like or plan.filters.song) and hasattr(service, "around_artist"):
+            like = await self._run_like_artist(plan, service)
+            if like is not None:
+                return like
         if plan.filters.sound and hasattr(service, "sound_profiles"):
             return await self._run_with_profile(message, plan, service)
 
@@ -56,7 +60,7 @@ class AudioBranch:
         style = plan.filters.style or message
 
         with self.timings.span("llm.clap_rephrase"):
-            queries = await self._rephrase(style, artist)
+            queries = await self._rephrase(style, artist or plan.filters.like)
         self.sink.put("clap_rephrase", queries=queries)
         logger.info("[audio] %r -> %s", style, queries)
 
@@ -174,9 +178,10 @@ class AudioBranch:
         # genre, «под дождь»).
         rest = _uncovered(style, keys, names=(artist, plan.filters.song, plan.filters.work))
         queries: list = []
-        if rest:
+        # an artist to sound like whom the library does not have: only the model knows them
+        if rest or plan.filters.like:
             with self.timings.span("llm.clap_rephrase"):
-                queries = await self._rephrase(style, artist)
+                queries = await self._rephrase(style, artist or plan.filters.like)
         self.sink.put("clap_rephrase", queries=queries, uncovered=rest)
 
         if artist_slug or name_filter:
@@ -290,7 +295,6 @@ class AudioBranch:
         then read as an ordinary description of sound.
         """
         from musix.contexts.search.normalize import fold
-        from musix.contexts.sound import query as SQ
 
         # the planner's `song` is not checked against the sentence anywhere else
         if not fold(plan.filters.song or "") or fold(plan.filters.song) not in fold(message):
@@ -301,24 +305,56 @@ class AudioBranch:
         if seed is None:
             self.sink.put("like_track", song=plan.filters.song, found=False)
             return None
-        keys = tuple(plan.filters.sound)
-        hard = [k for k in keys if k.hard]
-        want = max(3, min(plan.filters.count or self.cfg.clap_result_count, 40))
-        depth = self.cfg.like_track_pool * (2 if hard else 1)
+        depth = self.cfg.like_track_pool * (2 if any(k.hard for k in plan.filters.sound) else 1)
         with self.timings.span("search.neighbours"):
             pairs = await service.neighbours(seed["media_file_id"], depth)
         mf_of = {id(h): mf for mf, h in pairs}
         near = self._narrow([h for _, h in pairs], era=plan.filters.era, artist=None)
         near = _without_versions(near, seed["title"])
         self.sink.put("like_track", song=seed["title"], artist=seed["artist"], pool=len(near))
+        who = f"«{seed['title']}»"
+        full = f"{who} ({seed['artist']})" if seed.get("artist") else who
+        return await self._among(plan, service, near, mf_of, seed["title"], who, full)
+
+    async def _run_like_artist(self, plan: Plan, service) -> Optional[AudioResult]:
+        """«спокойное как Sade», «в духе Muse, но с пианино»: other artists' songs nearest to
+        the middle of that artist's sound, then the rest of the request inside them, as in
+        `_run_like_track`. None when the library does not have the artist."""
+        from musix.contexts.search.normalize import fold
+
+        name, slug = self._artist(plan.filters.like or plan.filters.song)
+        # the planner also files «похожее на Sade» under `song`: only the exact name counts then
+        if not slug or (not plan.filters.like and fold(name) != fold(plan.filters.song)):
+            return None
+        hard = any(k.hard for k in plan.filters.sound)
+        # an artist is wider than a song: the description needs more of them to choose from
+        depth = self.cfg.like_track_pool * (4 if hard else 2)
+        with self.timings.span("search.neighbours"):
+            pairs = await service.around_artist(slug, depth)
+        mf_of = {id(h): mf for mf, h in pairs}
+        near = self._narrow([h for _, h in pairs], era=plan.filters.era, artist=None)
+        near = _without_versions(near, "")
+        self.sink.put("like_artist", artist=name, pool=len(near))
+        return await self._among(plan, service, near, mf_of, name, name, name)
+
+    async def _among(
+        self, plan: Plan, service, near: list, mf_of: dict, name: str, who: str, full: str
+    ) -> Optional[AudioResult]:
+        """The rest of a «похожее на» request, inside the neighbours: hard keys select, soft
+        keys rank, and what the profile has no column for is a CLAP prompt scored only here."""
+        from musix.contexts.sound import query as SQ
+
         if not near:
             return None
+        keys = tuple(plan.filters.sound)
+        hard = [k for k in keys if k.hard]
+        want = max(3, min(plan.filters.count or self.cfg.clap_result_count, 40))
         by_id = {h.track.track_id: h for h in near}
         rankings = [[h.track.track_id for h in near]]
         weights = [self.cfg.like_track_weight]
 
         # what the profile cannot say, CLAP says — but only about the neighbours
-        style = _without(plan.filters.style or "", seed["title"], [k.word for k in keys])
+        style = _without(plan.filters.style or "", name, [k.word for k in keys])
         queries: list = []
         if style:
             with self.timings.span("llm.clap_rephrase"):
@@ -371,8 +407,8 @@ class AudioBranch:
         first_n = min(want, sum(1 for t in tiers if t == 1))
         added = sum(1 for t in tiers if t == 2)
         return AudioResult(
-            title=_like_title(seed["title"], keys, self.cfg.lang),
-            comment=_like_caption(seed, keys, first_n, added, self.cfg.lang),
+            title=_like_title(who, keys, self.cfg.lang),
+            comment=_like_caption(full, keys, first_n, added, self.cfg.lang),
             tracks=tracks,
             queries=queries,
             tiers=tiers,
@@ -526,19 +562,18 @@ def _without(style: str, title: str, words: list) -> str:
     return " ".join(kept)
 
 
-def _like_title(title: str, keys, lang: str) -> str:
+def _like_title(who: str, keys, lang: str) -> str:
     from musix.contexts.sound import query as SQ
 
     ru = (lang or "").lower().startswith("ru")
-    head = f"Похожее на «{title}»" if ru else f"Like «{title}»"
+    head = f"Похожее на {who}" if ru else f"Like {who}"
     return f"{head} — {SQ.phrase(keys, lang)}"[:80] if keys else head[:80]
 
 
-def _like_caption(seed: dict, keys, first: int, added: int, lang: str) -> str:
+def _like_caption(what: str, keys, first: int, added: int, lang: str) -> str:
     from musix.contexts.sound import query as SQ
 
     ru = (lang or "").lower().startswith("ru")
-    what = f"«{seed['title']}» ({seed['artist']})" if seed.get("artist") else f"«{seed['title']}»"
     hard = [k for k in keys if k.hard]
     if ru:
         asked = f": {SQ.phrase(keys, lang)}" if keys else ""
