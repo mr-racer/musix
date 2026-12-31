@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.channels.Channel
 
 /**
  * A frame loop that sleeps at rest (the home orb's membrane, r3: «в покое тихо»): [wake] starts
@@ -20,10 +21,11 @@ class ParkingLoop internal constructor() {
     /** Bumped on every frame the loop runs: read it where the moving thing is drawn. */
     var frame by mutableIntStateOf(0)
         internal set
-    internal var wakes by mutableIntStateOf(0)
+    /** One call kept for the loop: however many come while it runs, it only looks once more before it sleeps. */
+    internal val calls = Channel<Unit>(Channel.CONFLATED)
 
-    /** A finger, a kick, a new target: run until still. */
-    fun wake() { wakes++ }
+    /** A finger, a kick, a new target: run until still. A running loop goes on as it was; it is never started over. */
+    fun wake() { calls.trySend(Unit) }
 }
 
 /**
@@ -34,17 +36,18 @@ class ParkingLoop internal constructor() {
 fun rememberParkingLoop(step: (dt: Float) -> Boolean): ParkingLoop {
     val loop = remember { ParkingLoop() }
     val current by rememberUpdatedState(step)
-    LaunchedEffect(loop.wakes) {
-        if (loop.wakes == 0) return@LaunchedEffect
-        var last = 0L
-        while (true) {
-            val moving = withFrameNanos { t ->
-                val dt = if (last == 0L) 1f / 60f else (t - last) / 1e9f
-                last = t
-                current(dt)
+    LaunchedEffect(loop) {
+        for (call in loop.calls) {
+            var last = 0L
+            while (true) {
+                val moving = withFrameNanos { t ->
+                    val dt = if (last == 0L) 1f / 60f else (t - last) / 1e9f
+                    last = t
+                    // in the frame itself: what is resumed after it may come too late to be drawn, or not at all
+                    current(dt).also { loop.frame++ }
+                }
+                if (!moving) break
             }
-            loop.frame++
-            if (!moving) break
         }
     }
     return loop
