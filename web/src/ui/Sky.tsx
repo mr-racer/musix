@@ -1,18 +1,15 @@
 import { useEffect, useRef } from "react";
 import { image } from "../lib/images";
-import { useTheme } from "../lib/theme";
 import { usePlayer } from "../player/engine";
 import css from "./Sky.module.css";
+import { Weather as Falling } from "./Weather";
 
 /** The home's living sky (design/code/screens/home.md): v1's top half «мягко амбиент
  *  делала», here drawn on a canvas a tenth of the screen's size and stretched, so the
  *  light is soft by nature and the frame costs almost nothing. Three spots of sky in real
  *  colours for the hour and the weather, the sun or the moon, and two quieter spots in the
  *  taste's colours, which take the playing cover's colours while music plays: the room is
- *  lit by what sounds. Rain and snow fall on a second canvas in front of the page and know
- *  the edges of what stands on it (`data-sky-edge`): a drop breaks on the headline, the
- *  search field, the albums' plate and the island; a flake stays where it fell on the
- *  field, the plate or the island, and the snow there grows as a height field. */
+ *  lit by what sounds. Rain and snow are `ui/Weather.tsx`. */
 
 export type Weather = "clear" | "cloudy" | "rain" | "snow";
 type Tod = "morning" | "day" | "evening" | "night";
@@ -81,47 +78,16 @@ const tone = (c: RGB, sat: number, lum: number): RGB => {
   return c.map((v) => Math.round((g + (v - g) * sat) * lum)) as RGB;
 };
 
-/* ── the precipitation's surfaces ─────────────────────────────────────────── */
-type Kind = "text" | "find" | "plate" | "island";
-type Edge = { kind: Kind; l: number; t: number; r: number; w: number };
-type Cap = { kind: Kind; x0: number; n: number; cells: Float32Array; max: number };
-const CW = 5; // the snow's cell, px
-const LANDS: Record<Exclude<Kind, "text">, { rad: number; max: number }> = { find: { rad: 24, max: 7 }, plate: { rad: 20, max: 11 }, island: { rad: 16, max: 9 } };
-
-function findEdges(): Edge[] {
-  const out: Edge[] = [];
-  for (const el of document.querySelectorAll<HTMLElement>("[data-sky-edge]")) {
-    const kind = el.dataset.skyEdge as Kind;
-    if (!el.offsetWidth) continue;
-    if (kind === "text") {
-      const rg = document.createRange();
-      rg.selectNodeContents(el);
-      for (const r of rg.getClientRects()) if (r.width > 20) out.push({ kind, l: r.left, t: r.top, r: r.right, w: r.width });
-    } else {
-      const r = el.getBoundingClientRect();
-      out.push({ kind, l: r.left, t: r.top, r: r.right, w: r.width });
-    }
-  }
-  return out;
-}
-
 export function Sky({ weather, taste, precip = true, sun }: { weather: Weather; taste: string[]; precip?: boolean; sun?: Sun }) {
-  const light = useTheme() === "light";
   const sky = useRef<HTMLCanvasElement>(null);
-  const wx = useRef<HTMLCanvasElement>(null);
-  const state = useRef({ weather, taste, precip, sun, light });
-  state.current = { weather, taste, precip, sun, light };
+  const state = useRef({ weather, taste, sun });
+  state.current = { weather, taste, sun };
 
   useEffect(() => {
-    const cv = sky.current, wc = wx.current;
-    const ax = cv?.getContext("2d"), wcx = wc?.getContext("2d");
-    if (!cv || !wc || !ax || !wcx) return;
+    const cv = sky.current, ax = cv?.getContext("2d");
+    if (!cv || !ax) return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-    let raf = 0, last = 0, t0 = 0, tint = 0, edgeAt = 0;
-    let edges: Edge[] = [];
-    const caps: Partial<Record<Kind, Cap>> = {};
-    let falls: { x: number; y: number; v: number; s: number }[] = [];
-    let splash: { x: number; y: number; vx: number; vy: number; life: number }[] = [];
+    let raf = 0, last = 0, t0 = 0, tint = 0;
     const FALL: RGB[] = [[224, 112, 58], [201, 194, 135], [86, 100, 179], [184, 90, 138]];
 
     const spot = (s: { x: number; y: number; fx: number; fy: number; ph: number }, at: number) => [
@@ -167,125 +133,11 @@ export function Sky({ weather, taste, precip = true, sun }: { weather: Weather; 
       ax.globalCompositeOperation = "source-over";
     };
 
-    const snowAt = (e: Edge, x: number) => {
-      const c = caps[e.kind];
-      if (!c) return 0;
-      const i = Math.floor((x - c.x0) / CW);
-      return i >= 0 && i < c.n ? c.cells[i]! : 0;
-    };
-    const weatherFrame = (dt: number, now: number) => {
-      const W = window.innerWidth, H = window.innerHeight;
-      const light = state.current.light;
-      // «Снег и дождь» off (the settings): the sky keeps the weather's colour, nothing falls
-      const snowing = state.current.precip && state.current.weather === "snow", raining = state.current.precip && state.current.weather === "rain";
-      const lying = Object.values(caps).some((c) => c.cells.some((v) => v > 0.05));
-      if (!(snowing || raining || falls.length || splash.length || lying)) { if (wc.width) wc.width = 0; return; }
-      if (wc.width !== W || wc.height !== H) { wc.width = W; wc.height = H; }
-      if (now - edgeAt > 400) {
-        edgeAt = now;
-        edges = findEdges();
-        for (const e of edges) {
-          if (e.kind === "text") continue;
-          const L = LANDS[e.kind], x0 = e.l + L.rad, n = Math.max(1, Math.floor((e.w - 2 * L.rad) / CW));
-          const c = caps[e.kind];
-          if (!c || c.n !== n || Math.abs(c.x0 - x0) > 1) caps[e.kind] = { kind: e.kind, x0, n, cells: new Float32Array(n), max: L.max };
-        }
-      }
-      wcx.clearRect(0, 0, W, H);
-      const n = raining ? 110 : snowing ? 80 : 0;
-      while (falls.length < n) falls.push({ x: Math.random() * W, y: -Math.random() * H, v: 0.5 + Math.random(), s: Math.random() });
-      if (!raining && !snowing) falls = [];
-      const hit = (d: { x: number; y: number }, ny: number) => {
-        for (const e of edges) {
-          if (d.x < e.l || d.x > e.r) continue;
-          const top = e.t - (e.kind === "text" ? 0 : snowAt(e, d.x));
-          if (d.y < top && ny >= top) return { e, top };
-        }
-        return null;
-      };
-      if (raining) {
-        wcx.strokeStyle = light ? "rgba(72,99,143,.55)" : "rgba(205,220,245,.55)"; wcx.lineWidth = 1; wcx.beginPath();
-        for (const d of falls) {
-          const l = 9 + d.v * 13, ny = d.y + dt * (0.5 + d.v * 0.55), h = hit(d, ny);
-          if (h) {
-            for (let k = 0; k < 4; k++) splash.push({ x: d.x, y: h.top - 1, vx: (Math.random() - 0.5) * 0.6, vy: -(0.3 + Math.random() * 0.5), life: 0 });
-            d.y = -20 - Math.random() * 60; d.x = Math.random() * W;
-            continue;
-          }
-          wcx.moveTo(d.x, d.y); wcx.lineTo(d.x - l * 0.16, d.y + l);
-          d.y = ny; d.x -= dt * 0.05;
-          if (d.y > H) { d.y = -20; d.x = Math.random() * W; }
-        }
-        wcx.stroke();
-      } else if (snowing) {
-        wcx.fillStyle = light ? "rgba(114,132,161,.85)" : "rgba(255,255,255,.85)";
-        for (const d of falls) {
-          const r = 1 + d.s * 1.7, ny = d.y + dt * (0.028 + d.v * 0.035), h = hit(d, ny);
-          if (h && h.e.kind !== "text") {
-            const c = caps[h.e.kind];
-            if (c) {
-              const i = Math.floor((d.x - c.x0) / CW);
-              const add = (j: number, v: number) => { if (j >= 0 && j < c.n) c.cells[j] = Math.min(c.max, c.cells[j]! + v); };
-              add(i, 1.1); add(i - 1, 0.5); add(i + 1, 0.5); add(i - 2, 0.18); add(i + 2, 0.18);
-            }
-            d.y = -10 - Math.random() * 40; d.x = Math.random() * W;
-            continue;
-          }
-          wcx.globalAlpha = 0.35 + d.s * 0.5; wcx.beginPath(); wcx.arc(d.x, d.y, r, 0, Math.PI * 2); wcx.fill();
-          d.y = ny; d.x += Math.sin((d.y + d.s * 300) / 60) * 0.35;
-          if (d.y > H) { d.y = -6; d.x = Math.random() * W; }
-        }
-        wcx.globalAlpha = 1;
-      }
-      if (splash.length) {
-        wcx.fillStyle = light ? "rgba(72,99,143,.8)" : "rgba(215,228,250,.8)";
-        for (const q of splash) {
-          q.life += dt; q.vy += dt * 0.0025; q.x += q.vx * dt; q.y += q.vy * dt;
-          wcx.globalAlpha = Math.max(0, 1 - q.life / 520); wcx.beginPath(); wcx.arc(q.x, q.y, 1.5, 0, Math.PI * 2); wcx.fill();
-        }
-        wcx.globalAlpha = 1;
-        splash = splash.filter((q) => q.life < 520);
-      }
-      // the snow lying where it fell: the height field, smoothed, thinning out towards the
-      // ends of the surface, drawn three times (wider and fainter under), so no edge is hard
-      for (const c of Object.values(caps)) {
-        const e = edges.find((e) => e.kind === c.kind);
-        if (!e) continue;
-        if (!snowing) for (let i = 0; i < c.n; i++) c.cells[i] = Math.max(0, c.cells[i]! - dt * 0.0012);
-        if (!c.cells.some((v) => v > 0.05)) continue;
-        const taper = (i: number) => { const k = Math.min(i + 0.5, c.n - 0.5 - i) / 5; return k >= 1 ? 1 : k <= 0 ? 0 : k * k * (3 - 2 * k); };
-        const hAt = (i: number) => ((c.cells[Math.max(0, i - 1)]! + 2 * c.cells[i]! + c.cells[Math.min(c.n - 1, i + 1)]!) / 4) * taper(i);
-        // the band: its top is the snow's profile, its bottom sinks 3 px into the surface only
-        // where snow lies (a bare cell is a point), so nothing shows where nothing fell
-        const band = (grow: number, alpha: number, color = "248,250,255") => {
-          wcx.beginPath();
-          const top = (i: number) => { const h = hAt(i); return e.t - h - grow * Math.min(1, h); };
-          const bottom = (i: number) => e.t + 3 * Math.min(1, hAt(i));
-          wcx.moveTo(c.x0, e.t);
-          for (let i = 0; i < c.n; i++) {
-            const x = c.x0 + i * CW + CW / 2;
-            if (i === 0) wcx.lineTo(x, top(i));
-            else wcx.quadraticCurveTo(c.x0 + i * CW, (top(i - 1) + top(i)) / 2, x, top(i));
-          }
-          wcx.lineTo(c.x0 + c.n * CW, e.t);
-          for (let i = c.n - 1; i >= 0; i--) wcx.lineTo(c.x0 + i * CW + CW / 2, bottom(i));
-          wcx.closePath();
-          wcx.fillStyle = `rgba(${color},${alpha})`; wcx.fill();
-        };
-        // White settled snow keeps its material; the existing soft underlayers give it a
-        // cool edge on pale glass. Theme switches preserve every flake and accumulated cell.
-        band(1.6, 0.28, light ? "72,99,143" : "248,250,255");
-        band(0.6, 0.4, light ? "174,190,214" : "248,250,255");
-        band(0, 0.86);
-      }
-    };
-
     const frame = (now: number) => {
       raf = 0;
       const dt = last ? Math.min(50, now - last) : 16;
       last = now;
       skyFrame(dt);
-      weatherFrame(dt, now);
       raf = requestAnimationFrame(frame);
     };
     if (reduce) { skyFrame(16); return; } // one still frame
@@ -300,7 +152,8 @@ export function Sky({ weather, taste, precip = true, sun }: { weather: Weather; 
         <div className={css.grain} />
         <div className={css.shade} />
       </div>
-      <canvas ref={wx} className={css.weather} aria-hidden />
+      {/* «Снег и дождь» off (the settings): the sky keeps the weather's colour, nothing falls */}
+      <Falling kind={precip && (weather === "rain" || weather === "snow") ? weather : "none"} />
     </>
   );
 }

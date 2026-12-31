@@ -32,13 +32,19 @@ Gone from v1's home: the taste anchors (their stack is a component now, `compone
   rain, snow from `/home.weather` for the listener's city: chosen at the first run or in
   the settings; no choice uses the instance's `MUSIX_WEATHER_LATLON`), the
   sun or the moon, and two quieter spots in the taste's colours (muted at night: no acid
-  colours) which take the playing cover's colours while music plays. Rain and snow fall on
-  a second canvas in front of the page and know the edges marked `data-sky-edge`: the
-  headline's lines (rain only), the search field, the albums' plate and the island. A drop
-  breaks into four droplets; a flake stays where it fell and the snow there grows as a
-  height field in 5-px cells (a little spills onto the neighbours), thinning out towards
-  the ends of a surface, with a feathered edge, and the band's underside follows the
-  height too, so a bare surface shows nothing; it melts when the snow stops.
+  colours) which take the playing cover's colours while music plays. Rain and snow
+  (`ui/Weather.tsx`, the engine `ui/weatherEngine.ts`; approved 2026-12-31, the physics of
+  `design/reference/android-assistant`) fall on a canvas **between the sky and the page, never
+  over words**, and thin out softly near them. They land on the surfaces marked
+  `data-sky-edge`: the search field, the albums' plate, the island; the orb (`data-sky-warm`)
+  is warm, flakes go round it. Snow lies as a height field in 1-px cells no steeper than the
+  angle of repose, packs faster the deeper it is (7–11 px), slides off the round ends, melts
+  when the snow stops; what is in the air comes down first, nothing vanishes in sight. The
+  pointer or a finger sweeps it: it flies on with that speed and may land again. A drop breaks
+  into a crown, the rest gathers in beads that run to the ends and drip. What lies is drawn on
+  a canvas inside its surface. In the light theme falling flakes are cool blue-white with no
+  outline, lying snow is white. Reduced motion: one still picture. A slow computer
+  (`ui/weatherPace.ts`): fewer pixels, then half the flakes, each step kept only if it helped.
   `localStorage.mx-sky = clear|cloudy|rain|snow` shows any weather.
 - **The orb** (`ui/Orb.tsx`): v1's `.fy-hybrid` kept: four drops of the taste's colours
   drift under a glass cap, a blurred ring turns, a halo leaves it under the pointer, the

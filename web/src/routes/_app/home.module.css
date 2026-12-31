@@ -88,7 +88,7 @@
 
 /* the bottom: albums in a plate, the week at the right */
 .bottom { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: clamp(28px, 4cqw, 80px); max-width: 1640px; width: 100%; justify-self: center; }
-.plate { min-width: 0; padding: 16px 20px 16px 22px; border-radius: 20px; background: var(--mx-plate); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
+.plate { position: relative; min-width: 0; padding: 16px 20px 16px 22px; border-radius: 20px; background: var(--mx-plate); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06); }
 .plateHead { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
 .plateSay { flex: 1; min-width: 0; font: normal 400 13px/1.2 var(--mx-font-sans); color: var(--mx-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: say 0.24s var(--mx-ease-standard); }
 @keyframes say { from { opacity: 0; transform: translateY(4px); } }

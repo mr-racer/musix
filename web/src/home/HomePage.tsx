@@ -194,7 +194,7 @@ function Phrase({ text, home }: { text: string; home: Schemas["HomeOut"] }) {
     return m;
   }, [home]);
   return (
-    <h1 className={css.phrase} data-sky-edge="text">
+    <h1 className={css.phrase}>
       {text.split(NAME).map((part, i) => {
         const id = i % 2 ? ids.get(part.toLowerCase()) : undefined;
         return id ? <Link key={i} to="/artist/$id" params={{ id }} className={css.name}>{part}</Link> : <span key={i}>{part}</span>;

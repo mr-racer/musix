@@ -80,7 +80,7 @@ export function Orb({ playing, busy = false, pace = 1, size = 112, colors, onCli
 
   const vars = Object.fromEntries(colors.slice(0, 4).map((c, i) => [`--c${i}`, c]));
   return (
-    <button ref={root} type="button" className={css.orb + (playing ? " " + css.live : "")} style={{ ...vars, ["--orb" as string]: `${size}px` }}
+    <button ref={root} type="button" data-sky-warm className={css.orb + (playing ? " " + css.live : "")} style={{ ...vars, ["--orb" as string]: `${size}px` }}
       aria-label={label} aria-pressed={playing} aria-busy={busy} disabled={busy}
       onPointerMove={move}
       onPointerEnter={() => { hot.current = true; flow(); }}
