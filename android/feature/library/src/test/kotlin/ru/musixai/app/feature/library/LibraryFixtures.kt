@@ -46,7 +46,7 @@ internal object LibraryFixtures {
     val TODAY: LocalDate = LocalDate.of(2026, 12, 26)
     private fun at(day: LocalDate, h: Int, m: Int) = day.atTime(h, m).toInstant(ZoneOffset.UTC).toEpochMilli()
     private fun sitting(day: LocalDate, h: Int, m: Int, min: Int, source: String?, vararg ids: Int) =
-        Sitting(at(day, h, m), at(day, h, m) + min * 60_000L, source, ids.map(::track))
+        Sitting(at(day, h, m), at(day, h, m) + min * 60_000L, source, ids.map(::track), List(ids.size) { at(day, h, m) + it * (min * 60_000L / ids.size) })
 
     val HISTORY = HistoryPage(
         days = listOf(

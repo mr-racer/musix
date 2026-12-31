@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -49,7 +50,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -71,7 +71,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.BoxWithConstraints
-import coil3.compose.AsyncImage
+import ru.musixai.app.core.designsystem.content.Cover
+import androidx.compose.ui.graphics.compositeOver
+import ru.musixai.app.core.designsystem.content.Skel
+import ru.musixai.app.core.designsystem.content.SteadyImage
+import ru.musixai.app.core.designsystem.motion.Swap
+import ru.musixai.app.core.model.Image as CoverImage
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixFontFamilies
@@ -96,6 +109,20 @@ import ru.musixai.app.core.player.QueueMode
 /* ================= the title block ================= */
 
 internal val SCALE = mapOf("tech" to "Техничность", "space" to "Простор", "odd" to "Необычность")
+/** One size for the three names of the scales: 12 sp, or the largest at which the longest stands whole in
+ *  [room] (the owner, 2026-12-31: «Необычность» was cut; a large system font takes the room first). */
+@Composable
+internal fun scaleNameSize(room: Dp): TextUnit {
+    val measurer = rememberTextMeasurer(4)
+    val density = LocalDensity.current
+    val style = MusixTheme.text.caption.copy(fontSize = 12.sp)
+    return remember(room, density, style) {
+        val wide = SCALE.values.maxOf { measurer.measure(it, style, softWrap = false, density = density).size.width }
+        val fits = with(density) { room.toPx() } / wide
+        if (fits >= 1f) 12.sp else (kotlin.math.floor(12f * fits * 4f - 0.5f) / 4f).coerceAtLeast(7f).sp
+    }
+}
+
 private val MEAN = mapOf("tech" to "сколько труда в звуке: слои, обработка, игра.", "space" to "насколько звук вокруг тебя, а не в одной точке.", "odd" to "насколько песня звучит непривычно.")
 private val FACET = mapOf("layers" to "много слоёв", "sound_work" to "много обработки", "playing" to "непростая игра", "development" to "музыка развивается", "width" to "широкая стереосцена",
     "spread" to "инструменты разведены по сторонам", "echo" to "много эха", "sounds" to "непривычные звуки", "mix_extremes" to "резкое сведение", "form" to "необычное построение", "style" to "экспериментальный стиль")
@@ -247,14 +274,15 @@ private fun fit(m: TextMeasurer, text: String, lines: Int, w: Int, style: TextSt
 /* ================= «Далее»: the queue's edge above the actions ================= */
 
 @Composable
-internal fun Tray(p: PlayerState, onOpen: () -> Unit, modifier: Modifier) {
+internal fun Tray(p: PlayerState, images: Map<String, CoverImage>, onOpen: () -> Unit, modifier: Modifier) {
     val c = MusixTheme.colors
     val haptics = LocalMusixHaptics.current
     val up = (1..3).mapNotNull { p.queue.getOrNull(p.index + it) }
     val left = (p.queue.size - p.index - 1).coerceAtLeast(0)
     var held by remember { mutableStateOf(false) }
     val press by animateFloatAsState(if (held) 1f else 0f, springKcm(420f, 30f), label = "tray")
-    val ring = MusixTheme.colors.bg
+    // nothing after this song yet, but the next ones are being chosen: their places stand already
+    val coming = p.refilling && up.size < 3
     Box(
         // at least 46 dp: a large system font grows it instead of spilling onto the buttons
         modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(top = 4.dp).heightIn(min = 46.dp).pointerInput(Unit) {
@@ -279,25 +307,74 @@ internal fun Tray(p: PlayerState, onOpen: () -> Unit, modifier: Modifier) {
     ) {
         Row(Modifier.fillMaxWidth().align(Alignment.Center).graphicsLayer { val k = 1f - 0.015f * press; scaleX = k; scaleY = k }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // the next three, one under the other
-            Box(Modifier.width(if (up.isEmpty()) 0.dp else (36 + (up.size - 1) * (11 + (4 * press).toInt())).dp).height(36.dp)) {
-                up.asReversed().forEachIndexed { ri, e ->
-                    val i = up.size - 1 - ri
-                    val s = when (i) { 0 -> 1f + 0.04f * press; 1 -> 0.92f; else -> 0.84f }
-                    AsyncImage(e.artUri, null, Modifier.offset(x = (i * (11 + 4 * press)).dp, y = if (i == 0) (-3 * press).dp else 0.dp).size(36.dp)
-                        .graphicsLayer { scaleX = s; scaleY = s }
-                        .dropShadow(RoundedCornerShape(9.dp), Shadow(radius = 12.dp, color = Color.Black.copy(alpha = if (MusixTheme.isDark) 0.35f else 0.2f), offset = DpOffset(0.dp, 6.dp)))
-                        .background(ring, RoundedCornerShape(11.dp)).padding(2.dp).clip(RoundedCornerShape(9.dp)), contentScale = ContentScale.Crop)
+            val slots = if (coming) 3 else up.size
+            val wide by animateFloatAsState(if (slots == 0) 0f else 36f + (slots - 1) * 11f, springKcm(320f, 30f), label = "tray_wide")
+            Box(Modifier.width((wide + (slots - 1).coerceAtLeast(0) * 4 * press).dp).height(36.dp)) {
+                val veil by animateFloatAsState(if (coming) 1f else 0f, tween(if (coming) 260 else 1), label = "tray_wait")
+                if (coming && veil > 0f) for (i in 2 downTo up.size) TrayCard({ i.toFloat() }, { veil }, { press }) { CoverPlace() }
+                // from the song that plays to the third after it: one that starts leaves to the left, the rest step up
+                for (off in 3 downTo 0) {
+                    val e = p.queue.getOrNull(p.index + off) ?: continue
+                    key(e.trackId) {
+                        val place = off - 1f
+                        val at = remember { Animatable(place) }
+                        LaunchedEffect(place) { at.animateTo(place, springKcm(300f, 30f)) }
+                        TrayCard({ at.value }, { 1f }, { press }) { SongArt(images[e.trackId], e.artUri, e.title, e.artist, 32.dp, 9.dp) }
+                    }
                 }
             }
             Column(Modifier.weight(1f)) {
                 Text("Далее", style = MusixTheme.text.caption.copy(fontSize = 12.sp, color = c.textSubtle))
-                Text(up.firstOrNull()?.let { "${it.title} · ${it.artist}" } ?: "Дальше — похожее, по Автоплейлисту", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text))
+                val first = up.firstOrNull()
+                val line = with(LocalDensity.current) { 15.sp.toDp() * 1.4f }
+                Swap(when { first != null -> "${first.title} · ${first.artist}"; coming -> ""; else -> "Дальше — похожее, по Автоплейлисту" }, Modifier.fillMaxWidth()) { words ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = line), contentAlignment = Alignment.CenterStart) {
+                        if (words.isEmpty()) Skel(Modifier.semantics { contentDescription = "Песни подбираются" }.size(168.dp, 13.dp), 6.dp)
+                        else Text(words, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text))
+                    }
+                }
             }
             if (left > 0) Text("$left", style = MusixTheme.text.number.copy(fontSize = 12.sp, color = c.textSubtle))
             Icon(MusixIcons.ChevronDown, null, Modifier.offset(x = (-4).dp).size(18.dp).graphicsLayer { rotationZ = 180f }, tint = c.textSubtle)
         }
     }
+}
+
+/**
+ * A cover of the stack at its place [at]: 0 the next song, 1 and 2 behind it. Past the ends it is on its way
+ * out: at −1 the song has begun and its cover is gone to the left, at 3 it has not come up yet.
+ */
+@Composable
+private fun TrayCard(at: () -> Float, alpha: () -> Float, press: () -> Float, face: @Composable () -> Unit) {
+    val ring = MusixTheme.colors.bg
+    val shade = if (MusixTheme.isDark) 0.35f else 0.2f
+    val visible by remember { derivedStateOf { at() > -0.98f && at() < 2.98f } }
+    if (!visible) return
+    Box(
+        Modifier.zIndex(-at().roundToInt().toFloat()).graphicsLayer {
+            val x = at()
+            val back = x.coerceAtLeast(0f)
+            translationX = ((if (x < 0f) x * 16f else x * (11f + 4f * press())) * density)
+            translationY = -3f * density * press() * (1f - back).coerceAtLeast(0f)
+            val s = 1f - 0.08f * back + 0.04f * press() * (1f - back).coerceAtLeast(0f)
+            scaleX = s; scaleY = s
+            this.alpha = alpha() * (if (x < 0f) 1f + x else (3f - x)).coerceIn(0f, 1f)
+        }.size(36.dp)
+            .dropShadow(RoundedCornerShape(9.dp), Shadow(radius = 12.dp, color = Color.Black.copy(alpha = shade), offset = DpOffset(0.dp, 6.dp)))
+            .background(ring, RoundedCornerShape(11.dp)).padding(2.dp).clip(RoundedCornerShape(9.dp)),
+    ) { face() }
+}
+
+/** The place of a cover nobody has chosen yet: opaque, no colour of its own, a light passing over it. */
+@Composable
+internal fun CoverPlace() = Box(Modifier.fillMaxSize().background(MusixTheme.colors.surface2.compositeOver(MusixTheme.colors.bg))) { Skel(Modifier.fillMaxSize(), 0.dp) }
+
+/** A song's cover in the player's lists: the phone's own picture of it when there is one (its blurhash waits
+ *  for it), else the bare address the queue carries. */
+@Composable
+internal fun SongArt(image: CoverImage?, art: String?, title: String, artist: String, size: Dp, radius: Dp) {
+    if (image == null && art != null) SteadyImage(art, Modifier.size(size).clip(RoundedCornerShape(radius)))
+    else Cover(image, title, artist, size = size, radius = radius, shadow = false, develop = true)
 }
 
 /* ================= огонёк, вода, вперемешку, в плейлист — and «Спросить» ================= */

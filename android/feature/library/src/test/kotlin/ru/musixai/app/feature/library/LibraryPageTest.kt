@@ -29,6 +29,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 import ru.musixai.app.core.data.AlbumSort
 import ru.musixai.app.core.designsystem.MusixTheme
 
@@ -90,6 +92,36 @@ class LibraryPageTest {
         compose.onNodeWithContentDescription("Развернуть полку", substring = true).performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Под дождь за окном, начни с Ribs").assertIsDisplayed()
+    }
+
+    /** The covers come in opaque: none shows through another. */
+    @Test fun theShelfComesIn() {
+        compose.mainClock.autoAdvance = false
+        val f = FakeLibrary()
+        compose.setContent {
+            MusixTheme(false) {
+                Box(Modifier.size(412.dp, 860.dp)) { LibraryScreen(f.ui, f, onAlbum = {}, onArtist = {}, onPlaylist = {}, onHistory = {}, onShelfAlbum = { _, _ -> }, stats = {}) }
+            }
+        }
+        repeat(5) { compose.mainClock.advanceTimeBy(90); shot("shelf-in-$it") }
+    }
+
+    /** The same covers fold and unfold; another shelf being gathered veils them at once, its words are places. */
+    @Test fun theShelfUnfoldsAndGathersInPlace() {
+        compose.mainClock.autoAdvance = false
+        val f = FakeLibrary(folded = true)
+        compose.setContent {
+            MusixTheme(true) {
+                Box(Modifier.size(412.dp, 860.dp)) { LibraryScreen(f.ui, f, onAlbum = {}, onArtist = {}, onPlaylist = {}, onHistory = {}, onShelfAlbum = { _, _ -> }, stats = {}) }
+            }
+        }
+        compose.mainClock.advanceTimeBy(1_500)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(2))   // the page was entered a while ago
+        f.unfoldShelf(); compose.waitForIdle()
+        repeat(4) { compose.mainClock.advanceTimeBy(110); shot("shelf-unfold-$it") }
+        compose.mainClock.advanceTimeBy(1_500); shot("shelf-unfold-end")
+        f.shelf.value = f.shelf.value.copy(turning = true); compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(500); shot("shelf-gathering")
     }
 
     /** The heading stops under the title; a group chosen in it has its first row right under it. */

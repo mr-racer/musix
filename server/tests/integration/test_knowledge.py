@@ -332,3 +332,34 @@ async def test_player_fact_keeps_provenance_on_backend_and_edits_only_the_select
     assert knowledge["vibe"] == displayed
     assert "sourceFactId" not in knowledge
     assert "quality" not in knowledge
+
+
+async def test_a_producer_comes_with_their_other_songs_here(
+    sm, client: TestClient, listener
+) -> None:  # type: ignore[no-untyped-def]
+    from musix.contexts.knowledge.models import song_relations
+    from musix.contexts.library.models import songs, tracks
+
+    tok, _, (a, b, _) = listener
+    async with sm() as s:
+        song = {}
+        for t in (a, b):  # the fixture files share one song
+            song[t] = await s.scalar(
+                sa.insert(songs)
+                .values(slug=f"maker-{uuid.uuid4()}", title="S")
+                .returning(songs.c.id)
+            )
+            await s.execute(sa.update(tracks).where(tracks.c.id == t).values(song_id=song[t]))
+        for t, name in [(a, "Rich Costey"), (a, "Nobody Else"), (b, "rich costey")]:
+            await s.execute(
+                sa.insert(song_relations).values(
+                    song_id=song[t], kind="producer", target_text=name, source="test"
+                )
+            )
+        await s.commit()
+    got = client.get(f"/api/v2/player/context/{a}", headers=bearer(tok)).json()
+    assert [(m["name"], m["songs"], m["trackIds"]) for m in got["makers"]] == [
+        ("Rich Costey", 1, [str(b)]),
+        ("Nobody Else", 0, []),
+    ]
+    assert list(got["tracks"]) == [str(b)]

@@ -1,6 +1,7 @@
 package ru.musixai.app.core.designsystem.content
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -30,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.decode.DataSource
+import kotlinx.coroutines.delay
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.motion.WordArrive
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
@@ -70,6 +73,30 @@ fun ProgressiveImage(
         if (sharp != null && sharp != light) FadeLayer(sharp, contentScale, alignment, colorFilter, stand)
     }
 }
+
+/**
+ * «Без пустого кадра»: a picture that changes in one place (the mini-player's cover, a song's art). The last
+ * one stands until the next is decoded, and the next fades in over it; one already in memory is there at
+ * once. When the next is slow to come, its own [hash] or [tint] takes the place meanwhile, with the light of
+ * a picture on its way: never a hole, and never the old picture for long.
+ */
+@Composable
+fun SteadyImage(model: Any?, modifier: Modifier = Modifier, hash: String? = null, tint: Color? = null, contentScale: ContentScale = ContentScale.Crop) {
+    val ground = if (MusixTheme.isDark) Color(0xFF1D1D24) else Color(0xFFE7E6EE)
+    var stands by remember { mutableStateOf<Any?>(null) }
+    var slow by remember { mutableStateOf(false) }
+    LaunchedEffect(model) { slow = false; delay(SLOW_MS); slow = true }
+    Box(modifier.background(ground)) {
+        val under = stands
+        if (under != null && under != model) key(under) { FadeLayer(under, contentScale, Alignment.Center, null) {} }
+        val wait by animateFloatAsState(if (stands == model) 0f else if (under == null || slow) 1f else 0f, tween(if (under == null) 0 else FADE_MS), label = "steady_wait")
+        if (wait > 0.004f && stands != model) Box(Modifier.fillMaxSize().graphicsLayer { alpha = wait }.background(ground)) { Placeholder(hash, tint, null) }
+        if (model != null) key(model) { FadeLayer(model, contentScale, Alignment.Center, null) { stands = model } }
+    }
+}
+
+/** A picture not here by then is not coming at once. */
+private const val SLOW_MS = 220L
 
 /** How long a decoded picture takes to come in (the web's `.cover img.fresh`). */
 private const val FADE_MS = 280

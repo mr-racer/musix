@@ -15,13 +15,14 @@ import java.util.Locale
 /** How many songs of a sitting are shown before it is opened; one more is not worth a tap. */
 internal const val SITTING_SHOWN = 5
 
-/** A song of a sitting: how many times it was played in it. */
-internal data class HeardSong(val track: Track, val times: Int)
+/** A song of a sitting: how many times it was played in it and when it began the last time. */
+internal data class HeardSong(val track: Track, val times: Int, val at: Long? = null)
 
 /** The songs of a sitting, the last played first; a repeat counts, it does not take a row of its own. */
 internal fun Sitting.songs(): List<HeardSong> {
     val times = tracks.groupingBy { it.id }.eachCount()
-    return tracks.asReversed().distinctBy { it.id }.map { HeardSong(it, times.getValue(it.id)) }
+    val last = tracks.withIndex().associate { (i, t) -> t.id to at.getOrNull(i) }
+    return tracks.asReversed().distinctBy { it.id }.map { HeardSong(it, times.getValue(it.id), last[it.id]) }
 }
 
 /** The songs in the order they first sounded: what «ещё раз» plays. */
@@ -84,9 +85,14 @@ internal fun listenedRu(min: Int): String = when {
     else -> "${min / 60} ч ${min % 60} мин"
 }
 
+internal fun clock(at: Long, zone: ZoneId): String = Instant.ofEpochMilli(at).atZone(zone).format(TIME)
+
+/** Under the title: who, and how many times when it was not once. */
+internal fun HeardSong.sub(): String = if (times > 1) "${track.artist} · ×$times" else track.artist
+
 internal fun Sitting.time(zone: ZoneId): String {
-    val a = Instant.ofEpochMilli(from).atZone(zone).format(TIME)
-    val b = Instant.ofEpochMilli(to).atZone(zone).format(TIME)
+    val a = clock(from, zone)
+    val b = clock(to, zone)
     return if (a == b) a else "$a – $b"
 }
 

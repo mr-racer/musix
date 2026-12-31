@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.ContentScale
@@ -152,8 +153,9 @@ private fun DevelopingCoverImage(
         return
     }
 
-    if (!settled) {
-        DevelopingPlaceholder(image = image, title = title, artist = artist, size = size, loading = state !is AsyncImagePainter.State.Success)
+    // a cover seen before may have left the memory: it too waits under its placeholder, never see-through
+    if (!settled || state !is AsyncImagePainter.State.Success) {
+        CoverWait(image = image, title = title, artist = artist, size = size, moving = state !is AsyncImagePainter.State.Success)
     }
 
     val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -184,29 +186,36 @@ private fun DevelopingCoverImage(
     )
 }
 
+/**
+ * «Обложка в пути»: what stands in a cover's place until it comes, and over it while another is being
+ * fetched. Opaque (a stack's covers must not show through each other): the palette's tint, the blurhash,
+ * and while it is [moving] a soft light passing over it. Nothing runs when it is not.
+ */
 @Composable
-private fun DevelopingPlaceholder(
-    image: CoverImage,
+fun CoverWait(
+    image: CoverImage?,
     title: String,
     artist: String,
     size: Dp?,
-    loading: Boolean,
+    moving: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     val dark = MusixTheme.isDark
     val reduced = rememberReducedMotion()
-    val tint = remember(image.palette, dark) {
-        val hex = image.palette?.muted?.takeIf { it.isNotBlank() } ?: image.palette?.dominant
+    val tint = remember(image?.palette, dark) {
+        val hex = image?.palette?.muted?.takeIf { it.isNotBlank() } ?: image?.palette?.dominant
         hex?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() }
     }
-    val base = tint?.copy(alpha = if (dark) 0.62f else 0.42f) ?: if (dark) Color(0xFF1D1D24) else Color(0xFFE7E6EE)
+    val ground = if (dark) Color(0xFF1D1D24) else Color(0xFFE7E6EE)
+    val base = tint?.copy(alpha = if (dark) 0.62f else 0.42f)?.compositeOver(ground) ?: ground
     val glow = if (dark) Color(0x1EFFFFFF) else Color(0x75FFFFFF)
-    val sweep = if (!reduced && loading) {
+    val sweep = if (!reduced && moving) {
         val inf = rememberInfiniteTransition(label = "covph")
         inf.animateFloat(-1f, 2f, infiniteRepeatable(tween(1500, easing = LinearEasing), RepeatMode.Restart), label = "sw")
     } else null
 
     Box(
-        Modifier
+        modifier
             .fillMaxSize()
             .background(base)
             .drawWithContent {
@@ -225,7 +234,7 @@ private fun DevelopingPlaceholder(
                 )
             },
     ) {
-        val hash = image.blurhash
+        val hash = image?.blurhash
         if (hash != null) {
             Blurhash(hash)
         } else if (tint == null) {

@@ -1,11 +1,13 @@
 package ru.musixai.app.core.data
 
 import android.util.LruCache
+import app.musix.api.models.PlayerContextOut
 import app.musix.api.models.RelationOut
 import ru.musixai.app.core.model.Fact
 import ru.musixai.app.core.model.LyricLine
 import ru.musixai.app.core.model.PlayerContext
-import ru.musixai.app.core.model.Relation
+import ru.musixai.app.core.model.Maker
+import ru.musixai.app.core.model.NearSong
 import ru.musixai.app.core.network.MusixApi
 import ru.musixai.app.core.network.getBytes
 import java.util.UUID
@@ -31,9 +33,12 @@ class PlayerRepository @Inject constructor(private val api: MusixApi) {
             synced = parseLrc(out.lyrics?.syncedLrc),
             songFacts = k?.songFacts.orEmpty().map { Fact(it.text, it.labels, it.confirmed) },
             artistFacts = k?.artistFacts.orEmpty().map { Fact(it.text, it.labels, it.confirmed) },
-            producers = k?.producers.orEmpty().map { it.model() },
-            samples = k?.samples.orEmpty().map { it.model() },
-            sampledBy = k?.sampledBy.orEmpty().map { it.model() },
+            // a server without the makers still names the producers
+            makers = out.makers?.map { m ->
+                Maker(m.name, m.artistId?.toString(), m.imageId?.let { out.images[it]?.model() }, m.trackIds.mapNotNull { out.near(it) })
+            } ?: k?.producers.orEmpty().map { Maker(it.text, it.artistId?.toString(), null, emptyList()) },
+            samples = k?.samples.orEmpty().map { it.song(out) },
+            sampledBy = k?.sampledBy.orEmpty().map { it.song(out) },
             vibe = k?.vibe,
             codec = codec,
             lossless = codec in LOSSLESS,
@@ -58,7 +63,13 @@ class PlayerRepository @Inject constructor(private val api: MusixApi) {
         return raw
     }
 
-    private fun RelationOut.model() = Relation(text, kind, trackId?.toString(), artistId?.toString())
+    private fun PlayerContextOut.near(id: UUID): NearSong? = tracks?.get(id.toString())?.model()?.let { t ->
+        NearSong(t.id, t.title, t.artist, t.coverImageId?.let { images[it]?.model() })
+    }
+
+    /** «Artist — Title» of a song that is not here. */
+    private fun RelationOut.song(out: PlayerContextOut): NearSong = trackId?.let { out.near(it) }
+        ?: NearSong(trackId?.toString(), text.substringAfter(" — "), text.substringBefore(" — ", ""), null)
 
     companion object {
         private val LOSSLESS = setOf("flac", "alac", "wav", "aiff", "ape", "wavpack")

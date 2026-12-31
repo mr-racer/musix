@@ -137,6 +137,7 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
     val pos = vm.position.collectAsStateWithLifecycle()   // read by the clock only, never here
     val clock = rememberClock({ pos.value }, p.isPlaying, scrubbing)
     val hint = rememberHint()
+    val arts by vm.arts.collectAsStateWithLifecycle()
     WarmSoftCovers(listOfNotNull(p.queue.getOrNull(p.index - 1)?.artUri, p.artUri, p.queue.getOrNull(p.index + 1)?.artUri))
 
     val foldDrag = remember(fold) {
@@ -206,6 +207,7 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
                     Stage(
                         StageInput(p.queue, p.index, p.isPlaying, side, blocked, loading = p.buffering && !p.isPlaying), turn, geo.cover, light,
                         art = { vm.stageArt(it.trackId) },
+                        image = { arts[it.trackId] },
                         folding = e,
                         foldScale = { fold.scale() },
                         onToggle = toggle,
@@ -242,14 +244,14 @@ internal fun PlayerScreen(ui: PlayerUi, vm: PlayerViewModel, fold: PlayerFold, o
                 SongLine(clock,(p.durationMs.takeIf { it > 0 } ?: ctx?.track?.durationMs ?: 0L) / 1000.0, sound?.sections.orEmpty(), sound?.let { lineMoments(it.moments) }.orEmpty(),
                     p.isPlaying, accent, lit, onScrub = { scrubbing = it }, onSeek = { s -> vm.seek((s * 1000).toLong()) }, modifier = Modifier.padding(horizontal = 24.dp))
             }
-            Tray(p, onOpen = { sheet = PlayerSheet.Queue }, modifier = away)
+            Tray(p, arts, onOpen = { sheet = PlayerSheet.Queue }, modifier = away)
             Actions(ui, vm, accent, bursts, side, onAsk = { askFor = AskFor(); sheet = PlayerSheet.Ask }, onAdd = { r -> addAnchor = r; adding = true }, added = added != null, modifier = away)
         }
         }
     }
 
-    AboutSheet(sheet == PlayerSheet.About, ui, accent, onClose = { sheet = null }, onArtist = onArtist, onAsk = { q -> askFor = AskFor(ask = q); sheet = PlayerSheet.Ask })
-    QueueSheet(sheet == PlayerSheet.Queue, ui, vm, accent, onClose = { sheet = null })
+    AboutSheet(sheet == PlayerSheet.About, ui, accent, onClose = { sheet = null }, onArtist = onArtist, onPlay = { vm.playNear(it); sheet = null })
+    QueueSheet(sheet == PlayerSheet.Queue, ui, arts, vm, accent, onClose = { sheet = null })
     AskSheet(sheet == PlayerSheet.Ask, ui, vm, askFor, accent, onClose = { sheet = null })
     val playlists by vm.allPlaylists.collectAsStateWithLifecycle(emptyList())
     AddMenu(adding, addAnchor, playlists, p.artUri, accent = accent, onPick = { pl, name ->

@@ -44,6 +44,8 @@ class LibraryWordsTest {
         assertEquals(9, songs.size)
         assertEquals("t11", songs.first().track.id)
         assertEquals(2, songs.single { it.track.id == "t4" }.times)
+        assertEquals("the last time it began", s.at[7], songs.single { it.track.id == "t4" }.at)
+        assertEquals("a page saved before the times", null, s.copy(at = emptyList()).songs().first().at)
         assertEquals("t3", s.playOrder().first())
         val closed = historyLines(LibraryFixtures.HISTORY.days, emptySet())
         assertEquals(4, closed.filterIsInstance<HistoryLine.More>().single().rest.size)

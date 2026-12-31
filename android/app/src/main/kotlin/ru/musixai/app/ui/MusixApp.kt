@@ -58,6 +58,7 @@ import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -152,6 +153,7 @@ class AppViewModel @Inject constructor(
     val assistantTurns: AssistantTurns,
     private val prefetch: ru.musixai.app.feature.player.PlayerPrefetch,
     private val shelves: ru.musixai.app.core.data.ShelfRepository,
+    private val shelfCovers: ru.musixai.app.feature.library.ShelfWarmup,
     private val home: ru.musixai.app.core.data.HomeRepository,
     private val assistant: ru.musixai.app.feature.assistant.AssistantWarmup,
 ) : ViewModel() {
@@ -168,6 +170,7 @@ class AppViewModel @Inject constructor(
         viewModelScope.launch { auth.signedIn.collect { if (it) { runCatching { updates.check() }; prefetch.start(viewModelScope) } } }
         viewModelScope.launch { auth.signedIn.collect { if (it) runCatching { home.prime() } } }
         shelves.follow(viewModelScope)
+        viewModelScope.launch { auth.signedIn.collectLatest { if (it) shelfCovers.follow() } }
     }
 
     /** While the app is in front: the assistant's page is at hand before its tab is opened. */

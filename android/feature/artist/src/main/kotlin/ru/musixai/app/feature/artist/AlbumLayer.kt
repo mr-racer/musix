@@ -882,7 +882,7 @@ private fun Leaf(
             if (others.isNotEmpty()) {
                 Text("Ещё у ${a.artist.orEmpty()}", Modifier.padding(top = 30.dp, bottom = 6.dp),
                     style = MusixTheme.text.title.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em, color = c.text))
-                CoverStack(others.map { StackItem(it.image?.url(256), it.clean, it.year?.toString()) }, onPick = { i, r -> onSwap(others[i].id, r) },
+                CoverStack(others.map { StackItem(it.image?.url(256), it.clean, it.year?.toString(), it.image) }, onPick = { i, r -> onSwap(others[i].id, r) },
                     size = if (w > 400.dp) 96.dp else 84.dp)
                 Text("Веди пальцем по стопке и отпусти на нужной", Modifier.padding(top = 8.dp), style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, color = c.textSubtle))
             }

@@ -26,6 +26,7 @@ def test_skips_are_not_listed_and_make_no_sitting() -> None:
     got = H.sittings([ls(DAY, 0.1, True), ls(DAY + MIN), ls(DAY + 90 * MIN, 0.1, True)])
     assert len(got) == 1
     assert len(got[0].tracks) == 1
+    assert [x.at for x in got[0].heard] == [DAY + MIN]
 
 
 def test_the_source_is_where_most_songs_came_from() -> None:

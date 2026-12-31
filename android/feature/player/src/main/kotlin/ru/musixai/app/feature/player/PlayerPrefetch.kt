@@ -25,6 +25,7 @@ import javax.inject.Singleton
  * - `/tracks/{id}/sound` (song sections — intro, verse, chorus, bridge, outro — plus moments and instruments);
  * - `/tracks/{id}/sound/stage` for the current and immediate neighbour tracks when available;
  * - the scrubber envelope.
+ * The light covers of the next ten songs are fetched too, for the queue.
  *
  * Each track warms in its own deduplicated coroutine on [scope] rather than `collectLatest`, so swiping to
  * the next song never cancels an in-flight prefetch for that very song.
@@ -47,6 +48,12 @@ class PlayerPrefetch @Inject constructor(
     fun start(scope: CoroutineScope) {
         if (started) return
         started = true
+        // the queue's own covers: the rows and the stack of «Далее» have them before they are looked at
+        scope.launch {
+            player.state.map { s -> s.queue.drop((s.index + 1).coerceAtLeast(0)).take(LIGHT_AHEAD).mapNotNull { it.artUri } }.distinctUntilChanged().collect { urls ->
+                for (u in urls) SingletonImageLoader.get(ctx).enqueue(ImageRequest.Builder(ctx).data(u).build())
+            }
+        }
         scope.launch {
             player.state
                 .map { s ->
@@ -106,5 +113,7 @@ class PlayerPrefetch @Inject constructor(
     companion object {
         /** The variant the cover stage asks for (a phone-wide square). */
         const val STAGE_PX = 1024
+        /** How many songs ahead have their light (256 px) covers fetched: a screen of the queue. */
+        const val LIGHT_AHEAD = 10
     }
 }

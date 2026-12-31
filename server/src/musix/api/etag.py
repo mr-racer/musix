@@ -56,8 +56,9 @@ async def versioned_tag(
 # collection map, the quiz images (2026-10-01); 5: image refs carry the backdrop URL `bg`
 # (2026-10-04); 6: the album page's plays and credits (2026-10-10); 7: /stats.extra,
 # /library/summary's album_last, clusters, countries, day pick; 8: /home weather.sunrise/sunset.
-# 9: /home dayAlbum (2026-11-14); 10: the track sound says whether it has a field
-REV = 10
+# 9: /home dayAlbum (2026-11-14); 10: the track sound says whether it has a field;
+# 11: /history playedAt, a song's samples without twins, its makers (2026-12-31)
+REV = 11
 
 
 def make(*parts: object) -> str:

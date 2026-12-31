@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,7 +42,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil3.compose.AsyncImage
+import ru.musixai.app.core.model.Image as CoverImage
+import ru.musixai.app.core.designsystem.hexColor
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.control.PlayPauseGlyph
@@ -107,6 +109,8 @@ internal fun Stage(
     onFaceTap: () -> Unit = {},
     /** The sharp variant of a page's cover (its media art is the light 256 px one). */
     art: (QueueEntry) -> String? = { null },
+    /** The song's picture as the phone knows it: its blurhash stands until a cover comes. */
+    image: (QueueEntry) -> CoverImage? = { null },
     /** 0 open … 1 folded into the bar: a paused page clears up on the way. */
     folding: () -> Float = { 0f },
     /** The fold's scale of the stage: the corners keep their size on screen while it shrinks. */
@@ -243,10 +247,11 @@ internal fun Stage(
                 val i = turn.shown + slot
                 val entry = if (slot == -1 && turn.away != null && way > 0) input.queue.getOrNull(turn.away!!) else input.queue.getOrNull(i)
                 val still = !input.playing && !input.loading && !input.blocked
-                CoverCard(entry, slot, turn, z = zOf(slot, way), art = entry?.let(art), folding = folding, foldScale = foldScale,
+                // by the song, not by the place: the next page that becomes this one is the same page, its cover already drawn
+                key(entry?.trackId ?: slot) { CoverCard(entry, slot, turn, z = zOf(slot, way), art = entry?.let(art), image = entry?.let(image), folding = folding, foldScale = foldScale,
                     paused = slot == 0 && still && input.side == Side.Cover,
                     loading = slot == 0 && input.loading && !input.blocked && input.side == Side.Cover,
-                    soft = slot == 0 && (input.side == Side.Sound || still))
+                    soft = slot == 0 && (input.side == Side.Sound || still)) }
             }
             if (soundOn > 0.01f) Box(Modifier.align(Alignment.Center).requiredSize(faceWidth, size).zIndex(4f).clip(CardShape).graphicsLayer { alpha = soundOn; val k = 0.96f + 0.04f * soundOn; scaleX = k; scaleY = k }) { soundFace() }
         }
@@ -283,7 +288,7 @@ internal interface FoldDrag {
 }
 
 @Composable
-private fun CoverCard(entry: QueueEntry?, slot: Int, turn: PageTurn, z: Float, art: String?, folding: () -> Float, foldScale: () -> Float = { 1f }, paused: Boolean, loading: Boolean, soft: Boolean) {
+private fun CoverCard(entry: QueueEntry?, slot: Int, turn: PageTurn, z: Float, art: String?, image: CoverImage?, folding: () -> Float, foldScale: () -> Float = { 1f }, paused: Boolean, loading: Boolean, soft: Boolean) {
     if (entry == null) return
     val density = LocalDensity.current
     val dark = MusixTheme.isDark
@@ -315,7 +320,7 @@ private fun CoverCard(entry: QueueEntry?, slot: Int, turn: PageTurn, z: Float, a
         // the picture the button's glass reads: the light art at once, the sharp one over it when it is decoded
         Box(Modifier.fillMaxSize().then(if (slot == 0) Modifier.glassSource(glass) else Modifier)) {
             // 256 px at once, the stage's 1024 over it once decoded
-            ProgressiveImage(entry.artUri, art, Modifier.fillMaxSize())
+            ProgressiveImage(entry.artUri, art, Modifier.fillMaxSize(), hash = image?.blurhash, tint = hexColor(image?.palette?.muted))
             // a paused page clears up while it flies into the bar, so the bar's sharp cover takes over the same picture
             if (softA > 0.01f) Image(rememberSoftCover(entry.artUri, DIM_PAUSED), null, Modifier.fillMaxSize().graphicsLayer { alpha = softA * (1f - folding() * 1.25f).coerceIn(0f, 1f) }, contentScale = ContentScale.Crop)
         }

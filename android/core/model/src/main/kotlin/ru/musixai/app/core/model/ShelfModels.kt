@@ -52,7 +52,11 @@ data class Shelf(
 )
 
 /** One listening: from the first song to half an hour of quiet. [tracks] as played, repeats included. */
-data class Sitting(val from: Long, val to: Long, val source: String?, val tracks: List<Track>)
+data class Sitting(
+    val from: Long, val to: Long, val source: String?, val tracks: List<Track>,
+    /** When each of [tracks] began; empty from a server or a saved page that does not say. */
+    val at: List<Long> = emptyList(),
+)
 
 data class HistoryDay(val day: LocalDate, val listenedMin: Int, val sittings: List<Sitting>)
 

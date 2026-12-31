@@ -108,7 +108,13 @@ data class LyricLine(val atMs: Long, val text: String)
 
 data class Fact(val text: String, val labels: List<String>, val confirmed: Boolean)
 
-data class Relation(val text: String, val kind: String, val trackId: String?, val artistId: String?)
+/** A song near the current one («О песне»): one of its producer's others, a sample, a song that took it.
+ *  [trackId] = null: not in the library. */
+data class NearSong(val trackId: String?, val title: String, val artist: String, val image: Image?)
+
+/** A producer of the song. [artistId] = an artist of this library; [songs] = their others
+ *  here (the server sends a dozen at most), the most telling first. */
+data class Maker(val name: String, val artistId: String?, val image: Image?, val songs: List<NearSong>)
 
 /** What the player shows about the current track (`GET /player/context`). */
 data class PlayerContext(
@@ -118,9 +124,9 @@ data class PlayerContext(
     val synced: List<LyricLine>,
     val songFacts: List<Fact>,
     val artistFacts: List<Fact>,
-    val producers: List<Relation>,
-    val samples: List<Relation>,
-    val sampledBy: List<Relation>,
+    val makers: List<Maker>,
+    val samples: List<NearSong>,
+    val sampledBy: List<NearSong>,
     val vibe: String?,
     val codec: String?,
     val lossless: Boolean,

@@ -53,9 +53,13 @@ class Sitting:
         return max(x.at + dt.timedelta(milliseconds=x.played_ms) for x in self.listens)
 
     @property
-    def tracks(self) -> list[uuid.UUID]:
+    def heard(self) -> list[Listen]:
         """In the order played, repeats included."""
-        return [x.track_id for x in self.listens if not x.skipped]
+        return [x for x in self.listens if not x.skipped]
+
+    @property
+    def tracks(self) -> list[uuid.UUID]:
+        return [x.track_id for x in self.heard]
 
     @property
     def source(self) -> str | None:
@@ -127,7 +131,8 @@ async def page(c: Ctx, tz: int, before: dt.date | None, days: int) -> S.HistoryO
                 started_at=s.start,
                 ended_at=s.end,
                 source=s.source,  # type: ignore[arg-type]
-                track_ids=[t for t in s.tracks if t in have],
+                track_ids=[x.track_id for x in s.heard if x.track_id in have],
+                played_at=[x.at for x in s.heard if x.track_id in have],
             )
             for s in ss
         ]

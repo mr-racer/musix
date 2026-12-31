@@ -196,6 +196,21 @@ class PlayerViewModel @Inject constructor(
             chatPicks = if (l.chatFor == id) l.chatPicks else emptyList())
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUi())
 
+    /** The pictures of the queue's songs from the phone's own mirror: their blurhash and colours stand in for
+     *  covers still on their way. A song met once keeps its picture; no network is asked. */
+    val arts: StateFlow<Map<String, Image>> = channelFlow {
+        val got = HashMap<String, Image>()
+        player.state.map { s -> s.queue.map { it.trackId } }.distinctUntilChanged().collect { ids ->
+            val want = ids.filter { it !in got }.distinct()
+            if (want.isNotEmpty()) {
+                val tracks = runCatching { library.tracks(want) }.getOrDefault(emptyList())
+                val images = runCatching { library.images(tracks.mapNotNull { it.coverImageId }) }.getOrDefault(emptyMap())
+                for (t in tracks) t.coverImageId?.let(images::get)?.let { got[t.id] = it }
+                send(got.toMap())
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     /** The stage's sharp cover (the 1024 px variant the prefetcher warms); the media item's art is 256 px. */
     fun stageArt(trackId: String): String? = repo.cached(trackId)?.image?.url(PlayerPrefetch.STAGE_PX)
 
@@ -300,6 +315,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playRecommended(trackId: String) = player.playTracks(listOf(trackId), 0, context = "assistant")
+    /** A song from «О песне»: a producer's other one, a sample. */
+    fun playNear(trackId: String) = player.playTracks(listOf(trackId), 0)
     fun queueNext(trackId: String) = player.playNext(trackId)
 
     /** «+»: the current track into a playlist (offline-first, through the outbox). */

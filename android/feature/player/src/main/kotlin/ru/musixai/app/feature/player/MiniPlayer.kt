@@ -67,7 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
+import ru.musixai.app.core.designsystem.content.SteadyImage
 import kotlinx.coroutines.delay
 import ru.musixai.app.core.designsystem.gesture.HapticCue
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
@@ -214,8 +214,8 @@ internal fun MiniPlayerBar(
             })
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             // covers that start playing land here (CoverFlight)
-            AsyncImage(
-                p.artUri, null,
+            SteadyImage(
+                p.artUri,
                 // where the folding cover lands: measured at rest (the player away, the bar in place, the page
                 // at full size) and outside its own pop — the stage then lands exactly on it. A press scales the
                 // whole bar to 0.98 about its middle, and a tap that opens the player is measured pressed: the
@@ -236,7 +236,7 @@ internal fun MiniPlayerBar(
                     val take = if (fold?.seamless != false) (if (e >= 0.999f) 1f else 0f) else ((e - 0.84f) / 0.12f).coerceIn(0f, 1f)
                     alpha = k.coerceIn(0f, 1f) * take
                 }.size(CoverSize).coverFlightTarget(if (aim) LocalCoverFlight.current else null).testTag(MiniCoverTag)
-                    .shadow(6.dp, CoverShape).clip(CoverShape).background(c.surface2),
+                    .shadow(6.dp, CoverShape).clip(CoverShape),
                 // cut like the stage's page: a cover that is not quite square lands as the same picture
                 contentScale = ContentScale.Crop,
             )
@@ -384,8 +384,8 @@ private fun MiniPlayerNestedCard(
                 .padding(start = MonolithCorePadStart, end = MonolithCorePadEnd),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AsyncImage(
-                p.artUri, null,
+            SteadyImage(
+                p.artUri,
                 Modifier.onGloballyPositioned {
                     if (fold == null || fold.p.value < 0.999f) return@onGloballyPositioned
                     val r = it.boundsInRoot()
@@ -399,7 +399,7 @@ private fun MiniPlayerNestedCard(
                     val take = if (fold?.seamless != false) (if (e >= 0.999f) 1f else 0f) else ((e - 0.84f) / 0.12f).coerceIn(0f, 1f)
                     alpha = k.coerceIn(0f, 1f) * take
                 }.size(CoverSize).coverFlightTarget(if (aim) LocalCoverFlight.current else null).testTag(MiniCoverTag)
-                    .shadow(6.dp, CoverShape).clip(CoverShape).background(c.surface2),
+                    .shadow(6.dp, CoverShape).clip(CoverShape),
                 contentScale = ContentScale.Crop,
             )
             Column(

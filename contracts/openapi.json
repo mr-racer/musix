@@ -3231,6 +3231,14 @@
             "title": "Endedat",
             "type": "string"
           },
+          "playedAt": {
+            "items": {
+              "format": "date-time",
+              "type": "string"
+            },
+            "title": "Playedat",
+            "type": "array"
+          },
           "source": {
             "anyOf": [
               {
@@ -4441,6 +4449,59 @@
         "title": "LyricsOut",
         "type": "object"
       },
+      "MakerOut": {
+        "description": "A producer of the song, with their other songs in the listener's library.",
+        "properties": {
+          "artistId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artistid"
+          },
+          "imageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageid"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "songs": {
+            "title": "Songs",
+            "type": "integer"
+          },
+          "trackIds": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trackids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "artistId",
+          "imageId",
+          "songs",
+          "trackIds"
+        ],
+        "title": "MakerOut",
+        "type": "object"
+      },
       "ManifestIn": {
         "properties": {
           "network": {
@@ -5236,11 +5297,25 @@
               }
             ]
           },
+          "makers": {
+            "items": {
+              "$ref": "#/components/schemas/MakerOut"
+            },
+            "title": "Makers",
+            "type": "array"
+          },
           "stats": {
             "$ref": "#/components/schemas/TrackStats"
           },
           "track": {
             "$ref": "#/components/schemas/TrackOut"
+          },
+          "tracks": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TrackOut"
+            },
+            "title": "Tracks",
+            "type": "object"
           }
         },
         "required": [

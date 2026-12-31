@@ -70,17 +70,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import ru.musixai.app.core.designsystem.content.Skel
+import ru.musixai.app.core.model.Image as CoverImage
+import ru.musixai.app.core.player.QueueEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixFontFamilies
@@ -122,28 +121,26 @@ private fun SheetHead(title: String, aside: String? = null, onClose: () -> Unit)
     }
 }
 
-/* ================= «О песне»: a strip of facts, then the credits as on a film ================= */
+/* ================= «О песне»: a strip of facts, then who made the song and what it is made of ================= */
 
 private val CAT = mapOf("creation" to "Создание", "record" to "Запись", "sample" to "Семплы", "sound" to "Звук", "trouble" to "Споры", "video" to "Клип")
 
 private data class FactLine(val text: String, val group: String, val cat: String)
 
 @Composable
-internal fun AboutSheet(open: Boolean, ui: PlayerUi, accent: Color, onClose: () -> Unit, onArtist: (String) -> Unit, onAsk: (String) -> Unit) {
+internal fun AboutSheet(open: Boolean, ui: PlayerUi, accent: Color, onClose: () -> Unit, onArtist: (String) -> Unit, onPlay: (String) -> Unit) {
     Sheet(open, onClose, glass = GlassTone.Deep, scrim = 0.36f) {
         SheetHead("О песне", onClose = onClose)
-        About(ui, accent, onArtist, onAsk)
+        About(ui, accent, onArtist, onPlay)
     }
 }
 
 @Composable
-private fun ColumnScope.About(ui: PlayerUi, accent: Color, onArtist: (String) -> Unit, onAsk: (String) -> Unit) {
+private fun ColumnScope.About(ui: PlayerUi, accent: Color, onArtist: (String) -> Unit, onPlay: (String) -> Unit) {
     val c = MusixTheme.colors
     val dark = MusixTheme.isDark
     val haptics = LocalMusixHaptics.current
-    val toasts = LocalToasts.current
     val ctx = ui.context
-    val title = ui.player.title ?: ctx?.track?.title.orEmpty()
     val artist = ctx?.track?.artist ?: ui.player.artist.orEmpty()
     val facts = remember(ctx) {
         (ctx?.songFacts.orEmpty().map { FactLine(it.text, "Песня", CAT[it.labels.firstOrNull()] ?: "Факт") } +
@@ -202,41 +199,8 @@ private fun ColumnScope.About(ui: PlayerUi, accent: Color, onArtist: (String) ->
                 }
             }
         }
-        Row(Modifier.padding(top = 18.dp).pressable(role = Press.Chip) { onAsk("Что значит название «$title»?") }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(MusixIcons.Sparkles, null, Modifier.size(16.dp), tint = c.text)
-            Text("Что значит название «$title»?", style = MusixTheme.text.label.copy(fontSize = 14.sp, color = c.text))
-        }
-        // the credits round one axis, as end titles stand
-        val rows = buildList<Pair<String, @Composable () -> Unit>> {
-            val prod = ctx?.producers.orEmpty().take(4)
-            if (prod.isNotEmpty()) add("Продюсеры" to {
-                prod.forEach { r ->
-                    Text(r.text, Modifier.pressable(role = Press.Chip) { r.artistId?.let(onArtist) ?: toasts?.show("Продюсер: ${r.text}") },
-                        style = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text, textDecoration = TextDecoration.Underline))
-                }
-            })
-            ctx?.track?.genre?.let { g -> add("Жанр" to { Text(g, style = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text)) }) }
-            ctx?.track?.year?.let { y -> add("Год" to { Text("$y", style = MusixTheme.text.number.copy(fontFamily = MusixFontFamilies.Mono, fontSize = 14.sp, color = c.text)) }) }
-            val smp = ctx?.samples.orEmpty()
-            if (smp.isNotEmpty()) add("Семплирует" to {
-                smp.take(4).forEach { r ->
-                    Column(Modifier.pressable(role = Press.Chip) { if (r.trackId == null) toasts?.show("Этой песни нет в фонотеке") }) {
-                        Text(r.text, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = c.text))
-                        if (r.trackId == null) Text("нет в фонотеке", style = MusixTheme.text.caption.copy(fontSize = 12.sp, color = c.textMuted))
-                    }
-                }
-            })
-            val by = ctx?.sampledBy.orEmpty()
-            if (by.isNotEmpty()) add("Его семплируют" to { by.take(3).forEach { Text(it.text, style = MusixTheme.text.body.copy(fontSize = 15.sp, color = c.text)) } })
-        }
-        Column(Modifier.padding(top = 26.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            rows.forEach { (k, v) ->
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text(k.uppercase(), Modifier.weight(0.4f).padding(top = 3.dp), textAlign = TextAlign.End, style = MusixTheme.text.cap.copy(fontSize = 11.sp, color = c.textMuted))
-                    Column(Modifier.weight(0.6f), verticalArrangement = Arrangement.spacedBy(5.dp)) { v() }
-                }
-            }
-        }
+        // who made it, what it is made of: nothing is known, and the sheet ends with the facts
+        ctx?.let { Credits(it, onArtist, onPlay, Modifier.padding(top = 24.dp)) }
     }
 }
 
@@ -248,17 +212,17 @@ private fun minutes(ms: Long): String {
 }
 
 @Composable
-internal fun QueueSheet(open: Boolean, ui: PlayerUi, vm: PlayerViewModel, accent: Color, onClose: () -> Unit) {
+internal fun QueueSheet(open: Boolean, ui: PlayerUi, images: Map<String, CoverImage>, vm: PlayerViewModel, accent: Color, onClose: () -> Unit) {
     // a list of words to read: the matte glass (the owner's rule of 2026-11-15), the light scrim keeps
     // the player seen through
     Sheet(open, onClose, glass = GlassTone.Deep, scrim = 0.14f) {
         SheetHead("Далее", aside = null, onClose = onClose)
-        Queue(ui, vm, accent, onClose)
+        Queue(ui, images, vm, accent, onClose)
     }
 }
 
 @Composable
-private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, onClose: () -> Unit) {
+private fun ColumnScope.Queue(ui: PlayerUi, images: Map<String, CoverImage>, vm: PlayerViewModel, accent: Color, onClose: () -> Unit) {
     val c = MusixTheme.colors
     val dark = MusixTheme.isDark
     val haptics = LocalMusixHaptics.current
@@ -266,14 +230,14 @@ private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, 
     val p = ui.player
     val now = p.queue.getOrNull(p.index)
     // the list as the finger sees it: moved locally while a row is carried, committed on the drop
-    val rows = remember { mutableStateListOf<ru.musixai.app.core.player.QueueEntry>() }
+    val rows = remember { mutableStateListOf<UpNext>() }
     var carrying by remember { mutableStateOf<String?>(null) }
     var from by remember { mutableIntStateOf(-1) }
-    val fresh = p.queue.drop(p.index + 1)
+    val fresh = remember(p.queue, p.index) { upNext(p.queue.drop(p.index + 1)) }
     if (carrying == null && rows.toList() != fresh) { rows.clear(); rows.addAll(fresh) }
     val list = rememberLazyListState()
     val reorder = rememberReorderableLazyListState(list) { a, b ->
-        val ai = rows.indexOfFirst { key(it) == a.key }; val bi = rows.indexOfFirst { key(it) == b.key }
+        val ai = rows.indexOfFirst { it.key == a.key }; val bi = rows.indexOfFirst { it.key == b.key }
         if (ai >= 0 && bi >= 0) { rows.add(bi, rows.removeAt(ai)); haptics.perform(HapticCue.Tick, fromUser = true) }
     }
     val nowInk = if (dark) lerp(Color.White, accent, 0.62f) else accent
@@ -281,24 +245,25 @@ private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, 
         item(key = "now-cap") { Cap("Сейчас") }
         if (now != null) item(key = "now") {
             SwipeToRemove(onRemove = {}, enabled = false, onReject = { toasts?.show("Играющую песню убрать нельзя") }) {
-                QueueRow(now.artUri, now.title, now.artist, null, titleColor = nowInk) { Box(Modifier.size(40.dp, 14.dp), contentAlignment = Alignment.Center) { Eq(p.isPlaying, accent) } }
+                QueueRow(images[now.trackId], now.artUri, now.title, now.artist, null, titleColor = nowInk) { Box(Modifier.size(40.dp, 14.dp), contentAlignment = Alignment.Center) { Eq(p.isPlaying, accent) } }
             }
         }
         item(key = "next-cap") {
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Cap(if (rows.isEmpty()) "Дальше пусто" else "Далее · ${rows.size}", Modifier.weight(1f))
+                Cap(if (rows.isNotEmpty()) "Далее · ${rows.size}" else if (p.refilling) "Далее" else "Дальше пусто", Modifier.weight(1f))
                 if (rows.isNotEmpty()) Text(minutes(rows.size * 210_000L), style = MusixTheme.text.number.copy(fontSize = 12.sp, color = c.textMuted))
             }
         }
-        itemsIndexed(rows, key = { _, e -> key(e) }) { i, e ->
-            ReorderableItem(reorder, key = key(e)) { dragging ->
+        itemsIndexed(rows, key = { _, u -> u.key }) { i, u ->
+            val e = u.song
+            ReorderableItem(reorder, key = u.key) { dragging ->
                 val lift by animateFloatAsState(if (dragging) 1f else 0f, springKcm(420f, 30f), label = "lift")
                 SwipeToRemove(onRemove = {
                     val at = p.index + 1 + i
                     vm.remove(at)
                     toasts?.show("Убрано: ${e.title}", "Вернуть") { vm.restore(e.trackId, at) }
                 }) {
-                    QueueRow(e.artUri, e.title, e.artist, null,
+                    QueueRow(images[e.trackId], e.artUri, e.title, e.artist, null,
                         modifier = Modifier.graphicsLayer { val s = 1f + 0.02f * lift; scaleX = s; scaleY = s }
                             .then(if (lift > 0.01f) Modifier.dropShadow(RoundedCornerShape(14.dp), Shadow(radius = 30.dp, color = Color.Black.copy(alpha = 0.4f * lift), offset = DpOffset(0.dp, 14.dp)))
                                 .background((if (dark) Color(0xE02C2C3A) else Color(0xF2FFFFFF)).copy(alpha = lift), RoundedCornerShape(14.dp)) else Modifier)
@@ -306,9 +271,9 @@ private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, 
                     ) {
                         Box(
                             Modifier.size(40.dp, 48.dp).draggableHandle(
-                                onDragStarted = { carrying = key(e); from = i; haptics.perform(HapticCue.Lift, fromUser = true) },
+                                onDragStarted = { carrying = u.key; from = i; haptics.perform(HapticCue.Lift, fromUser = true) },
                                 onDragStopped = {
-                                    val to = rows.indexOfFirst { key(it) == carrying }
+                                    val to = rows.indexOfFirst { it.key == carrying }
                                     if (from >= 0 && to >= 0 && to != from) vm.move(p.index + 1 + from, p.index + 1 + to)
                                     carrying = null; from = -1
                                     haptics.perform(HapticCue.Drop, fromUser = true)
@@ -320,8 +285,10 @@ private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, 
                 }
             }
         }
+        // the next songs are being chosen: their rows stand already, a light passing over them
+        if (p.refilling) items(if (rows.isEmpty()) 5 else 2, key = { "wait$it" }) { QueueRowWaiting(it, Modifier.animateItem()) }
         item(key = "foot") {
-            Row(Modifier.padding(top = 14.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.animateItem().padding(top = 14.dp, bottom = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MusixIcons.Sparkles, null, Modifier.size(15.dp), tint = c.textMuted)
                 Text("Когда очередь кончится, Автоплейлист продолжит похожим.", style = MusixTheme.text.reading.copy(fontSize = 13.sp, lineHeight = 1.45.em, color = c.textMuted))
             }
@@ -329,17 +296,36 @@ private fun ColumnScope.Queue(ui: PlayerUi, vm: PlayerViewModel, accent: Color, 
     }
 }
 
-private fun key(e: ru.musixai.app.core.player.QueueEntry) = "${e.trackId}#${e.index}"
+/** A song ahead under a key of its own: which it is among the same songs, not where it stands. A removed or a
+ *  moved row used to give every row under it a new key, and all their covers came in again. */
+internal data class UpNext(val key: String, val song: QueueEntry)
+
+internal fun upNext(songs: List<QueueEntry>): List<UpNext> {
+    val seen = HashMap<String, Int>()
+    return songs.map { e -> val n = seen.merge(e.trackId, 1, Int::plus)!!; UpNext("${e.trackId}#$n", e) }
+}
+
+/** The place of a song still being chosen. */
+@Composable
+private fun QueueRowWaiting(i: Int, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.padding(start = 2.dp).size(44.dp).clip(RoundedCornerShape(8.dp))) { CoverPlace() }
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Skel(Modifier.size((168 - i % 3 * 26).dp, 13.dp), 6.dp)
+            Skel(Modifier.size((96 + i % 2 * 24).dp, 10.dp), 5.dp)
+        }
+    }
+}
 
 @Composable
 private fun Cap(text: String, modifier: Modifier = Modifier) =
     Box(modifier.height(30.dp), contentAlignment = Alignment.CenterStart) { Text(text.uppercase(), style = MusixTheme.text.cap.copy(fontSize = 11.sp, color = MusixTheme.colors.textMuted)) }
 
 @Composable
-private fun QueueRow(art: String?, title: String, artist: String, duration: String?, modifier: Modifier = Modifier, titleColor: Color = MusixTheme.colors.text, trailing: @Composable () -> Unit) {
+private fun QueueRow(image: CoverImage?, art: String?, title: String, artist: String, duration: String?, modifier: Modifier = Modifier, titleColor: Color = MusixTheme.colors.text, trailing: @Composable () -> Unit) {
     val c = MusixTheme.colors
     Row(modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        AsyncImage(art, null, Modifier.padding(start = 2.dp).size(44.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+        Box(Modifier.padding(start = 2.dp)) { SongArt(image, art, title, artist, 44.dp, 8.dp) }
         Column(Modifier.weight(1f)) {
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.body.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium, color = titleColor))
             Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 13.sp, color = c.textMuted))

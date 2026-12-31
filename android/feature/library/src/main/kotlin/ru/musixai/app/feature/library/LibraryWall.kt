@@ -1,10 +1,7 @@
 package ru.musixai.app.feature.library
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -30,7 +27,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,14 +45,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -64,13 +54,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.launch
-import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.Cover
 import ru.musixai.app.core.designsystem.content.Empty
@@ -84,8 +72,6 @@ import ru.musixai.app.core.designsystem.motion.FlightKey
 import ru.musixai.app.core.designsystem.motion.FlightKind
 import ru.musixai.app.core.designsystem.motion.flightSpot
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
-import ru.musixai.app.core.designsystem.surface.GlassTone
-import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.text
 import ru.musixai.app.core.model.AlbumCard
 import ru.musixai.app.core.model.ArtistCard
@@ -145,7 +131,6 @@ internal fun <T> CollectionWall(
     wallTransitionScale: () -> Float = { 1f },
     onColsChange: (Int) -> Unit,
     onActiveGroupChange: (Int) -> Unit,
-    onPullSearch: () -> Unit,
     onPinchActive: (Boolean) -> Unit,
     itemKey: (T) -> String,
     head: @Composable () -> Unit,
@@ -162,7 +147,6 @@ internal fun <T> CollectionWall(
     val currentGroups by rememberUpdatedState(groups)
     val currentCols by rememberUpdatedState(cols)
     val currentOnColsChange by rememberUpdatedState(onColsChange)
-    val currentOnPullSearch by rememberUpdatedState(onPullSearch)
     val currentOnPinchActive by rememberUpdatedState(onPinchActive)
 
     val (entries, _) = remember(groups, view, cols) { buildWallEntries(groups, view, cols) }
@@ -185,13 +169,6 @@ internal fun <T> CollectionWall(
         }
     }
     LaunchedEffect(activeGroup) { onActiveGroupChange(activeGroup) }
-
-    // Pull-to-Search: calibrated rubber-band curve (52 dp visual threshold reached at ~101 dp thumb pull,
-    // max asymptote 140 dp so the circle fills smoothly past 100% without hitting an asymptotic ceiling).
-    val pullState = rememberPullToSearchState(
-        isAtTop = { !listState.canScrollBackward },
-        onTrigger = { currentOnPullSearch() },
-    )
 
     // Apple-Photos-style per-tile pinch morph (2 <-> 3 <-> 4 columns)
     var activePinchPlan by remember { mutableStateOf<PinchPlan<T>?>(null) }
@@ -385,7 +362,6 @@ internal fun <T> CollectionWall(
         Box(
             Modifier
                 .fillMaxSize()
-                .pullToSearch(pullState)
                 .then(pinchModifier)
         ) {
             if (!loaded) {
@@ -422,7 +398,7 @@ internal fun <T> CollectionWall(
                             val s = pinchBoundaryScale * wallTransitionScale()
                             scaleX = s
                             scaleY = s
-                            translationY = pullState.visualPx + wallTransitionOffsetY()
+                            translationY = wallTransitionOffsetY()
                         },
                     contentPadding = PaddingValues(top = topContentPadding, bottom = bottomContentPadding),
                     verticalArrangement = Arrangement.spacedBy(rowGap),
@@ -490,17 +466,6 @@ internal fun <T> CollectionWall(
                     tileContent = tileContent,
                 )
             }
-
-            // Spotlight-style Pull-to-Search pocket nested cleanly in the rubber-band gap above the wall
-            val pullPxNow = pullState.visualPx
-            if (pullPxNow > 3f) {
-                PullToSearchPocket(
-                    pullPx = pullPxNow,
-                    thresholdPx = pullState.thresholdPx,
-                    armed = pullState.armed,
-                    topOffset = topContentPadding,
-                )
-            }
         }
     }
 }
@@ -548,95 +513,6 @@ private fun <T> PinchTransitionStage(
                     0,
                     { if (fadeTitlesOut) (1f - progress().coerceIn(0f, 1f) * 1.7f).coerceIn(0f, 1f) else 1f },
                     Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PullToSearchPocket(
-    pullPx: Float,
-    thresholdPx: Float,
-    armed: Boolean,
-    topOffset: Dp,
-) {
-    val c = MusixTheme.colors
-    val density = LocalDensity.current
-    val t = (pullPx / thresholdPx).coerceIn(0f, 1.35f)
-    val clamped = t.coerceIn(0f, 1f)
-    val pocketHeightDp = with(density) { pullPx.toDp() }
-    val armedBg by animateColorAsState(
-        targetValue = if (armed) c.text else Color.Transparent,
-        animationSpec = tween(160),
-        label = "pull_bg",
-    )
-    val iconTint by animateColorAsState(
-        targetValue = if (armed) c.bg else c.text,
-        animationSpec = tween(160),
-        label = "pull_ink",
-    )
-
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = topOffset)
-            .height(pocketHeightDp.coerceAtLeast(1.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        val showAlpha = ((t - 0.12f) / 0.35f).coerceIn(0f, 1f)
-        val labelAlpha = ((t - 0.38f) / 0.42f).coerceIn(0f, 1f)
-        val scale = if (armed) 1.04f else 0.78f + 0.22f * clamped
-        Row(
-            Modifier
-                .graphicsLayer {
-                    alpha = showAlpha
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .then(
-                    if (armed) {
-                        Modifier.clip(RoundedCornerShape(999.dp)).background(armedBg)
-                    } else {
-                        Modifier.liquidGlass(RoundedCornerShape(999.dp), GlassTone.Label, shadow = false)
-                    }
-                )
-                .padding(horizontal = if (labelAlpha > 0.05f) 14.dp else 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (!armed) {
-                    Canvas(Modifier.fillMaxSize()) {
-                        val sw = 1.6.dp.toPx()
-                        drawArc(
-                            color = c.text.copy(alpha = 0.16f),
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(sw),
-                        )
-                        drawArc(
-                            color = c.accent,
-                            startAngle = -90f,
-                            sweepAngle = 360f * clamped,
-                            useCenter = false,
-                            style = Stroke(sw, cap = StrokeCap.Round),
-                        )
-                    }
-                }
-                Icon(MusixIcons.Search, null, Modifier.size(12.dp), tint = iconTint)
-            }
-            if (labelAlpha > 0.05f) {
-                Text(
-                    if (armed) "Отпустить — поиск" else "Поиск",
-                    Modifier.graphicsLayer { alpha = labelAlpha },
-                    style = MusixTheme.text.label.copy(
-                        fontSize = 12.5.sp,
-                        fontWeight = if (armed) FontWeight.SemiBold else FontWeight.Medium,
-                        color = iconTint,
-                    ),
-                    maxLines = 1,
                 )
             }
         }
@@ -875,151 +751,6 @@ internal fun ArtistWallRow(artist: ArtistCard, waveDelayMs: Int = 0, onClick: ()
                 if (!artist.countryCode.isNullOrBlank()) add(countryName(artist.countryCode))
             }.joinToString(" · ")
             Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = 12.5.sp, color = c.textSubtle))
-        }
-    }
-}
-
-private const val PULL_RUBBER_C = 0.82f
-
-/** Pure function exposed for unit tests: maps raw downward finger drag (px) to visual pocket height (px). */
-internal fun pullToSearchVisualPx(rawPullPx: Float, maxVisualPx: Float): Float =
-    if (rawPullPx <= 0f) 0f else rubberBand(rawPullPx, maxVisualPx, c = PULL_RUBBER_C)
-
-internal class PullToSearchState(
-    val thresholdPx: Float,
-    val maxPx: Float,
-    val isAtTop: () -> Boolean,
-    private val onTrigger: () -> Unit,
-    private val onArmHaptic: () -> Unit,
-    private val scope: kotlinx.coroutines.CoroutineScope,
-) {
-    private val visual = Animatable(0f)
-    var rawPullPx by mutableFloatStateOf(0f)
-        private set
-    var armed by mutableStateOf(false)
-        private set
-    var eligible by mutableStateOf(false)
-
-    val visualPx: Float get() = visual.value
-
-    private fun updateRaw(nextRaw: Float, allowHaptic: Boolean) {
-        rawPullPx = nextRaw
-        val v = pullToSearchVisualPx(nextRaw, maxPx)
-        scope.launch { visual.snapTo(v) }
-        val armedNow = v >= thresholdPx
-        if (allowHaptic && armedNow && !armed) {
-            onArmHaptic()
-        }
-        armed = armedNow
-    }
-
-    fun settleOrTrigger() {
-        if (rawPullPx <= 0f && visual.value <= 0.5f) {
-            eligible = false
-            return
-        }
-        val trigger = armed
-        rawPullPx = 0f
-        armed = false
-        eligible = false
-        if (trigger) {
-            onTrigger()
-        }
-        scope.launch {
-            visual.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
-        }
-    }
-
-    val nestedScroll = object : NestedScrollConnection {
-        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && rawPullPx > 0f && available.y < 0f) {
-                val nextRaw = (rawPullPx + available.y).coerceAtLeast(0f)
-                val consumedY = nextRaw - rawPullPx
-                updateRaw(nextRaw, allowHaptic = false)
-                return Offset(0f, consumedY)
-            }
-            return Offset.Zero
-        }
-
-        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (source == NestedScrollSource.UserInput && eligible && available.y > 0f && isAtTop()) {
-                val nextRaw = (rawPullPx + available.y).coerceAtMost(maxPx * 6f)
-                updateRaw(nextRaw, allowHaptic = true)
-                return Offset(0f, available.y)
-            }
-            return Offset.Zero
-        }
-
-        override suspend fun onPreFling(available: Velocity): Velocity {
-            settleOrTrigger()
-            return Velocity.Zero
-        }
-    }
-}
-
-@Composable
-internal fun rememberPullToSearchState(
-    isAtTop: () -> Boolean,
-    onTrigger: () -> Unit,
-): PullToSearchState {
-    val density = LocalDensity.current
-    val haptics = LocalMusixHaptics.current
-    val scope = rememberCoroutineScope()
-    val currentAtTop by rememberUpdatedState(isAtTop)
-    val currentOnTrigger by rememberUpdatedState(onTrigger)
-    val thresholdPx = with(density) { 52.dp.toPx() }
-    val maxPx = with(density) { 140.dp.toPx() }
-    return remember(thresholdPx, maxPx, scope, haptics) {
-        PullToSearchState(
-            thresholdPx = thresholdPx,
-            maxPx = maxPx,
-            isAtTop = { currentAtTop() },
-            onTrigger = { currentOnTrigger() },
-            onArmHaptic = { haptics.perform(HapticPattern.Pull, fromUser = true) },
-            scope = scope,
-        )
-    }
-}
-
-internal fun Modifier.pullToSearch(state: PullToSearchState): Modifier = this
-    .pointerInput(state) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            state.eligible = state.isAtTop()
-            while (true) {
-                val ev = awaitPointerEvent(PointerEventPass.Final)
-                if (ev.changes.none { it.pressed }) {
-                    if (state.rawPullPx > 0f || state.visualPx > 0.5f) {
-                        state.settleOrTrigger()
-                    } else {
-                        state.eligible = false
-                    }
-                    break
-                }
-            }
-        }
-    }
-    .nestedScroll(state.nestedScroll)
-
-@Composable
-internal fun PullToSearchContainer(
-    isAtTop: () -> Boolean,
-    topOffset: Dp,
-    onPullSearch: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable (pullOffsetPx: () -> Float) -> Unit,
-) {
-    val pullState = rememberPullToSearchState(isAtTop = isAtTop, onTrigger = onPullSearch)
-    Box(modifier.fillMaxSize().pullToSearch(pullState)) {
-        content { pullState.visualPx }
-        val pullPxNow = pullState.visualPx
-        if (pullPxNow > 3f) {
-            PullToSearchPocket(
-                pullPx = pullPxNow,
-                thresholdPx = pullState.thresholdPx,
-                armed = pullState.armed,
-                topOffset = topOffset,
-            )
         }
     }
 }

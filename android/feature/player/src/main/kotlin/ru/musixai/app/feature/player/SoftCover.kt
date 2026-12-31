@@ -8,9 +8,9 @@ import android.graphics.Paint
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import coil3.SingletonImageLoader
+import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.request.transformations
@@ -71,7 +71,7 @@ private fun softRequest(ctx: android.content.Context, url: String?, dim: Float) 
     ImageRequest.Builder(ctx).data(url).size(96).transformations(Soften(dim, if (dim == DIM_LIGHT) 6 else 4)).build()
 
 @Composable
-internal fun rememberSoftCover(url: String?, dim: Float): Painter {
+internal fun rememberSoftCover(url: String?, dim: Float): AsyncImagePainter {
     val ctx = LocalContext.current
     val req = remember(url, dim) { softRequest(ctx, url, dim) }
     return rememberAsyncImagePainter(req)

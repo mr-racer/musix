@@ -355,10 +355,13 @@ internal fun SoundFace(
             }
         }
         // three scales, the stage's numbers
+        val scales = if (s.ratings.space == null) 2 else 3
+        val scaleGap = if (cover < 340.dp) 8.dp else 14.dp
+        val scaleName = scaleNameSize((cover - 56.dp - scaleGap * (scales - 1)) / scales)
         Row(
             Modifier.align(Alignment.BottomStart).padding(start = 28.dp, end = 28.dp, bottom = 14.dp).fillMaxWidth().height(66.dp)
                 .graphicsLayer { alpha = rise.value.coerceIn(0f, 1f); translationY = (1f - rise.value) * 8.dp.toPx() },
-            horizontalArrangement = Arrangement.spacedBy(if (cover < 340.dp) 8.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(scaleGap),
         ) {
             for (key in listOf("tech", "space", "odd")) {
                 if (key == "space" && s.ratings.space == null) continue
@@ -375,7 +378,7 @@ internal fun SoundFace(
                     verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.Bottom),
                 ) {
                     Text("${shown(s, key)}", style = MusixTheme.text.number.copy(fontFamily = MusixFontFamilies.Mono, fontSize = if (cover < 340.dp) 20.sp else 24.sp, fontWeight = FontWeight.Medium, lineHeight = 1.em, letterSpacing = (-0.03).em, color = hue))
-                    Text(SCALE.getValue(key), style = MusixTheme.text.caption.copy(fontSize = 12.sp, color = Color.White.copy(alpha = 0.72f)))
+                    Text(SCALE.getValue(key), maxLines = 1, style = MusixTheme.text.caption.copy(fontSize = scaleName, color = Color.White.copy(alpha = 0.72f)))
                     Canvas(Modifier.fillMaxWidth().height(3.dp)) {
                         val r = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
                         drawRoundRect(Color.White.copy(alpha = 0.14f), cornerRadius = r)

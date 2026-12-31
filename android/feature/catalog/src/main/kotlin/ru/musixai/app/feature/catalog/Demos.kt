@@ -62,6 +62,10 @@ import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.StackItem
 import ru.musixai.app.core.designsystem.content.CoverStack
+import ru.musixai.app.core.designsystem.content.StackGather
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.spring
 import ru.musixai.app.core.designsystem.content.Cover
 import ru.musixai.app.core.designsystem.content.Empty
 import ru.musixai.app.core.designsystem.content.Markdown
@@ -563,10 +567,20 @@ internal fun CoverDemo() {
 @Composable
 internal fun CoverStackDemo() {
     var at by remember { mutableIntStateOf(1) }
-    val items = ALBUMS.take(5)
+    var from by remember { mutableIntStateOf(0) }
+    var waiting by remember { mutableStateOf(false) }
+    var folded by remember { mutableStateOf(false) }
+    val items = List(5) { ALBUMS[(from + it) % ALBUMS.size] }
+    val open by animateFloatAsState(if (folded) 0f else 1f, spring(dampingRatio = 1f, stiffness = 230f), label = "stack_open")
+    val gather = remember { StackGather(44.dp, 20.dp) { open } }
+    LaunchedEffect(waiting) { if (waiting) { delay(1_600); from += 2; waiting = false } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CoverStack(items.map { StackItem(null, it.first, null) }, selected = at, onSelect = { at = it }, onPick = { _, _ -> }, size = 104.dp)
-        Swap(at) { Text(items[it].first, style = MusixTheme.text.label.copy(color = MusixTheme.colors.textMuted)) }
+        CoverStack(items.map { StackItem(null, it.first, null) }, selected = at, onSelect = { at = it }, onPick = { _, _ -> }, size = 104.dp, waiting = waiting, enabled = !waiting && !folded, gather = gather)
+        Swap(items[at].first) { Text(it, style = MusixTheme.text.label.copy(color = MusixTheme.colors.textMuted)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("Другие обложки", onClick = { waiting = true })
+            Pill(if (folded) "Развернуть" else "Свернуть", onClick = { folded = !folded })
+        }
     }
 }
 

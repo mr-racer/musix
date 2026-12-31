@@ -178,6 +178,7 @@ class HistorySitting(Model):
     # where most of it was started from
     source: Literal["stream", "album", "playlist", "artist", "search", "queue", "assistant"] | None
     track_ids: list[uuid.UUID]  # as played, repeats included, early skips not
+    played_at: list[dt.datetime] = Field(default_factory=list)  # when each of them began
 
 
 class HistoryDay(Model):
@@ -476,6 +477,16 @@ class TrackStats(Model):
     last_played_at: dt.datetime | None
 
 
+class MakerOut(Model):
+    """A producer of the song, with their other songs in the listener's library."""
+
+    name: str
+    artist_id: uuid.UUID | None  # an artist of this library, whose page can be opened
+    image_id: str | None
+    songs: int  # how many others there are here
+    track_ids: list[uuid.UUID]  # some of them
+
+
 class PlayerContextOut(Model):
     track: TrackOut
     lyrics: LyricsOut | None
@@ -484,4 +495,6 @@ class PlayerContextOut(Model):
     stats: TrackStats
     images: dict[str, ImageData]
     knowledge: TrackKnowledge | None
+    makers: list[MakerOut] = Field(default_factory=list)  # «О песне», the most telling first
+    tracks: dict[str, TrackOut] = Field(default_factory=dict)  # the makers' songs, the samples
     extra: dict[str, Any] = Field(default_factory=dict)  # badges

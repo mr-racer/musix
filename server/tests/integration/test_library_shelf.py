@@ -140,6 +140,7 @@ async def test_history_goes_by_days_and_sittings(client: TestClient, listener) -
         ("stream", [str(a), str(b), str(a)]),  # as played; the skip is not listed
         ("album", [str(a)]),
     ]
+    assert [len(s["playedAt"]) for s in today["sittings"]] == [3, 1]  # one for each song
     assert today["listenedMin"] == 13
     assert set(got["tracks"]) == {str(a), str(b)}
     assert got["next"] == today["day"]

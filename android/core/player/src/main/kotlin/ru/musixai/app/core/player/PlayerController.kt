@@ -41,6 +41,8 @@ data class PlayerState(
     val queue: List<QueueEntry> = emptyList(),
     val index: Int = -1,
     val mode: QueueMode = QueueMode.LIST,
+    /** The next songs are being asked for (the stream's chunk, the auto-playlist). */
+    val refilling: Boolean = false,
     val taste: String? = null,
     val tasteLocked: Boolean = false,
     val shuffle: Boolean = false,
@@ -84,20 +86,23 @@ class PlayerController @Inject constructor(@ApplicationContext private val ctx: 
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
 
-            override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
-                val m = if (extras.getString(PlayerProtocol.EXTRA_MODE) == QueueMode.STREAM.wire) QueueMode.STREAM else QueueMode.LIST
-                _state.update { it.copy(mode = m) }
-            }
+            override fun onExtrasChanged(controller: MediaController, extras: Bundle) = told(extras)
         }).buildAsync()
         future = f
         f.addListener({
             val c = runCatching { f.get() }.getOrNull() ?: return@addListener
             controller = c
+            told(c.sessionExtras)
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
             })
             refresh()
         }, MoreExecutors.directExecutor())
+    }
+
+    private fun told(extras: Bundle) {
+        val m = if (extras.getString(PlayerProtocol.EXTRA_MODE) == QueueMode.STREAM.wire) QueueMode.STREAM else QueueMode.LIST
+        _state.update { it.copy(mode = m, refilling = extras.getBoolean(PlayerProtocol.EXTRA_REFILLING)) }
     }
 
     private fun refresh() {

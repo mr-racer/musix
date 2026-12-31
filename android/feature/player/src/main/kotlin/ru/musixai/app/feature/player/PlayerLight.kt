@@ -27,6 +27,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Job
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import coil3.compose.AsyncImagePainter
+import coil3.decode.DataSource
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import ru.musixai.app.core.designsystem.MusixTheme
@@ -89,10 +95,10 @@ internal fun PlayerBackdrop(light: PlayerLight, accent2: Color, fade: () -> Floa
     val strength = if (dark) 1f else 0.2f
     val grain = remember { grainBitmap() }
     Box(modifier.fillMaxSize().graphicsLayer { alpha = fade() }.background(c.bg)) {
-        val base = light.base
-        if (base != null) Image(rememberSoftCover(base, DIM_LIGHT), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; alpha = strength }, contentScale = ContentScale.Crop)
-        val top = light.top
-        if (top != null) Image(rememberSoftCover(top, DIM_LIGHT), null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; alpha = light.amount * strength }, contentScale = ContentScale.Crop)
+        // the light that has come up becomes the standing one in the same node: it is never asked for again
+        for (url in listOfNotNull(light.base, light.top).distinct()) key(url) {
+            LightLayer(url) { strength * if (url == light.base) 1f else light.amount }
+        }
         Box(Modifier.fillMaxSize().drawBehind {
             drawRect(ShaderBrush(ImageShader(grain, TileMode.Repeated, TileMode.Repeated)), alpha = if (dark) 0.06f else 0.03f)
             if (dark) {
@@ -103,6 +109,19 @@ internal fun PlayerBackdrop(light: PlayerLight, accent2: Color, fade: () -> Floa
             }
         })
     }
+}
+
+/** One cover's light. One that was not at hand comes up as it is decoded, not all at once. */
+@Composable
+private fun LightLayer(url: String, alpha: () -> Float) {
+    val painter = rememberSoftCover(url, DIM_LIGHT)
+    val state by painter.state.collectAsState()
+    val here = remember { Animatable(0f) }
+    LaunchedEffect(state is AsyncImagePainter.State.Success) {
+        val s = state as? AsyncImagePainter.State.Success ?: return@LaunchedEffect
+        if (s.result.dataSource == DataSource.MEMORY_CACHE) here.snapTo(1f) else here.animateTo(1f, tween(520))
+    }
+    Image(painter, null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.08f; scaleY = 1.08f; this.alpha = alpha() * here.value }, contentScale = ContentScale.Crop)
 }
 
 /** White fractal-ish noise, drawn once (the mock's SVG turbulence). */

@@ -34,6 +34,7 @@ from musix.contexts.media.schemas import ImageData
 from musix.contexts.playlists.models import playlists
 from musix.contexts.playlists.service import list_playlists
 from musix.contexts.screens import schemas as S
+from musix.contexts.screens.makers import makers
 from musix.errors import NotFound
 
 R = TypeVar("R")
@@ -632,6 +633,13 @@ async def player_context(c: Ctx, track_id: uuid.UUID, lang: str = "ru") -> S.Pla
     )
     if not ts or f is None:
         raise NotFound("track")
+    who = await c.run(lambda s: makers(s, c.account_id, track_id, ts[0].artist_display))
+    shown = {m.name: [x.id for x in m.shown] for m in who}
+    linked = [r.track_id for r in (*kn.samples, *kn.sampled_by) if r.track_id] if kn else []
+    near = await c.tracks(list(dict.fromkeys([*linked, *(i for v in shown.values() for i in v)])))
+    faces = {
+        a.id: a.image_id for a in await artists_by_ids(c, [m.artist_id for m in who if m.artist_id])
+    }
     return S.PlayerContextOut(
         track=ts[0],
         lyrics=S.LyricsOut(
@@ -644,8 +652,19 @@ async def player_context(c: Ctx, track_id: uuid.UUID, lang: str = "ru") -> S.Pla
         stats=S.TrackStats(
             plays=st.plays if st else 0, last_played_at=st.last_played_at if st else None
         ),
-        images=await c.images([ts[0].cover_image_id]),
+        images=await c.images([ts[0].cover_image_id, *faces.values(), *_covers(near)]),
         knowledge=kn,
+        makers=[
+            S.MakerOut(
+                name=m.name,
+                artist_id=m.artist_id,
+                image_id=faces.get(m.artist_id) if m.artist_id else None,
+                songs=len(m.songs),
+                track_ids=shown[m.name],
+            )
+            for m in who
+        ],
+        tracks={str(t.id): t for t in near},
     )
 
 

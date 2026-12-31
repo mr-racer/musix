@@ -263,8 +263,8 @@ internal fun HistoryScreen(
                             is HistoryLine.Song -> {
                                 val t = line.song.track
                                 TrackRow(
-                                    title = t.title, number = "", duration = if (line.song.times > 1) "×${line.song.times}" else "",
-                                    onClick = { onPlay(line.sitting, t.id) }, modifier = move.padding(horizontal = pad), sub = t.artist,
+                                    title = t.title, number = "", duration = line.song.at?.let { clock(it, zone) }.orEmpty(),
+                                    onClick = { onPlay(line.sitting, t.id) }, modifier = move.padding(horizontal = pad), sub = line.song.sub(),
                                     now = ui.playingId == t.id, playing = ui.playing, divider = false, roomy = true,
                                     art = { Cover(p.cover(t), t.album ?: t.title, t.artist, size = 52.dp, radius = 8.dp, shadow = false, develop = true) },
                                 )

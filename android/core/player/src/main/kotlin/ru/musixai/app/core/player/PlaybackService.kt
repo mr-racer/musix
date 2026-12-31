@@ -116,6 +116,8 @@ class PlaybackService : MediaLibraryService() {
     private val listen = ListenAccumulator()
     private var mode = QueueMode.LIST
     private var refillJob: Job? = null
+    private var refillNo = 0
+    private var refilling = false
     private var toppedUpFrom: String? = null
     private val playedIds = ArrayDeque<String>()
     private var taste: Taste? = null
@@ -269,9 +271,9 @@ class PlaybackService : MediaLibraryService() {
         mode = QueueMode.STREAM
         publishMode()
         refillJob?.cancel()
-        refillJob = scope.launch {
-            val list = try { streamChunk() } catch (e: Exception) { broadcastError("stream_start", e); return@launch }
-            if (list.isEmpty()) { broadcastError("stream_empty", IllegalStateException("library is empty")); return@launch }
+        refill {
+            val list = try { streamChunk() } catch (e: Exception) { broadcastError("stream_start", e); return@refill }
+            if (list.isEmpty()) { broadcastError("stream_empty", IllegalStateException("library is empty")); return@refill }
             exo.setMediaItems(list)
             exo.prepare()
             exo.play()
@@ -355,13 +357,23 @@ class PlaybackService : MediaLibraryService() {
 
     // ─── Queue upkeep ───────────────────────────────────────────────────────
 
+    /** Asks for the next songs, and tells the UI for as long as it takes. A newer request takes the word over. */
+    private fun refill(block: suspend () -> Unit) {
+        val no = ++refillNo
+        refilling = true
+        publishExtras()
+        refillJob = scope.launch {
+            try { block() } finally { if (no == refillNo) { refilling = false; publishExtras() } }
+        }
+    }
+
     private fun maybeRefill() {
         if (refillJob?.isActive == true) return
         val count = exo.mediaItemCount
         val idx = exo.currentMediaItemIndex
         when (mode) {
             QueueMode.STREAM -> if (count > 0 && QueuePolicy.needsStreamRefill(count, idx)) {
-                refillJob = scope.launch { runCatching { append(streamChunk()) }.onFailure { broadcastError("stream_refill", it) } }
+                refill { runCatching { append(streamChunk()) }.onFailure { broadcastError("stream_refill", it) } }
             }
             // shuffled, the index says nothing about what is left: top up on the last track of the shuffle order
             QueueMode.LIST -> if (if (exo.shuffleModeEnabled) !exo.hasNextMediaItem() else QueuePolicy.needsListTopUp(count, idx)) {
@@ -369,7 +381,7 @@ class PlaybackService : MediaLibraryService() {
                 if (seed == toppedUpFrom || exo.currentMediaItem?.noListen() == true) return
                 toppedUpFrom = seed
                 val exclude = playedIds.toList().takeLast(QueuePolicy.PLAYED_EXCLUDE_MAX)
-                refillJob = scope.launch { runCatching { append(autoplay(seed, exclude)) }.onFailure { broadcastError("autoplay_refill", it) } }
+                refill { runCatching { append(autoplay(seed, exclude)) }.onFailure { broadcastError("autoplay_refill", it) } }
             }
         }
     }
@@ -549,8 +561,12 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private fun publishExtras() {
+        session?.setSessionExtras(Bundle().apply { putString(PlayerProtocol.EXTRA_MODE, mode.wire); putBoolean(PlayerProtocol.EXTRA_REFILLING, refilling) })
+    }
+
     private fun publishMode() {
-        session?.setSessionExtras(Bundle().apply { putString(PlayerProtocol.EXTRA_MODE, mode.wire) })
+        publishExtras()
         // the queue's title reaches legacy controllers (the watch's Up Next) with the queue
         exo.playlistMetadata = MediaMetadata.Builder()
             .setTitle(getString(if (mode == QueueMode.STREAM) R.string.queue_stream else R.string.queue_list)).build()

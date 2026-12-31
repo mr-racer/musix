@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.content.ProgressiveImage
+import ru.musixai.app.core.designsystem.content.SteadyImage
 import ru.musixai.app.core.designsystem.control.LitMoment
 import ru.musixai.app.core.designsystem.control.Pill
 import ru.musixai.app.core.designsystem.control.SongLine
@@ -92,6 +93,7 @@ private fun picture(px: Int): Bitmap {
 internal fun ProgressiveDemo() {
     val light = remember { Bitmap.createScaledBitmap(picture(512), 16, 16, true) }
     val sharpPic = remember { picture(512) }
+    val other = remember { Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFE0894A.toInt()) } }
     var round by remember { mutableIntStateOf(0) }
     var sharp by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(round) { sharp = null; delay(900); sharp = sharpPic }
@@ -101,5 +103,6 @@ internal fun ProgressiveDemo() {
             Text(if (sharp == null) "лёгкая, 16 px" else "чёткая, 512 px", style = MusixTheme.text.caption.copy(color = MusixTheme.colors.textMuted))
             Pill("Ещё раз", onClick = { round++ })
         }
+        SteadyImage(if (round % 2 == 0) sharpPic else other, Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)))
     }
 }

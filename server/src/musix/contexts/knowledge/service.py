@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from musix.contexts.knowledge import schemas as S
 from musix.contexts.knowledge.models import artist_bios, fact_refinement_sets, song_vibes
+from musix.contexts.knowledge.twins import one_each
 from musix.contexts.library.models import track_artists, tracks
 
 HIDDEN_LABELS = frozenset({"other", "about_artist", "about_song"})  # v1 MetadataDB.HIDDEN_LABELS
@@ -29,6 +30,7 @@ SELECT r.kind, r.target_text, r.target_song_id, r.target_artist_id, r.verified,
        (SELECT t.id FROM tracks t WHERE t.account_id = :a AND t.song_id = r.target_song_id
           AND t.deleted_at IS NULL ORDER BY t.id LIMIT 1) AS track_id
 FROM song_relations r WHERE r.song_id = :song
+  AND r.target_song_id IS DISTINCT FROM r.song_id  -- a demo of the song is not a sample of it
 ORDER BY r.kind, r.id
 """)
 
@@ -106,7 +108,8 @@ async def track_knowledge(
             )
         )
 
-    def of(*kinds: str) -> list[S.RelationOut]:
+    def of(*kinds: str, songs: bool = False) -> list[S.RelationOut]:
+        found = [r for r in rels if r.kind in kinds]
         return [
             S.RelationOut(
                 text=r.target_text,
@@ -116,8 +119,7 @@ async def track_knowledge(
                 artist_id=r.target_artist_id,
                 verified=r.verified,
             )
-            for r in rels
-            if r.kind in kinds
+            for r in (one_each(found) if songs else found)
         ]
 
     return S.TrackKnowledge(
@@ -126,8 +128,8 @@ async def track_knowledge(
         refined=refined,
         producers=of("producer"),
         labels=of("label"),
-        samples=of(*SAMPLE_KINDS),
-        sampled_by=of(*SAMPLED_BY_KINDS),
+        samples=of(*SAMPLE_KINDS, songs=True),
+        sampled_by=of(*SAMPLED_BY_KINDS, songs=True),
         vibe=vibe,
     )
 

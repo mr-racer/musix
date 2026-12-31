@@ -264,18 +264,23 @@ private fun Scales(s: TrackSound, open: Boolean, reduced: Boolean, modifier: Mod
     val grow = remember { Animatable(if (reduced) 1f else 0f) }
     LaunchedEffect(open) { if (open) grow.animateTo(1f, tween(900, 160, CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))) }
     BoxWithConstraints(modifier.fillMaxWidth()) {
-    // a narrow phone: the names whole, a little smaller
+    // the names stand whole at any width and any system font size: they step down together
     val tight = maxWidth < 330.dp
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (tight) 10.dp else 16.dp)) {
-        for (key in listOf("tech", "space", "odd")) {
-            if (key == "space" && s.ratings.space == null) continue
+    val gap = if (tight) 10.dp else 14.dp
+    val keys = listOf("tech", "space", "odd").filter { it != "space" || s.ratings.space != null }
+    val figure = MusixTheme.text.number.copy(fontFamily = MusixFontFamilies.Mono, fontSize = if (tight) 12.sp else 14.sp, fontWeight = FontWeight.Medium)
+    val measurer = rememberTextMeasurer(4)
+    val figures = with(LocalDensity.current) { measurer.measure("00", figure, density = this).size.width.toDp() }
+    val name = scaleNameSize((maxWidth - gap * (keys.size - 1)) / keys.size - figures - 5.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+        for (key in keys) {
             // the stage is dark in both themes: its scales take the dark theme's hues
             val hue = when (key) { "tech" -> DarkMusixColors.soundTech; "space" -> DarkMusixColors.soundSpace; else -> DarkMusixColors.soundOdd }
             val value = shown(s, key)
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                    Text(SCALE.getValue(key), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = if (tight) 10.5f.sp else 12.sp, color = Color.White.copy(alpha = 0.72f)))
-                    Text("$value", Modifier.padding(start = if (tight) 2.dp else 4.dp), style = MusixTheme.text.number.copy(fontFamily = MusixFontFamilies.Mono, fontSize = if (tight) 12.sp else 14.sp, fontWeight = FontWeight.Medium, color = hue))
+                    Text(SCALE.getValue(key), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.text.caption.copy(fontSize = name, color = Color.White.copy(alpha = 0.72f)))
+                    Text("$value", Modifier.padding(start = 4.dp), style = figure.copy(color = hue))
                 }
                 Canvas(Modifier.fillMaxWidth().height(3.dp)) {
                     val r = CornerRadius(2.dp.toPx())

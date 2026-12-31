@@ -23,6 +23,8 @@ object PlayerProtocol {
     const val EVT_ERROR = "musix.error"
 
     const val EXTRA_MODE = "mode"
+    /** The next songs are being asked for: the queue's end shows them on their way. */
+    const val EXTRA_REFILLING = "refilling"
     const val EXTRA_SOURCE = "source"
     const val EXTRA_CONTEXT = "context"
     /** «Почему этот трек» from `/stream/next` (the chip text, then the detail lines). */
