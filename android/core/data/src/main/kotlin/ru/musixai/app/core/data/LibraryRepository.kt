@@ -53,6 +53,9 @@ class LibraryRepository @Inject constructor(private val db: MusixDatabase) {
 
     fun image(id: String): Flow<Image?> = dao.image(id).map { it?.model() }
 
+    /** An album's cover as the mirror knows it: at hand before the album's page has answered. */
+    suspend fun albumCover(albumId: String): Image? = dao.album(albumId)?.coverImageId?.let { dao.imageNow(it) }?.model()
+
     fun signal(trackId: String): Flow<String?> = dao.signal(trackId).map { it?.kind }
 
     // Android Auto's browse tree (phase 8 §2): straight from the mirror, offline as well

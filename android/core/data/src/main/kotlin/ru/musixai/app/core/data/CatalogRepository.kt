@@ -126,9 +126,13 @@ class CatalogRepository @Inject constructor(private val api: MusixApi, private v
     private companion object { const val KEY = "screen.summary" }
 }
 
+/** Fewer plays than this say nothing about what one listens to most. */
+private const val ENOUGH_PLAYS = 10
+
 /**
  * Ranks local library artists, albums, and Room-matched tracks for instant non-AI catalog search
- * (shared by Home and Library). Empty query shows the listener's top-played artists and albums.
+ * (shared by Home and Library). An empty query shows the listener's most played artists and albums, once
+ * there have been [ENOUGH_PLAYS] plays to tell: a new account is offered nothing.
  */
 fun buildCatalogSearchResults(
     rawQuery: String,
@@ -141,12 +145,13 @@ fun buildCatalogSearchResults(
 ): CatalogSearchResults {
     val q = rawQuery.trim().lowercase()
     if (q.isEmpty()) {
+        val known = maxOf(artists.sumOf { it.plays }, albums.sumOf { it.plays }) >= ENOUGH_PLAYS
         return CatalogSearchResults(
             query = "",
             loading = loading,
             ready = ready,
-            artists = artists.sortedByDescending { it.plays }.take(3),
-            albums = albums.sortedByDescending { it.plays }.take(3),
+            artists = if (known) artists.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(3) else emptyList(),
+            albums = if (known) albums.filter { it.plays > 0 }.sortedByDescending { it.plays }.take(3) else emptyList(),
             tracks = emptyList(),
         )
     }

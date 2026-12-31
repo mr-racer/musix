@@ -15,6 +15,7 @@ import app.musix.api.models.ImageData
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.network.ApiJson
 import ru.musixai.app.core.network.MusixApi
+import ru.musixai.app.core.network.SessionStore
 import ru.musixai.app.core.network.getJson
 import ru.musixai.app.core.network.postJson
 import java.time.LocalDate
@@ -62,7 +63,12 @@ private fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.content?.takeIf 
 /** The quiz («Игра»): rounds are server state; the snippet is a signed URL of a cut, so the
  *  question never carries the track's identity (quiz invariant I-2 keeps it off the listens). */
 @Singleton
-class QuizRepository @Inject constructor(private val api: MusixApi) {
+class QuizRepository @Inject constructor(private val api: MusixApi, private val sessions: SessionStore) {
+    @Volatile private var day: Pair<String?, DayStatus>? = null
+
+    /** The last status read of [day] for this account: a card can stand from the first frame. */
+    fun known(day: LocalDate): DayStatus? = this.day?.takeIf { it.first == sessions.current.accountId }?.second?.takeIf { it.day == day }
+
     suspend fun modes(): List<QuizMode> = api.getJson("/api/v2/quiz/modes").jsonArray.map {
         val o = it.jsonObject
         QuizMode(o.s("key"), o["available"]?.jsonPrimitive?.content == "true", o.s("inputKind"))
@@ -93,8 +99,10 @@ class QuizRepository @Inject constructor(private val api: MusixApi) {
     }
 
     /** The streak and today's place in it: cheap, for the card on the assistant's page. */
-    suspend fun dayStatus(day: LocalDate): DayStatus =
-        ApiJson.decodeFromJsonElement(DailyStatus.serializer(), api.getJson("/api/v2/quiz/daily/status?day=$day")).model()
+    suspend fun dayStatus(day: LocalDate): DayStatus {
+        val who = sessions.current.accountId
+        return ApiJson.decodeFromJsonElement(DailyStatus.serializer(), api.getJson("/api/v2/quiz/daily/status?day=$day")).model().also { this.day = who to it }
+    }
 
     /** Ten questions of [day], the same on every device; the ones already answered come back revealed. */
     suspend fun dayGame(day: LocalDate): DayGame {

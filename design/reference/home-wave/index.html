@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<title>Моя волна: кольцо</title>
+<meta name="claude:search" content="Интерактивный макет главной музыкального приложения на телефоне: вокруг шара раскрывается кольцо, которым выбирают, что играть и с каким настроением. Под кольцом выбирают настроение: волной на тонкой линии или прозрачным стеклом. Можно крутить, бросать и нажимать; тёмная и светлая тема.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="fonts.css"><link rel="stylesheet" href="kit.css"><link rel="stylesheet" href="tuner.css"></head>
+<body>
+<main class="review-layout">
+  <section class="review-panel">
+    <h1>Моя волна: кольцо</h1>
+    <p class="review-intro">Нажмите на «Микс» под шаром. Кольцо крутится вместе с названиями, выбранное встаёт в окошко наверху. Тап в пустое место закрывает. Кольцо одно и то же, сверху переключается вид настроений.</p>
+    <div class="note" id="note"></div>
+    <div class="switches">
+      <label class="review-toggle"><input type="checkbox" id="light"> Светлая тема</label>
+      <label class="review-toggle"><input type="checkbox" id="still"> Без движения (настройка телефона)</label>
+      <label class="review-toggle"><input type="checkbox" id="click"> Щелчки звуком, если вибрации нет</label>
+    </div>
+  </section>
+  <section class="review-stage">
+    <div class="bar"><nav class="pick" role="tablist" aria-label="Вариант"><i></i>
+      <button role="tab" data-v="wave">Волна</button><button role="tab" data-v="glass">Стекло</button></nav><button class="full" id="full" aria-label="На весь экран"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+    <div class="fit"><div class="phone" data-theme="dark" data-mode="closed" data-v="wave">
+      <div class="sky"></div>
+      <div class="statusbar"><span>9:41</span><span class="sb-icons"><i></i><b></b></span></div>
+      <div class="hchip"><i></i><span></span></div>
+      <header class="top"><b>Musi<em>X</em></b><span>−4° · снег</span>
+        <svg class="ic" viewBox="0 0 24 24" stroke-width="1.8"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <svg class="ic" viewBox="0 0 24 24" stroke-width="1.8"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg></header>
+      <div class="rest vibe"><small>Твой вайб</small><p>Гитары погромче и что-нибудь под снег</p></div>
+      <div class="rest chips"><span class="lg"><i style="--a:#7d5cff;--b:#2a1f57"></i>Вечер у окна</span><span class="lg"><i style="--a:#3fa7b8;--b:#12333c"></i>Долгая дорога</span><span class="lg"><i style="--a:#c4577a;--b:#3a1424"></i>Громче</span></div>
+      <div class="rest ticket"><i style="--a:#5b7fd6;--b:#1b2140"></i><div><small>Альбом дня</small><b>Северный берег</b><small>Тихая комната · 2019</small></div><p>Гитары звучат негромко, голос держится рядом. Хорошо начать с третьей песни.</p><div class="go"><small>Ещё 6 песен</small><span>3 из 11</span></div></div>
+
+      <div class="layer"><canvas id="cv"></canvas><div class="grab" id="grab"></div><div id="puck" class="lg"></div><div id="moods" role="radiogroup" aria-label="Настроение"></div></div>
+      <div class="orb" id="orb"><div class="halo"></div><div class="body"><div class="blobs"><i></i><i></i><i></i><i></i></div><div class="capg"></div>
+        <svg viewBox="0 0 24 24"><path class="play" d="M8.2 5.4c0-.9 1-1.5 1.8-1l9.3 6.1c.7.5.7 1.5 0 2L10 18.6c-.8.5-1.8 0-1.8-1z"/><g class="pause"><rect x="6.4" y="5" width="4" height="14" rx="1.4"/><rect x="13.6" y="5" width="4" height="14" rx="1.4"/></g></svg></div></div>
+      <b class="title" id="title">Включить Поток</b><button class="capsule lg" id="capsule"><span></span><svg class="ic" viewBox="0 0 24 24" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg></button>
+
+      <div class="mini"><div class="mini-line"><i></i></div><div class="mini-art" style="background:linear-gradient(140deg,#5b7fd6,#1b2140)"></div><div class="mini-meta"><b>Третья остановка</b><small>Тихая комната</small></div><div class="rb"><svg class="pp" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></div></div>
+      <nav class="tabbar"><div class="tab" aria-current="page"><svg class="ic" viewBox="0 0 24 24" stroke-width="1.8"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>Главная</div><div class="tab"><svg class="ic" viewBox="0 0 24 24" stroke-width="1.8"><path d="M5 5v14M10 5v14M14.5 5.5l4 13"/></svg>Библиотека</div><div class="tab"><svg class="ic" viewBox="0 0 24 24" stroke-width="1.8"><path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8z"/></svg>Ассистент</div></nav>
+      <div class="gesturebar"></div>
+    </div></div>
+  </section>
+</main>
+<script>const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];</script>
+<script src="glass.js"></script><script src="tuner.js"></script>
+</body></html>

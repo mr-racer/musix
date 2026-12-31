@@ -186,7 +186,7 @@ internal fun AlbumTicket(
         ) {
             Row(Modifier.padding(end = 10.dp), verticalAlignment = Alignment.Top) {
                 Box(Modifier.pressable(onClick = onOpen)) {
-                    Cover(cover, d.title, d.artist.orEmpty(), Modifier.coverSource(coverSrc).flightSpot(FlightKey.albumCover(d.albumId), radius = 12.dp).testTag("ticket-cover"), size = coverSize, radius = 12.dp)
+                    Cover(cover, d.title, d.artist.orEmpty(), Modifier.coverSource(coverSrc).flightSpot(FlightKey.albumCover(d.albumId), radius = 12.dp).testTag("ticket-cover"), size = coverSize, radius = 12.dp, develop = true)
                 }
                 BoxWithConstraints(Modifier.weight(1f).padding(start = 12.dp, top = 1.dp)) {
                     // one line at full size, else two a size smaller: with these line heights the

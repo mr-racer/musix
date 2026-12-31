@@ -3,15 +3,24 @@ package ru.musixai.app.core.data
 import app.musix.api.models.AssistantFrontOut
 import app.musix.api.models.PastTurnsOut
 import app.musix.api.models.ReadyRequest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
+import ru.musixai.app.core.common.AppScope
 import ru.musixai.app.core.database.KvEntity
 import ru.musixai.app.core.database.MusixDatabase
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.network.ApiJson
 import ru.musixai.app.core.network.MusixApi
+import ru.musixai.app.core.network.SessionStore
 import ru.musixai.app.core.network.getJson
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.util.TimeZone
 import javax.inject.Inject
@@ -49,28 +58,76 @@ data class PastAnswers(val items: List<PastAnswer>, val more: OffsetDateTime?)
 data class FrontMoment(val day: LocalDate, val hour: Int, val sky: String) {
     val part: String get() = when (hour) { in 5..10 -> "morning"; in 11..16 -> "day"; in 17..22 -> "evening"; else -> "night" }
     internal val stamp: String get() = "$day $part $sky"
+
+    companion object {
+        /** The hours at which another page is due: the parts of the day and midnight. */
+        private val TURNS = listOf(0, 5, 11, 17, 23)
+
+        fun at(t: LocalDateTime, sky: String) = FrontMoment(t.toLocalDate(), t.hour, sky)
+
+        /** How long the page of [t] stays the right one. */
+        fun lasts(t: LocalDateTime): Duration {
+            val hour = TURNS.firstOrNull { it > t.hour }
+            val next = if (hour == null) t.toLocalDate().plusDays(1).atStartOfDay() else t.toLocalDate().atTime(hour, 0)
+            return Duration.between(t, next)
+        }
+    }
 }
 
 /**
  * The assistant's page (`GET /assistant/front`) and its past answers (`GET /assistant/history`). Neither asks
  * a model. The last page stays in Room for its moment only: a morning greeting never shows in the evening.
+ *
+ * The page is fetched ahead ([warm], from the shell: when the app comes to the front, when the sky or the part
+ * of the day changes), so the tab opens on a finished page. Two askers of one page share one request.
  */
 @Singleton
-class AssistantFrontRepository @Inject constructor(private val api: MusixApi, private val db: MusixDatabase) {
+class AssistantFrontRepository @Inject constructor(private val api: MusixApi, private val db: MusixDatabase, private val sessions: SessionStore, @AppScope private val scope: CoroutineScope) {
     @Serializable
-    private data class Kept(val stamp: String, val body: String)
+    private data class Kept(val stamp: String, val body: String, val at: Long = 0L)
 
-    suspend fun kept(now: FrontMoment): AssistantFront? = runCatching {
+    /** [owner]: the account it was made for; another one on this phone never sees it. */
+    private class Held(val owner: String?, val stamp: String, val at: Long, val front: AssistantFront)
+    private val owner: String? get() = sessions.current.accountId
+    @Volatile private var held: Held? = null
+    private val lock = Mutex()
+    private var flight: Pair<String, Deferred<AssistantFront>>? = null
+
+    /** The page of this moment when it is in memory: the tab's first frame is drawn with it. */
+    fun ready(now: FrontMoment): AssistantFront? = held?.takeIf { it.stamp == now.stamp && it.owner == owner }?.front
+
+    /** It was asked for so lately that asking again would bring the same. */
+    fun fresh(now: FrontMoment): Boolean = held?.let { it.stamp == now.stamp && it.owner == owner && System.currentTimeMillis() - it.at in 0 until FRESH_MS } == true
+
+    suspend fun kept(now: FrontMoment): AssistantFront? = ready(now) ?: runCatching {
         val k = ApiJson.decodeFromString(Kept.serializer(), db.mirror().kv(KEY) ?: return null)
-        if (k.stamp != now.stamp) null else ApiJson.decodeFromString(AssistantFrontOut.serializer(), k.body).model()
+        if (k.stamp != now.stamp) null
+        else ApiJson.decodeFromString(AssistantFrontOut.serializer(), k.body).model().also { held = Held(owner, k.stamp, k.at, it) }
     }.getOrNull()
 
-    suspend fun load(now: FrontMoment): AssistantFront {
+    /** Has the page of this moment at hand; asks the server only when the one kept is old. */
+    suspend fun warm(now: FrontMoment): AssistantFront {
+        val k = kept(now)
+        return if (k != null && fresh(now)) k else load(now)
+    }
+
+    suspend fun load(now: FrontMoment): AssistantFront = lock.withLock {
+        val key = "$owner ${now.stamp}"
+        flight?.takeIf { it.first == key && it.second.isActive }?.second ?: scope.async { fetch(now) }.also { flight = key to it }
+    }.await()
+
+    private suspend fun fetch(now: FrontMoment): AssistantFront {
+        val who = owner
         val tz = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
         val e = api.getJson("/api/v2/assistant/front?lang=ru&day=${now.day}&hour=${now.hour}&tz=$tz&sky=${now.sky}")
         val out = ApiJson.decodeFromJsonElement(AssistantFrontOut.serializer(), e)
-        db.mirror().putKv(KvEntity(KEY, ApiJson.encodeToString(Kept.serializer(), Kept(now.stamp, e.toString()))))
-        return out.model()
+        val at = System.currentTimeMillis()
+        val front = out.model()
+        if (who == owner) {
+            held = Held(who, now.stamp, at, front)
+            db.mirror().putKv(KvEntity(KEY, ApiJson.encodeToString(Kept.serializer(), Kept(now.stamp, e.toString(), at))))
+        }
+        return front
     }
 
     suspend fun past(before: OffsetDateTime? = null, limit: Int = 30): PastAnswers {
@@ -83,7 +140,10 @@ class AssistantFrontRepository @Inject constructor(private val api: MusixApi, pr
         )
     }
 
-    private companion object { const val KEY = "assistant.front" }
+    private companion object {
+        const val KEY = "assistant.front"
+        const val FRESH_MS = 30 * 60_000L
+    }
 }
 
 internal fun AssistantFrontOut.model(): AssistantFront {

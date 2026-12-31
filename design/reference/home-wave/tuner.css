@@ -1,0 +1,58 @@
+/* tuner.css — «Моя волна», the ring, round 2; tokens, glass and the shell are kit.css */
+.review-layout{grid-template-columns:minmax(280px,360px) 1fr;padding:24px 32px;height:100vh;height:100dvh}
+.review-panel{color-scheme:dark}.review-panel h1{font-size:32px}
+.note{display:grid;gap:10px;font:14px/1.5 'Noto Sans',system-ui,sans-serif;color:#eeeef3bd;border-top:1px solid #ffffff14;padding-top:14px}
+.note b{color:#eeeef3;font:600 17px Geist,sans-serif}
+.switches{display:grid;gap:10px;border-top:1px solid #ffffff14;padding-top:14px}
+.review-stage{gap:14px;min-height:0;height:100%}
+.bar{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;flex:none}
+.pick{position:relative;display:grid;grid-template-columns:repeat(2,1fr);width:min(100%,280px);padding:4px;border-radius:999px;background:#ffffff12}
+.pick button{position:relative;height:40px;text-align:center;font-size:14px;font-weight:500;color:#eeeef3b8;transition:color .2s}
+.pick button[aria-selected=true]{color:#fff;font-weight:600}
+.pick i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/2);border-radius:999px;background:#ffffff24;transition:transform .42s cubic-bezier(.22,1.1,.36,1)}
+.full{display:none;width:48px;height:48px;border-radius:50%;background:#ffffff12;place-items:center}
+.fit{flex:1;min-height:0;width:100%;display:flex;justify-content:center}
+.phone{--stage:calc(var(--H) - var(--tab) - var(--mini))}.phone .mini{bottom:var(--tab)}
+.sky{position:absolute;inset:0;z-index:-1;background:radial-gradient(120% 70% at 50% 0,#1a1a24,#0b0b10 62%,#08080b)}
+.sky::after{content:"";position:absolute;inset:0;opacity:.24;background:radial-gradient(95% 50% at 50% 38%,var(--c1),transparent 100%)}
+.phone[data-theme=light] .sky{background:radial-gradient(120% 70% at 50% 0,#fafaff,#ececf3 62%,#e3e2e8)}.phone[data-theme=light] .sky::after{opacity:.2}
+.top{position:absolute;top:32px;left:20px;right:18px;height:48px;display:flex;align-items:center;gap:22px;color:var(--muted)}
+.top b{font-size:22px;letter-spacing:-.02em;color:var(--text)}.top em{font-style:normal;color:oklch(62% .2 275)}.top span{flex:1;font-size:13px;margin-left:-12px}.phone .top svg.ic{width:20px;height:20px}
+/* the page stays where it is: it only steps back a little while the ring is open */
+.rest{position:absolute;left:20px;right:20px;transition:opacity .35s ease}.phone[data-mode=open] .rest{opacity:.5}
+.vibe{top:88px}.vibe small{font-size:13px;color:var(--muted)}.vibe p{font-size:26px;line-height:1.18;font-weight:600;letter-spacing:-.01em;text-wrap:balance;margin-top:2px}
+.title{position:absolute;left:0;right:0;top:0;text-align:center;font-size:20px;line-height:26px;font-weight:500;pointer-events:none;z-index:9}
+.capsule{position:absolute;left:50%;top:0;height:40px;padding:0 14px 0 16px;border-radius:20px;display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500;z-index:13;white-space:nowrap}
+.capsule::after{content:"";position:absolute;inset:-6px}.phone .capsule svg.ic{width:13px;height:13px;opacity:.75;transition:transform .4s var(--spring)}
+.phone[data-mode=open] .capsule svg.ic{transform:rotate(180deg)}
+.chips{bottom:calc(var(--tab) + var(--mini) + 208px);display:flex;gap:8px;right:-60px!important}.chips span{height:48px;border-radius:24px;display:flex;align-items:center;gap:10px;padding:0 16px 0 8px;font-size:14px;white-space:nowrap}
+.chips i,.ticket i{width:32px;height:32px;border-radius:8px;background:linear-gradient(140deg,var(--a),var(--b));flex:none}
+.ticket{bottom:calc(var(--tab) + var(--mini) + 14px);height:182px;border-radius:22px;background:var(--plate);padding:14px;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center}
+.ticket i{width:60px;height:60px;border-radius:12px}.ticket div{display:grid;gap:2px}.ticket b{font-size:16px;font-weight:600}.ticket small{font-size:12.5px;color:var(--subtle)}.ticket p{grid-column:1/-1;font:14px/1.35 var(--read);color:var(--muted)}
+.ticket .go{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}.go span{height:36px;border-radius:18px;padding:0 18px;display:grid;place-items:center;font-size:14px;font-weight:600;background:color-mix(in oklch,var(--brand) 34%,transparent)}
+.phone.short .ticket{display:none}.phone.short .chips{bottom:calc(var(--tab) + var(--mini) + 12px)}.phone.short .vibe{top:80px}.phone.short .vibe p{font-size:22px}
+
+/* the orb: the app's MembraneOrb; script places its centre, 132 across */
+.orb{position:absolute;left:0;top:0;width:132px;height:132px;margin:-66px 0 0 -66px;z-index:12;cursor:pointer;touch-action:none;will-change:transform;border-radius:50%}
+.orb .halo{position:absolute;inset:-14px;border-radius:50%;background:conic-gradient(var(--c1),var(--c2),var(--c3),var(--c1));filter:blur(8px);opacity:.6;-webkit-mask:radial-gradient(closest-side,#0000 62%,#000 72%);mask:radial-gradient(closest-side,#0000 62%,#000 72%);pointer-events:none}
+.orb .body{position:absolute;inset:0;border-radius:50%;overflow:hidden;background:var(--c1)}
+.blobs{position:absolute;inset:-6px;filter:blur(17px)}.blobs i{position:absolute;width:88%;height:88%;border-radius:50%}
+.blobs i:nth-child(1){background:var(--c3);left:-14%;top:26%}.blobs i:nth-child(2){background:var(--c4);left:26%;top:-16%}.blobs i:nth-child(3){background:var(--c1);left:-8%;top:-10%;width:66%;height:66%}.blobs i:nth-child(4){background:var(--c2);left:42%;top:36%;width:70%;height:70%}
+.capg{position:absolute;inset:24px;border-radius:50%;background:linear-gradient(150deg,rgba(255,255,255,.2),rgba(255,255,255,.03) 45%,rgba(255,255,255,.1)),rgba(18,16,30,.16);box-shadow:inset 0 0 0 1px rgba(255,255,255,.2)}
+.orb svg{position:absolute;inset:47px;fill:#fff}.orb .pause,.orb .play{transition:opacity .2s,transform .35s var(--spring);transform-origin:50% 50%}
+.orb .pause,.orb.on .play{opacity:0;transform:scale(.6)}.orb.on .pause{opacity:1;transform:none}
+
+/* the open layer */
+.layer{position:absolute;left:0;right:0;top:0;height:var(--stage);z-index:10;pointer-events:none}
+#cv,.grab{position:absolute;inset:0;width:100%;height:100%}.grab{touch-action:none}.phone[data-mode=open] .grab{pointer-events:auto}
+/* the moods: words on the sky, no tray under them */
+#moods{position:absolute;left:0;right:0;z-index:4;pointer-events:none}
+.mw{position:absolute;left:0;top:0;height:40px;font-size:14.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:var(--text);opacity:0;pointer-events:none;will-change:transform,opacity}
+.mw[aria-checked=true]{font-weight:600}
+#puck{position:absolute;left:0;top:0;height:38px;border-radius:19px;opacity:0;z-index:3;pointer-events:none;will-change:transform}
+.narrow .mw{font-size:13.5px}
+@media (max-width:760px){
+  .review-layout{display:flex;flex-direction:column;height:auto;padding:0}
+  .review-stage{height:100dvh;order:-1;padding-top:8px;gap:8px}.review-panel{order:1}
+  .fit{display:block}.phone{width:100%;height:100%}.full{display:grid}.pick{width:240px}
+}

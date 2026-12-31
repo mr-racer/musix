@@ -25,16 +25,17 @@ import ru.musixai.app.core.model.Home
 import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.model.Vibe
-import ru.musixai.app.core.model.WavePreset
 import ru.musixai.app.core.player.PlayerController
 import ru.musixai.app.core.player.PlayerState
 import ru.musixai.app.core.player.QueueMode
 import javax.inject.Inject
 
-/** [heard]: songs of the album of the day heard on this phone since the home came (the
+/** [ready] once the phone's own state (the player, the wave's choice) is known: until then nothing is claimed.
+ *  [heard]: songs of the album of the day heard on this phone since the home came (the
  *  server's `heard` catches up on the next fetch). */
 data class HomeUi(
     val home: Home? = null,
+    val ready: Boolean = true,
     val refreshing: Boolean = false,
     val tracks: Int = 0,
     val player: PlayerState = PlayerState(),
@@ -43,12 +44,12 @@ data class HomeUi(
     val searchResults: CatalogSearchResults = CatalogSearchResults(ready = true),
 )
 
-/** «Настроить волну»: open or not, the presets (null: loading), the choice, a failed save.
+/** «Настроить волну»: open or not, the choice, a failed save.
  *  [shown] is the choice just tapped: it holds until the save lands, so a tap never flickers
  *  back to the old chip for the half second of the round trip (the owner, 2026-10-02). */
 data class Tune(
-    val open: Boolean = false, val presets: List<WavePreset>? = null, val familiarity: String = "mix", val sound: String? = null,
-    val error: String? = null, val shown: Pair<String, String?>? = null, val saved: Boolean = false,
+    val open: Boolean = false, val familiarity: String = "mix", val sound: String? = null,
+    val error: String? = null, val shown: Pair<String, String?>? = null,
 )
 
 private data class HomeSearchLocal(
@@ -94,15 +95,16 @@ class HomeViewModel @Inject constructor(
     }
 
     val ui: StateFlow<HomeUi> = combine(
-        repo.home,
+        // null until there is a home: the orb and the search must not wait for it on a new account
+        repo.home.onStart<Home?> { emit(null) },
         combine(refreshing, library.trackCount, ::Pair),
         player.state,
         combine(tune, repo.wave) { t, w -> val v = t.shown ?: w; t.copy(familiarity = v.first, sound = v.second) },
         combine(heard, searchResultsFlow, ::Pair),
     ) { h, (r, n), p, t, (s, sr) ->
-        val key = h.dayAlbum?.let { "${it.albumId}·${it.day}" }
-        HomeUi(h, r, n, p, t, if (s.first == key) s.second else emptySet(), sr)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUi())
+        val key = h?.dayAlbum?.let { "${it.albumId}·${it.day}" }
+        HomeUi(h, true, r, n, p, t, if (s.first == key) s.second else emptySet(), sr)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUi(ready = false))
 
     init {
         refresh()
@@ -175,11 +177,13 @@ class HomeViewModel @Inject constructor(
         player.playTracks(ids, if (first < 0 || AlbumDayText.progress(d.tracks, here).done) 0 else first, "album")
     }
 
-    fun closeTune() = tune.update { it.copy(open = false, error = null) }
+    fun closeTune() = tune.update { it.copy(open = false) }
 
     fun refresh() = viewModelScope.launch {
         refreshing.value = true
-        runCatching { repo.refresh() }
+        var wait = 2_000L
+        // with nothing kept from before the page has only its placeholders: it keeps asking
+        while (runCatching { repo.refresh() }.isFailure && ui.value.home == null) { delay(wait); wait = (wait * 2).coerceAtMost(30_000L) }
         refreshing.value = false
     }
 
@@ -189,40 +193,29 @@ class HomeViewModel @Inject constructor(
         if (p.mode == QueueMode.STREAM && p.trackId != null) player.toggle() else player.startStream()
     }
 
-    /** «Настроить волну» opens and closes; the presets come once, on the first open. */
-    fun toggleTune() {
-        tune.update { it.copy(open = !it.open, error = null, saved = false, shown = if (restart?.isActive == true) it.shown else null) }
-        if (tune.value.open && tune.value.presets.isNullOrEmpty()) viewModelScope.launch {
-            val list = runCatching { repo.presets() }.getOrNull()
-            tune.update { it.copy(presets = list ?: emptyList(), error = if (list == null) "Сервер не ответил — попробуйте ещё раз" else null) }
-        }
-    }
+    /** «Настроить волну» opens and closes. */
+    fun toggleTune() = tune.update { it.copy(open = !it.open, error = null, shown = if (restart?.isActive == true) it.shown else null) }
 
     private var restart: kotlinx.coroutines.Job? = null
 
-    /**
-     * A tap on a chip. «Что» picks one; a tap on the picked one goes back to «Микс» (the
-     * default). «Звук» is optional; a tap on the picked one drops it. The panel shows the
-     * new choice at once, and only a failed save takes it back. A playing «Поток» restarts
-     * once the taps settle (600 ms), not once per tap.
-     */
-    fun pick(p: WavePreset) {
-        val now = ui.value.tune
-        val fam = if (p.row == "familiarity") (if (now.familiarity == p.id) DEFAULT else p.id) else now.familiarity
-        val sound = if (p.row == "sound") (if (now.sound == p.id) null else p.id) else now.sound
-        choose(fam, sound)
+    /** The ring or the wave under it came to rest on another choice. It shows at once, and only a failed save takes it back.
+     *  A playing «Поток» restarts once the hand is done (600 ms), not on every turn. */
+    fun setWave(familiarity: String, sound: String?) {
+        val now = tune.value.shown ?: ui.value.tune.let { it.familiarity to it.sound }
+        if (now != familiarity to sound) choose(familiarity, sound)
     }
 
-    /** «Сбросить»: back to the plain wave (Микс, any sound). */
-    fun resetTune() = choose(DEFAULT, null)
-
     private fun choose(fam: String, sound: String?) {
-        tune.update { it.copy(shown = fam to sound, error = null, saved = false) }
+        tune.update { it.copy(shown = fam to sound, error = null) }
         restart?.cancel()
         restart = viewModelScope.launch {
             val ok = runCatching { repo.setWave(fam, sound) }.isSuccess
-            tune.update { if (it.shown != fam to sound) it else if (ok) it.copy(saved = true) else it.copy(shown = null, error = "Не сохранилось — нет связи с сервером") }
-            if (!ok) return@launch
+            if (!ok) {
+                tune.update { if (it.shown != fam to sound) it else it.copy(shown = null, error = "Не сохранилось: нет связи") }
+                delay(ERROR_MS)
+                tune.update { it.copy(error = null) }
+                return@launch
+            }
             kotlinx.coroutines.delay(600)
             // the mirror has it by now: let go, so a change made on another device shows here
             tune.update { if (it.shown == fam to sound) it.copy(shown = null) else it }
@@ -232,7 +225,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private companion object {
-        const val DEFAULT = "mix"
+        const val ERROR_MS = 4_000L
         const val HEARD_MS = 240_000L
     }
 

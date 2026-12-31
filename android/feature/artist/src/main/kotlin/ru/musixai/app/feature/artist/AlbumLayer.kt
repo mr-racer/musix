@@ -3,7 +3,6 @@ package ru.musixai.app.feature.artist
 import ru.musixai.app.core.designsystem.text
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -71,6 +70,7 @@ import kotlinx.coroutines.launch
 import ru.musixai.app.core.data.ArtistRepository
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
+import ru.musixai.app.core.designsystem.content.CoverField
 import ru.musixai.app.core.designsystem.content.CoverStack
 import ru.musixai.app.core.designsystem.content.ProgressiveImage
 import ru.musixai.app.core.designsystem.content.StackItem
@@ -104,6 +104,7 @@ import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.surface.rememberGlassSource
 import ru.musixai.app.core.model.AlbumPage
 import ru.musixai.app.core.model.ArtistPage
+import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.player.PlayerController
 import ru.musixai.app.core.player.PlayerState
 import javax.inject.Inject
@@ -169,6 +170,9 @@ fun rememberAlbumHost(): AlbumHost = remember { AlbumHost() }
 class AlbumViewModel @Inject constructor(private val repo: ArtistRepository, private val player: PlayerController) : ViewModel() {
     private val _album = MutableStateFlow<AlbumPage?>(null)
     val album: StateFlow<AlbumPage?> = _album
+    private val _cover = MutableStateFlow<Pair<String, Image?>?>(null)
+    /** The cover of the album being opened, out of the phone's own library: the page's colours do not wait for the network. */
+    val cover: StateFlow<Pair<String, Image?>?> = _cover
     private val _artist = MutableStateFlow<ArtistPage?>(null)
     val artist: StateFlow<ArtistPage?> = _artist
     val error = MutableStateFlow(false)
@@ -182,6 +186,7 @@ class AlbumViewModel @Inject constructor(private val repo: ArtistRepository, pri
         offline.value = false
         _album.value = repo.cachedAlbum(id)
         job = viewModelScope.launch {
+            launch { _cover.value = id to runCatching { repo.cover(id) }.getOrNull() }
             val a = runCatching { repo.album(id) }.getOrElse {
                 if (_album.value == null) error.value = true else offline.value = true
                 return@launch
@@ -538,6 +543,7 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
 
     val id = shown ?: return
     val album by vm.album.collectAsStateWithLifecycle()
+    val known by vm.cover.collectAsStateWithLifecycle()
     val artist by vm.artist.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
     val offline by vm.offline.collectAsStateWithLifecycle()
@@ -614,9 +620,8 @@ fun AlbumLayer(host: AlbumHost, currentArtist: () -> String?, onArtist: (String)
         Box(Modifier.fillMaxSize().glassSource(src)) {
             // clipped: the field is scaled up 1.24 and its bare lower edge used to hang under the mini-player
             Box(Modifier.fillMaxSize().clipToBounds().graphicsLayer { alpha = host.back.coerceIn(0f, 1f) }.background(c.bg)) {
-                Crossfade(a?.image?.bg ?: a?.image?.url(96), label = "field") { f ->
-                    AsyncImage(f, null, Modifier.fillMaxSize().graphicsLayer { scaleX = 1.24f; scaleY = 1.24f }, contentScale = ContentScale.Crop)
-                }
+                val pic = a?.image ?: known?.takeIf { it.first == id }?.second
+                CoverField(id, env.source?.picture, pic?.blurhash, pic?.bg, Modifier.fillMaxSize())
                 // the field keeps its colour down to the bottom: the matte leaf shows it
                 Box(Modifier.fillMaxSize().background(
                     if (dark) Brush.verticalGradient(0f to Color(0x330A0A0D), 0.45f to Color(0x800A0A0D), 1f to c.bg.copy(alpha = 0.78f))

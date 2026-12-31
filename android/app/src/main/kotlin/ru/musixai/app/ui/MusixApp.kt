@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -151,6 +152,8 @@ class AppViewModel @Inject constructor(
     val assistantTurns: AssistantTurns,
     private val prefetch: ru.musixai.app.feature.player.PlayerPrefetch,
     private val shelves: ru.musixai.app.core.data.ShelfRepository,
+    private val home: ru.musixai.app.core.data.HomeRepository,
+    private val assistant: ru.musixai.app.feature.assistant.AssistantWarmup,
 ) : ViewModel() {
     /** The library has a shelf the listener has not seen: a dot on its icon. */
     val newShelf = shelves.unseen.stateIn(viewModelScope, SharingStarted.Eagerly, false)
@@ -163,8 +166,12 @@ class AppViewModel @Inject constructor(
 
     init {
         viewModelScope.launch { auth.signedIn.collect { if (it) { runCatching { updates.check() }; prefetch.start(viewModelScope) } } }
+        viewModelScope.launch { auth.signedIn.collect { if (it) runCatching { home.prime() } } }
         shelves.follow(viewModelScope)
     }
+
+    /** While the app is in front: the assistant's page is at hand before its tab is opened. */
+    suspend fun keepWarm() = assistant.follow()
 
     fun install(r: ru.musixai.app.core.data.Release) = viewModelScope.launch { runCatching { updates.install(r) }.onFailure { updates.progress.value = "Не удалось: ${it.message}" } }
 }
@@ -222,6 +229,8 @@ internal fun NavHostController.toTab(dest: Any) {
 @Composable
 private fun Shell(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.player.connect() }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(owner) { owner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { vm.keepWarm() } }
     val nav = rememberNavController()
     val newShelf by vm.newShelf.collectAsStateWithLifecycle()
     // a link while the app is open (singleTask: it arrives as a new intent) — musix://catalog
@@ -497,7 +506,6 @@ private fun Routes(nav: NavHostController, albums: AlbumHost, openPlayer: () -> 
         composable<HomeDest> { Page {
             HomeRoute(
                 onSettings = { nav.navigate(SettingsDest) },
-                onLibrary = { nav.toTab(LibraryDest) },
                 onArtist = { nav.navigate(ArtistDest(it)) },
                 onAlbum = albums::open,
             )

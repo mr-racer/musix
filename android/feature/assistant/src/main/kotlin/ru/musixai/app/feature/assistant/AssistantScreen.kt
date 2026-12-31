@@ -107,6 +107,8 @@ import ru.musixai.app.core.designsystem.motion.DotOrb
 import ru.musixai.app.core.designsystem.motion.DotOrbState
 import ru.musixai.app.core.designsystem.motion.Falling
 import ru.musixai.app.core.designsystem.motion.MusixSprings
+import ru.musixai.app.core.designsystem.motion.Reveal
+import ru.musixai.app.core.designsystem.motion.RevealStyle
 import ru.musixai.app.core.designsystem.motion.WeatherBall
 import ru.musixai.app.core.designsystem.motion.WeatherBar
 import ru.musixai.app.core.designsystem.motion.WeatherCap
@@ -421,8 +423,10 @@ private fun Page(
                     if (ui.tiles.isNotEmpty()) Box(Modifier.rise(distance = 18.dp, durationMs = 420, entry = entry)) { RequestTiles(ui.tiles, still, flying = { room.word?.key == it && room.titleAt != null && room.t.value > 0f }) { r, at -> if (enabled) onAsk(r, at) } }
                 }
             }
-            ui.day?.takeIf { it.available || it.finished || it.answered > 0 }?.let { d ->
-                Box(Modifier.padding(top = 26.dp).rise(delayMs = 70, distance = 18.dp, durationMs = 420, entry = entry)) { GameCard(d, onGame) }
+            // a status that comes after the page opens its own place: the cards under it slide, they do not jump
+            val game = ui.day?.takeIf { it.available || it.finished || it.answered > 0 }
+            Reveal(game != null, style = RevealStyle.Collapse) {
+                game?.let { d -> Box(Modifier.padding(top = 26.dp)) { GameCard(d, onGame) } }
             }
             ui.front?.cards?.takeIf { it.isNotEmpty() }?.let { cards ->
                 Column(Modifier.padding(top = 26.dp).rise(delayMs = 140, distance = 18.dp, durationMs = 420, entry = entry)) { FactDeck(cards, onFact) }

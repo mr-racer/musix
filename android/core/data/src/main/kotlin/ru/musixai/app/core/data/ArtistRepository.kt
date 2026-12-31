@@ -9,6 +9,7 @@ import ru.musixai.app.core.model.ArtistPage
 import ru.musixai.app.core.model.ArtistYou
 import ru.musixai.app.core.model.Credit
 import ru.musixai.app.core.model.Grammy
+import ru.musixai.app.core.model.Image
 import ru.musixai.app.core.model.ShelfAlbum
 import ru.musixai.app.core.network.MusixApi
 import java.util.UUID
@@ -32,6 +33,7 @@ class ArtistRepository @Inject constructor(private val api: MusixApi, private va
     /** The page from memory, if it was loaded (or prefetched) this session. */
     fun cached(id: String): ArtistPage? = pages[id]
     fun cachedAlbum(id: String): AlbumPage? = albums[id]
+    suspend fun cover(albumId: String): Image? = library.albumCover(albumId)
 
     suspend fun page(id: String): ArtistPage {
         val uuid = UUID.fromString(id)

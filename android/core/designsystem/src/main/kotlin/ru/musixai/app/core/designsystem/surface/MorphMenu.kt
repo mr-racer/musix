@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import ru.musixai.app.core.designsystem.LocalBottomChromeHeight
 import ru.musixai.app.core.designsystem.MusixTheme
 import ru.musixai.app.core.designsystem.motion.MusixSprings
 import kotlin.math.roundToInt
@@ -172,9 +173,11 @@ fun MorphMenu(
         var contentH by remember { mutableIntStateOf(0) }
         Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black.copy(alpha = scrim * p.value.coerceIn(0f, 1f))) }
             .pointerInput(Unit) { detectTapGestures { onClose() } })
-        // the panel under the anchor, lifted above system bars / IME when it would run off the bottom
+        // the panel under the anchor, lifted above the system bars, the keyboard and the shell's own bars (the
+        // mini-player and the tabs lie over the page: a panel under them could not be reached) when it would run off
+        val chrome = with(density) { LocalBottomChromeHeight.current.toPx() }
         val topInset = WindowInsets.statusBars.getTop(density).toFloat()
-        val bottomInset = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density)).toFloat()
+        val bottomInset = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density)).toFloat().coerceAtLeast(chrome)
         val top = minOf(anchor.top, h - bottomInset - contentH - margin).coerceAtLeast(topInset + margin / 2)
         val targetW = if (maxWidth != null) minOf(w - margin * 2f, with(density) { maxWidth.toPx() }) else (w - margin * 2f)
         val targetLeft = if (maxWidth != null) {

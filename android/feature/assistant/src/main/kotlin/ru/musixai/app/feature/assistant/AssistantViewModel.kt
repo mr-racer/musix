@@ -38,8 +38,7 @@ import ru.musixai.app.core.data.StatsRepository
 import ru.musixai.app.core.designsystem.motion.DotOrbState
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.player.PlayerController
-import java.time.LocalDate
-import java.time.LocalTime
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import javax.inject.Inject
 
@@ -59,7 +58,8 @@ class AssistantViewModel @Inject constructor(
     private val stats: StatsRepository,
     home: HomeRepository,
 ) : ViewModel() {
-    private val _ui = MutableStateFlow(AssistantUi(moment = now(home.sky)))
+    // the shell has fetched the page ahead (AssistantWarmup): the first frame is drawn with it
+    private val _ui = MutableStateFlow(now(home.sky).let { m -> AssistantUi(moment = m, front = fronts.ready(m), day = quiz.known(m.day)) })
     val ui: StateFlow<AssistantUi> = _ui
 
     private val _notes = Channel<String>(Channel.BUFFERED)
@@ -70,21 +70,21 @@ class AssistantViewModel @Inject constructor(
     private var loading: Job? = null
     private var nextId = 1L
     private var sky = home.sky
-    private var frontAt = 0L
     /** Answers opened from the history in this visit: the second time there is nothing to wait for. */
     private val opened = LinkedHashMap<String, AsxTurn>()
 
     init {
         viewModelScope.launch { home.home.map { it.weather?.kind.orEmpty() }.distinctUntilChanged().collect { sky = it; refresh() } }
         viewModelScope.launch { stats.listeningPhrases.collect { l -> if (l.isNotEmpty()) _ui.update { it.copy(statsPhrases = l.shuffled()) } } }
-        viewModelScope.launch { if (_ui.value.statsPhrases.isEmpty()) runCatching { stats.refresh() } }
+        // kept ones are read at once; only a phone that has none asks, and not while the page itself is on its way
+        viewModelScope.launch { delay(4_000); if (_ui.value.statsPhrases.isEmpty()) runCatching { stats.refresh() } }
         viewModelScope.launch {
             // only the song and play/pause: never the 4 Hz position
             player.state.map { it.trackId to it.isPlaying }.distinctUntilChanged().collect { (id, on) -> _ui.update { it.copy(playingTrackId = id, isPlaying = on) } }
         }
     }
 
-    private fun now(sky: String) = FrontMoment(LocalDate.now(), LocalTime.now().hour, sky)
+    private fun now(sky: String) = FrontMoment.at(LocalDateTime.now(), sky)
 
     /** The page for this moment. Called when the page comes back too: the hour and the day move on by themselves. */
     fun refresh(force: Boolean = false) {
@@ -92,14 +92,13 @@ class AssistantViewModel @Inject constructor(
         val old = _ui.value
         viewModelScope.launch { runCatching { quiz.dayStatus(m.day) }.onSuccess { d -> _ui.update { it.copy(day = d) } } }
         val same = old.front != null && old.moment.day == m.day && old.moment.part == m.part && old.moment.sky == m.sky
-        if (same && !force && System.currentTimeMillis() - frontAt < STALE_MS) return
-        if (!same) _ui.update { it.copy(moment = m) }
+        if (same && !force && fronts.fresh(m)) return
+        if (!same) _ui.update { it.copy(moment = m, front = fronts.ready(m) ?: it.front, deal = 0) }
         loading?.cancel()
         loading = viewModelScope.launch {
-            if (!same) fronts.kept(m)?.let { f -> _ui.update { it.copy(front = f, deal = 0) } }
+            if (!same) fronts.kept(m)?.let { f -> _ui.update { it.copy(front = f) } }
             try {
-                val f = fronts.load(m)
-                frontAt = System.currentTimeMillis()
+                val f = if (force) fronts.load(m) else fronts.warm(m)
                 _ui.update { it.copy(front = f, offline = false, asleep = false) }
             } catch (e: CancellationException) {
                 throw e
@@ -302,7 +301,6 @@ class AssistantViewModel @Inject constructor(
     suspend fun artistId(slug: String): String? = turns.artistId(slug)
 
     private companion object {
-        const val STALE_MS = 30 * 60_000L
         const val KEEP_SHOWN = 120
     }
 }

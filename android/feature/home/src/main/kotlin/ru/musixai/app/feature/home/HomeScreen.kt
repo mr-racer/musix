@@ -1,7 +1,18 @@
 package ru.musixai.app.feature.home
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +52,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -69,6 +80,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import ru.musixai.app.core.designsystem.LocalBottomChromeHeight
 import ru.musixai.app.core.designsystem.LocalStageHeight
 import ru.musixai.app.core.designsystem.MusixIcons
 import ru.musixai.app.core.designsystem.MusixTheme
@@ -82,7 +94,10 @@ import ru.musixai.app.core.designsystem.gesture.HapticCue
 import ru.musixai.app.core.designsystem.gesture.LocalMusixHaptics
 import ru.musixai.app.core.designsystem.gesture.pressable
 import ru.musixai.app.core.designsystem.hexColor
+import ru.musixai.app.core.designsystem.motion.Arrive
+import ru.musixai.app.core.designsystem.motion.Leave
 import ru.musixai.app.core.designsystem.motion.LocalCoverFlight
+import ru.musixai.app.core.designsystem.motion.Swap
 import ru.musixai.app.core.designsystem.motion.coverSource
 import ru.musixai.app.core.designsystem.motion.rememberCoverSource
 import ru.musixai.app.core.designsystem.motion.rememberReducedMotion
@@ -90,7 +105,6 @@ import ru.musixai.app.core.designsystem.oklch
 import ru.musixai.app.core.designsystem.stageTall
 import ru.musixai.app.core.designsystem.surface.GlassScene
 import ru.musixai.app.core.designsystem.surface.GlassTone
-import ru.musixai.app.core.designsystem.surface.MorphFrom
 import ru.musixai.app.core.designsystem.surface.MorphMenu
 import ru.musixai.app.core.designsystem.surface.liquidGlass
 import ru.musixai.app.core.designsystem.surface.rememberMorph
@@ -98,7 +112,6 @@ import ru.musixai.app.core.model.CatalogSearchResults
 import ru.musixai.app.core.model.Home
 import ru.musixai.app.core.model.Track
 import ru.musixai.app.core.model.Vibe
-import ru.musixai.app.core.model.WavePreset
 import ru.musixai.app.core.model.Weather
 import ru.musixai.app.core.player.QueueMode
 import kotlin.math.roundToInt
@@ -106,7 +119,6 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeRoute(
     onSettings: () -> Unit,
-    onLibrary: () -> Unit,
     onArtist: (String) -> Unit = {},
     onAlbum: (String) -> Unit = {},
     vm: HomeViewModel = hiltViewModel(),
@@ -116,7 +128,6 @@ fun HomeRoute(
         orb = vm::orb,
         vibe = vm::playVibe,
         settings = onSettings,
-        library = onLibrary,
         artist = onArtist,
         album = onAlbum,
         searchQuery = vm::setSearchQuery,
@@ -125,8 +136,7 @@ fun HomeRoute(
         listen = vm::albumDay,
         tune = vm::toggleTune,
         closeTune = vm::closeTune,
-        pick = { vm.pick(it) },
-        reset = vm::resetTune,
+        wave = vm::setWave,
     ))
 }
 
@@ -136,7 +146,6 @@ class HomeActions(
     val orb: () -> Unit = {},
     val vibe: (Vibe) -> Unit = {},
     val settings: () -> Unit = {},
-    val library: () -> Unit = {},
     val artist: (String) -> Unit = {},
     val album: (String) -> Unit = {},
     val searchQuery: (String) -> Unit = {},
@@ -145,8 +154,7 @@ class HomeActions(
     val listen: () -> Unit = {},
     val tune: () -> Unit = {},
     val closeTune: () -> Unit = {},
-    val pick: (WavePreset) -> Unit = {},
-    val reset: () -> Unit = {},
+    val wave: (String, String?) -> Unit = { _, _ -> },
 )
 
 private val BRAND_BLOBS = listOf(Color(0xFF7C5BFF), Color(0xFFFF78C8), Color(0xFFE0B341), Color(0xFFB06BFF))
@@ -157,7 +165,8 @@ private val BRAND_BLOBS = listOf(Color(0xFF7C5BFF), Color(0xFFFF78C8), Color(0xF
  * and the album of the day as a ticket. The hero is the only flexible block: the free height
  * flows into it, so the ticket always sits 12 dp above the mini-player. The page height picks
  * the hero's form (a compact row / a row / a centred column, [heroSpec]).
- * The tuner and the search open as morphing panels from their anchors ([MorphMenu]).
+ * The search opens as a morphing panel from its button ([MorphMenu]); the wave is set by a ring that opens around the orb
+ * while the page stays ([WaveRingLayer], the owner's choice of 2026-12-31).
  */
 @Composable
 fun HomeScreen(ui: HomeUi, a: HomeActions) {
@@ -174,11 +183,15 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
     val imeBottomPx = WindowInsets.ime.getBottom(density)
     var sceneBounds by remember { mutableStateOf(Rect.Zero) }
     val origin = sceneBounds.topLeft
-    var capsule by remember { mutableStateOf<Rect?>(null) }
+    var heroAt by remember { mutableStateOf(Rect.Zero) }
+    var pageAt by remember { mutableStateOf(Rect.Zero) }
     var searchAt by remember { mutableStateOf<Rect?>(null) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     val searchFieldState = rememberTextFieldState()
-    val tuneMorph = rememberMorph(ui.tune.open, reduced)
+    val ring = rememberWaveRing(ui.tune, a.wave, a.closeTune)
+    val spot = remember(heroAt, pageAt, origin, density) { ringSpot(heroAt.translate(-origin), pageAt.translate(-origin), density.density) }
+    // the neighbours step back while the ring is open; on a phone too low for it they give it their room
+    val back = { mix(1f, if (spot.spills) 0f else .5f, ring.progress.coerceIn(0f, 1f)) }
     val searchMorph = rememberMorph(searchOpen, reduced)
 
     LaunchedEffect(searchFieldState, searchOpen) {
@@ -195,7 +208,8 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
         }
     }
 
-    val bottomChrome = ru.musixai.app.core.designsystem.LocalBottomChromeHeight.current
+    // the bars grow when a song is there to show: the page gives them the room, it does not jump
+    val bottomChrome by animateDpAsState(LocalBottomChromeHeight.current, if (reduced) snap() else spring(dampingRatio = 1f, stiffness = 260f), label = "chrome")
 
     GlassScene(
         Modifier.fillMaxSize().onGloballyPositioned { sceneBounds = it.boundsInRoot() },
@@ -204,28 +218,26 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
         BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(bottom = bottomChrome)) {
             val spec = heroSpec(maxHeight.value)
             val gap = when (spec.form) { HeroForm.Compact -> 6.dp; HeroForm.Row -> 10.dp; HeroForm.Column -> 12.dp }
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(bottom = 12.dp).onGloballyPositioned { val b = it.boundsInRoot(); pageAt = Rect(b.left, b.top + with(density) { 48.dp.toPx() }, b.right, b.bottom) }) {
                 Header(home, searchAlpha = { searchMorph.anchorAlpha }, onSearchAt = { searchAt = it }, onSearch = { searchOpen = true }, a)
-                VibePhrase(home, spec.form)
-                Hero(ui, spec, blobs, reduced, wave, capsuleAlpha = { tuneMorph.anchorAlpha }, onCapsuleAt = { capsule = it }, a, Modifier.weight(1f).testTag("home-hero"))
-                Vibes(home, a.vibe)
-                home?.dayAlbum?.let { d ->
+                VibePhrase(home, spec.form, Modifier.graphicsLayer { alpha = back() }.padding(top = gap))
+                Hero(ui, spec, blobs, reduced, wave, ring, spot, origin, a, Modifier.weight(1f).padding(top = gap).onGloballyPositioned { heroAt = it.boundsInRoot() }.testTag("home-hero"))
+                Arriving(home == null, home?.takeIf { it.vibes.isNotEmpty() }, { h -> h.vibes.take(6).map { it.id } }, 70, Modifier.bleed(16.dp).graphicsLayer { alpha = back() }, ghost = { VibesGhost(Modifier.padding(top = gap)) }) { h ->
+                    Vibes(h, a.vibe, Modifier.padding(top = gap))
+                }
+                Arriving(home == null, home?.dayAlbum, { it.albumId to it.day }, 140, Modifier.graphicsLayer { alpha = back() }, ghost = { TicketGhost(spec.form == HeroForm.Compact, Modifier.padding(top = gap)) }) { d ->
                     val p = ui.player
                     val ids = remember(d) { d.tracks.map { it.id }.toSet() }
                     val playingAlbum = p.mode == QueueMode.LIST && p.trackId in ids
                     AlbumTicket(
-                        d, d.coverImageId?.let { home.images[it] }, dense = spec.form == HeroForm.Compact, extraHeard = ui.heard,
+                        d, d.coverImageId?.let { home?.images?.get(it) }, dense = spec.form == HeroForm.Compact, extraHeard = ui.heard,
                         albumPlaying = playingAlbum, isPlaying = p.isPlaying, currentTrackId = p.trackId, reduced = reduced,
-                        onListen = a.listen, onOpen = { a.album(d.albumId) }, modifier = Modifier.testTag("home-ticket"),
+                        onListen = a.listen, onOpen = { a.album(d.albumId) }, modifier = Modifier.padding(top = gap).testTag("home-ticket"),
                     )
                 }
             }
         }
-        // the capsule itself grows into the tuner, its glass edge and all (the owner, 2026-11-15)
-        MorphMenu(tuneMorph, capsule?.translate(-origin), a.closeTune, radiusFrom = 20.dp, scrim = 0.28f, glass = GlassTone.Deep,
-            from = MorphFrom(glass = GlassTone.Chip, shadow = true, face = { CapsuleFace(ui.tune) })) {
-            TunerPanel(ui.tune, a.pick, a.reset, a.closeTune)
-        }
+        WaveRingLayer(ring, spot, blobs[0], ui.tune.error, a.closeTune)
         val anchorRootTop = searchAt?.top ?: origin.y
         val anchorLocalTop = (anchorRootTop - origin.y).coerceAtLeast(0f)
         val marginPx = with(density) { 18.dp.toPx() }
@@ -262,7 +274,7 @@ fun HomeScreen(ui: HomeUi, a: HomeActions) {
     }
 }
 
-/** «MusiX  +4° · ясно      [▤] (⌕) (⚙)»: the library stack, the search, the settings, 48 each. */
+/** «MusiX  +4° · ясно      (⌕) (⚙)»: the search and the settings, 48 each (the library is a tab). */
 @Composable
 private fun Header(home: Home?, searchAlpha: () -> Float, onSearchAt: (Rect) -> Unit, onSearch: () -> Unit, a: HomeActions) {
     val c = MusixTheme.colors
@@ -273,9 +285,10 @@ private fun Header(home: Home?, searchAlpha: () -> Float, onSearchAt: (Rect) -> 
         }, style = MusixTheme.type.body.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em, color = c.text))
         // the weather takes what the buttons leave and ellipsizes on a narrow phone
         Box(Modifier.weight(1f).padding(start = 10.dp)) {
-            home?.weather?.let { Text(weatherLine(it), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.type.body.copy(fontSize = 13.sp, color = c.textMuted)) }
+            Arriving(home == null, home?.weather?.let(::weatherLine)?.takeIf { it.isNotEmpty() }, { it }, 0, contentAlignment = Alignment.CenterStart, ghost = { Skel(Modifier.size(86.dp, 13.dp), radius = 5.dp) }) {
+                Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MusixTheme.type.body.copy(fontSize = 13.sp, color = c.textMuted))
+            }
         }
-        LibraryStack(home, a.library)
         Box(Modifier.size(48.dp).pressable(onClick = onSearch).semantics { contentDescription = "Поиск" }, contentAlignment = Alignment.Center) {
             Box(Modifier.size(40.dp).onGloballyPositioned { onSearchAt(it.boundsInRoot()) }.graphicsLayer { alpha = searchAlpha() },
                 contentAlignment = Alignment.Center) { Icon(MusixIcons.Search, null, Modifier.size(18.dp), tint = c.textMuted) }
@@ -292,37 +305,85 @@ internal fun weatherLine(w: Weather): String {
     return listOfNotNull(t, kind).joinToString(" · ")
 }
 
-/** Three fresh covers fanned at 32 dp: the way to the library. */
+/**
+ * A block of the page whose words and pictures come with the home. While they are on the way ([waiting])
+ * its place is held by [ghost], so nothing under or over it moves when they land; then the ghost gives way
+ * and the block comes in, each [delayMs] after the ones above it: one arrival, top to bottom, not four
+ * pops. A home kept from the last time is there before the ghost would show (it waits a moment itself).
+ * A fresh answer with other words ([key]) changes places with the old one the same way.
+ */
 @Composable
-private fun LibraryStack(home: Home?, onClick: () -> Unit) {
-    val covers = home?.recentlyAdded.orEmpty().distinctBy { it.albumId ?: it.id }.take(3)
-    Box(Modifier.size(48.dp).pressable(onClick = onClick).semantics { contentDescription = "Библиотека" }, contentAlignment = Alignment.Center) {
-        val tilt = listOf(-9f, 0f, 9f)
-        covers.forEachIndexed { i, t ->
-            Box(Modifier.offset(x = ((i - 1) * 5).dp).rotate(tilt[i])) {
-                Cover(t.coverImageId?.let { home?.images?.get(it) }, t.album ?: t.title, t.artist, size = 28.dp, radius = 6.dp)
-            }
+private fun <T : Any> Arriving(
+    waiting: Boolean, value: T?, key: (T) -> Any?, delayMs: Int, modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart, ghost: @Composable () -> Unit, content: @Composable (T) -> Unit,
+) {
+    val reduced = rememberReducedMotion()
+    AnimatedContent(
+        value, modifier,
+        transitionSpec = {
+            if (reduced) fadeIn(tween(120)) togetherWith fadeOut(tween(120)) using SizeTransform(clip = false) { _, _ -> snap() }
+            else (fadeIn(tween(460, delayMs, Arrive)) + slideInVertically(tween(560, delayMs, Arrive)) { minOf(it / 6, 40) }) togetherWith
+                fadeOut(tween(200, easing = Leave)) using SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 260f) }
+        },
+        contentAlignment = contentAlignment, contentKey = { v -> v?.let(key) }, label = "arriving",
+    ) { v ->
+        if (v != null) content(v)
+        else if (waiting) {
+            val shown = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { delay(GHOST_AFTER_MS); shown.animateTo(1f, tween(260)) }
+            Box(Modifier.graphicsLayer { alpha = shown.value }) { ghost() }
         }
-        if (covers.isEmpty()) Icon(MusixIcons.Library, null, Modifier.size(19.dp), tint = MusixTheme.colors.textMuted)
+    }
+}
+
+/** A kept home is read well within this: its placeholders would only flash. */
+private const val GHOST_AFTER_MS = 180L
+
+/** Where the chips will stand. */
+@Composable
+private fun VibesGhost(modifier: Modifier) {
+    Row(modifier.fillMaxWidth().padding(start = 16.dp).height(48.dp).clipToBounds().horizontalScroll(rememberScrollState(), enabled = false), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (w in listOf(172, 148, 160)) Skel(Modifier.size(w.dp, 48.dp), radius = 24.dp)
+    }
+}
+
+/** Where the album of the day will stand: the ticket's own height and its inner lines. */
+@Composable
+private fun TicketGhost(dense: Boolean, modifier: Modifier) {
+    val cover = if (dense) 56.dp else 72.dp
+    val text = with(LocalDensity.current) { (if (dense) 14.sp else 15.sp).toDp() * 1.3f * 2 }
+    Box(modifier.fillMaxWidth()) {
+        Skel(Modifier.matchParentSize(), radius = 22.dp)
+        Column(Modifier.padding(start = if (dense) 12.dp else 14.dp, end = 14.dp, top = if (dense) 12.dp else 14.dp, bottom = 2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Skel(Modifier.size(cover), radius = 12.dp)
+                Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Skel(Modifier.size(96.dp, 10.dp), radius = 4.dp)
+                    Skel(Modifier.size(150.dp, 14.dp), radius = 5.dp)
+                    if (!dense) Skel(Modifier.size(118.dp, 10.dp), radius = 4.dp)
+                }
+            }
+            Spacer(Modifier.height((if (dense) 6.dp else 8.dp) + text + 48.dp))
+        }
     }
 }
 
 @Composable
-private fun VibePhrase(home: Home?, form: HeroForm) {
+private fun VibePhrase(home: Home?, form: HeroForm, modifier: Modifier = Modifier) {
     val c = MusixTheme.colors
-    Column {
+    Column(modifier) {
         if (form != HeroForm.Compact) Text("Твой вайб", style = MusixTheme.type.body.copy(fontSize = 13.sp, color = c.textMuted))
         // the phrase shows whole: a size steps down before an ellipsis cuts it (a tall page
         // also has a third line); only a phrase too long for the smallest size is cut
         val sizes = when (form) { HeroForm.Compact -> listOf(22.sp, 20.sp); HeroForm.Row -> listOf(24.sp, 22.sp); HeroForm.Column -> listOf(27.sp, 24.sp, 22.sp) }
         val lines = if (form == HeroForm.Column) 3 else 2
         val base = MusixTheme.type.body.copy(fontWeight = FontWeight.SemiBold, lineHeight = 1.18.em, letterSpacing = (-0.01).em, color = c.text)
-        when {
-            home == null -> Column(Modifier.padding(top = 6.dp)) {
+        Arriving(home == null, home?.let { it.wavePhrase ?: "Начнём с разведки" }, { it }, 0, Modifier.fillMaxWidth(), ghost = {
+            Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
                 Skel(Modifier.fillMaxWidth(0.78f).height(24.dp)); Spacer(Modifier.height(8.dp)); Skel(Modifier.fillMaxWidth(0.5f).height(24.dp))
             }
-            else -> BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val text = home.wavePhrase ?: "Начнём с разведки"
+        }) { text ->
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val measurer = rememberTextMeasurer()
                 val width = constraints.maxWidth
                 val size = remember(text, width, form, base) {
@@ -336,9 +397,10 @@ private fun VibePhrase(home: Home?, form: HeroForm) {
     }
 }
 
-/** The orb, «Поток» and the capsule — a row, or a centred column on a tall page. */
+/** The orb, «Поток» and the capsule — a row, or a centred column on a tall page. As the ring opens, the orb goes to its
+ *  middle and the title and the capsule leave their place to it. */
 @Composable
-private fun Hero(ui: HomeUi, spec: HeroSpec, blobs: List<Color>, reduced: Boolean, wave: SkyWave, capsuleAlpha: () -> Float, onCapsuleAt: (Rect) -> Unit, a: HomeActions, modifier: Modifier) {
+private fun Hero(ui: HomeUi, spec: HeroSpec, blobs: List<Color>, reduced: Boolean, wave: SkyWave, ring: WaveRingState, spot: RingSpot, origin: Offset, a: HomeActions, modifier: Modifier) {
     val c = MusixTheme.colors
     val p = ui.player
     val live = p.mode == QueueMode.STREAM && p.trackId != null
@@ -351,24 +413,36 @@ private fun Hero(ui: HomeUi, spec: HeroSpec, blobs: List<Color>, reduced: Boolea
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val l = heroLayout(spec, maxHeight.value)
         val orb = l.orb.dp
-        val title = when { live && p.isPlaying -> "Поток играет"; live -> "Поток на паузе"; else -> "Включить Поток" }
+        val title = ui.tune.error?.takeIf { !ui.tune.open } ?: when { live && p.isPlaying -> "Поток играет"; live -> "Поток на паузе"; else -> "Включить Поток" }
         val orbView = @Composable {
-            Box(Modifier.size(orb).testTag("home-orb"), contentAlignment = Alignment.Center) {
+            var rest by remember { mutableStateOf(Offset.Zero) }
+            Box(
+                Modifier.size(orb).testTag("home-orb").onGloballyPositioned { rest = it.boundsInRoot().center }.graphicsLayer {
+                    val g = ring.progress
+                    if (g == 0f) return@graphicsLayer
+                    translationX = (spot.center.x + origin.x - rest.x) * g
+                    translationY = (spot.center.y + origin.y - rest.y) * g
+                    scaleX = mix(1f, RING_ORB * spot.unit / size.width, g); scaleY = scaleX
+                },
+                contentAlignment = Alignment.Center,
+            ) {
                 MembraneOrb(orb, blobs, playing = live && p.isPlaying, loading = loading,
                     progress = if (p.durationMs > 0) p.positionMs.toFloat() / p.durationMs else 0f, reduced = reduced,
                     onTap = { if (!live) launching = true; a.orb() }, onLaunch = { wave.fire(it) })
             }
         }
         val titleView = @Composable {
-            Text(title, maxLines = 1, style = MusixTheme.type.body.copy(fontSize = if (spec.form == HeroForm.Compact) 18.sp else 20.sp, fontWeight = FontWeight.Medium, color = c.text))
+            Swap(title, Modifier.graphicsLayer { alpha = (1f - ring.progress * 3f).coerceIn(0f, 1f) }, contentAlignment = if (l.column) Alignment.TopCenter else Alignment.TopStart) {
+                Text(it, maxLines = 1, style = MusixTheme.type.body.copy(fontSize = if (spec.form == HeroForm.Compact) 18.sp else 20.sp, fontWeight = FontWeight.Medium, color = c.text))
+            }
         }
         val capsuleView = @Composable {
-            WaveCapsule(ui.tune, enabled = true, hidden = false, onOpen = a.tune, Modifier.graphicsLayer { alpha = capsuleAlpha() }.testTag("home-capsule").onGloballyPositioned {
-                // the visible 40 dp capsule inside the 48 dp target
-                val b = it.boundsInRoot()
-                val inset = (b.height - b.height * 40f / 48f) / 2f
-                onCapsuleAt(Rect(b.left, b.top + inset, b.right, b.bottom - inset))
-            })
+            // it names a choice: until the phone has read it, it does not claim «Микс»
+            val known by animateFloatAsState(if (ui.ready) 1f else 0f, tween(320), label = "known")
+            WaveCapsule(ui.tune, enabled = ui.ready && !ui.tune.open, onOpen = a.tune, Modifier.graphicsLayer {
+                alpha = (1f - ring.progress * 2.6f).coerceIn(0f, 1f) * known
+                translationY = 30.dp.toPx() * ring.progress.coerceIn(0f, 1f)
+            }.testTag("home-capsule"))
         }
         if (l.column) {
             Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -395,12 +469,10 @@ private fun Hero(ui: HomeUi, spec: HeroSpec, blobs: List<Color>, reduced: Boolea
 /** One row of chips, 48 high: a stack of two or three covers and the name. The only
  *  sideways scroll on the screen. */
 @Composable
-private fun Vibes(home: Home?, play: (Vibe) -> Unit) {
-    val vibes = home?.vibes.orEmpty()
-    if (vibes.isEmpty()) return
-    Box(Modifier.fillMaxWidth().testTag("home-vibes").bleed(16.dp)) {
+private fun Vibes(home: Home, play: (Vibe) -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().testTag("home-vibes")) {
         Row(Modifier.fillMaxWidth().testTag("home-vibes-scroll").horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (v in vibes.take(6)) VibeChip(v, home!!, play)
+            for (v in home.vibes.take(6)) VibeChip(v, home, play)
         }
     }
 }
@@ -428,7 +500,7 @@ private fun VibeChip(v: Vibe, home: Home, play: (Vibe) -> Unit) {
         Box(Modifier.width((32 + (covers.size - 1).coerceAtLeast(0) * 12).dp).height(32.dp)) {
             covers.forEachIndexed { i, t ->
                 val src = if (i == 0) Modifier.coverSource(firstSrc).testTag("vibe-cover-${v.id}") else Modifier
-                Cover(t.coverImageId?.let { home.images[it] }, t.title, t.artist, Modifier.offset(x = (i * 12).dp).then(src), size = 32.dp, radius = 8.dp)
+                Cover(t.coverImageId?.let { home.images[it] }, t.title, t.artist, Modifier.offset(x = (i * 12).dp).then(src), size = 32.dp, radius = 8.dp, develop = true)
             }
         }
         Text(v.name ?: covers.firstOrNull()?.genre ?: "Вайб", Modifier.padding(start = 10.dp).widthIn(max = 170.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -460,8 +532,8 @@ private fun HomeSearchPanel(
             runCatching { focus.requestFocus() }
         }
     }
-    val hasDrawerContent = !results.ready || results.loading || results.query.isNotEmpty() ||
-        results.artists.isNotEmpty() || results.albums.isNotEmpty() || results.tracks.isNotEmpty()
+    // nothing typed and nothing to offer (a new account has no favourites yet): the field stands alone
+    val hasDrawerContent = results.query.isNotEmpty() || results.artists.isNotEmpty() || results.albums.isNotEmpty() || results.tracks.isNotEmpty()
 
     Column(
         Modifier

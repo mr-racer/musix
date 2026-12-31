@@ -44,15 +44,14 @@ class HomeRepository @Inject constructor(private val api: MusixApi, private val 
     @Volatile var sky: String = ""
         private set
 
+    /** Right after signing in there is no kept home: it is fetched while the first screens are still up. */
+    suspend fun prime() { if (db.mirror().kv(KEY) == null) refresh() }
+
     suspend fun refresh() {
         val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000
         val out = api.call { screens.homeApiV2HomeGet(tz) }
         db.mirror().putKv(KvEntity(KEY, ApiJson.encodeToString(HomeOut.serializer(), out)))
     }
-
-    /** «Настроить волну»: the presets, in the server's order (both rows). */
-    suspend fun presets(): List<ru.musixai.app.core.model.WavePreset> = api.call { stream.presetsApiV2StreamPresetsGet() }
-        .sortedBy { it.position }.map { ru.musixai.app.core.model.WavePreset(it.id, it.row.value, it.labelRu) }
 
     /** The account's choice, from the synced settings (`stream`): the same on every device. */
     val wave: Flow<Pair<String, String?>> = db.mirror().kvFlow(SyncEngine.SETTINGS).map { raw ->
