@@ -33,6 +33,7 @@ from typing import Any
 
 import numpy as np
 
+from musix_sound.lean import cast_once, lean_songformer, roformer_loads_in_ram
 from musix_sound.proto import stage as dsp
 
 log = logging.getLogger("musix_sound")
@@ -62,14 +63,12 @@ KEEP = [
     "Bagpipes", "Theremin", "Scratching (performance technique)", "Electronic music", "Reverberation", "Echo",
     "Distortion", "Silence",
 ]  # fmt: skip
-# peak VRAM of the whole process per stage, CUDA context included (nvidia-smi over a 3-track GPU
-# batch, 2026-10-24; the 2026-10-17/18 figures counted tensors only and were ~2/3 of this)
-PEAK_MB = {"sep": 2400, "drums": 1350, "dereverb": 3150, "beats": 1000, "tags": 750, "struct": 7500}
-# what the NVML check wants free: the peak + 512 MB, except SongFormer, whose 240 s window peaks
-# at 7.5 GB; its OOM fallback narrows the window. It asked for 6 GB until the LLM grew and a lent
-# card left 5.3 (2026-12-26: nine songs were refused at this last stage, their GPU work thrown
-# away). A card ml still holds (~2 GB free) is refused either way, and before any work: batch.py.
-START_MB = {k: v + 512 for k, v in PEAK_MB.items()} | {"struct": 4500}
+# peak VRAM of the whole process per stage, CUDA context included: the allocator's peak + 250 MB
+# (2027-01-02, after lean.py; before it SongFormer took 7500, dereverb 3150 and sep 2400)
+PEAK_MB = {"sep": 1650, "drums": 700, "dereverb": 1500, "beats": 1000, "tags": 750, "struct": 1800}
+# what the NVML check wants free: the peak + 512 MB. A card too full for the hungriest stage is
+# refused before any work: batch.py.
+START_MB = {k: v + 512 for k, v in PEAK_MB.items()}
 ORDER = ("sep", "drums", "dereverb", "beats", "tags", "struct")
 
 
@@ -156,7 +155,15 @@ class Stages:
             mdxc_params={"segment_size": 256, "override_model_segment_size": False, "batch_size": 1,
                          "overlap": OVERLAP, "pitch_shift": 0},
         )  # fmt: skip
-        sep.load_model(model_filename=model)
+        if self.device == "cuda":
+            import torch
+
+            with roformer_loads_in_ram():
+                sep.load_model(model_filename=model)
+            cast_once(sep.model_instance.model_run, torch.float16)  # CUDA autocast's dtype
+            torch.cuda.empty_cache()
+        else:
+            sep.load_model(model_filename=model)
         return sep, tmp
 
     @staticmethod
@@ -285,8 +292,7 @@ class Stages:
             wav = librosa.load(it.src, sr=24000, mono=True)[0]
             wav = wav.astype(np.float16) if self.device == "cuda" else wav
             segs = None
-            # memory grows with the window: 240 s holds a 4-minute song in ~4.7 GB, longer songs go
-            # in two windows; 180 s / 120 s if even that does not fit
+            # longer songs go in windows of 240 s; 180 s / 120 s if the card has no room for that
             for win in (240, 180, 120):
                 model.config.win_size = model.config.hop_size = win
                 # SongFormer's window loop never ends when the last window would hold <= 1024
@@ -423,5 +429,6 @@ def _load_songformer(root: str, device: str) -> Any:
     if missing or unexpected:
         log.info("songformer weights: missing %s unexpected %s", missing[:3], unexpected[:3])
     del sd
+    lean_songformer(model)
     # fp16 on the card; the CPU (tests, a GPU-less host) has no half kernels for all its ops
     return (model.half() if device == "cuda" else model).to(device).eval()

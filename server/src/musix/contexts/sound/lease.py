@@ -1,5 +1,5 @@
-"""Who holds the card (spec §4). llama-server keeps 15.3 GB of the 3090 and `ml`'s trio 5.8 GB,
-which leaves ~2.4 GB: SongFormer alone peaks at 4.8. So when songs wait for their sound
+"""Who holds the card (spec §4). llama-server keeps 18 GB or more of the 3090 and `ml`'s trio
+up to 3 GB; a batch of `ml-sound` needs 2.3 GB free. So when songs wait for their sound
 analysis, `ml` lends the card to `ml-sound` and takes it back when they are done. Search
 keeps dense, sparse and reranking on the CPU during the lease (owner's rule, 2026-11-11);
 bulk text indexing waits for the card.

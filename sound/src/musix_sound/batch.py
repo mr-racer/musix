@@ -15,7 +15,8 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
-from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,9 @@ log = logging.getLogger("musix_sound")
 # a track can't be measured without these; a failed dereverb / drums / struct only loses detail
 # (analyse falls back: no echo windows, no drum parts, sections from synced lyrics)
 FATAL = {"sep", "beats", "tags"}
+# the peak of one measuring worker: the process, then per minute of music (1.1 GB on a minute,
+# 2.2 on two, 5.2 on five; 2027-01-02)
+MEASURE_MB, MEASURE_MB_PER_MIN = 200, 1000
 MIN_FREE_GB = 10  # musix-disk-guard stops worker-media at 3 GB; a batch's stems take ~2 GB
 
 
@@ -126,6 +130,17 @@ def _pool_init() -> None:
     imported: measure is imported lazily)."""
     _numba_slot()
     os.nice(19)
+
+
+def _need_mb(work: str) -> int:
+    """What measuring this track takes at its peak: it grows with the length of the stems."""
+    import soundfile
+
+    try:
+        minutes = soundfile.info(os.path.join(work, "vocals.flac")).duration / 60
+    except Exception:  # unreadable: measure() will say why
+        minutes = 5.0
+    return int(MEASURE_MB + MEASURE_MB_PER_MIN * minutes)
 
 
 class Runner:
@@ -229,30 +244,70 @@ class Runner:
         with b.lock:
             b.state, b.stage = "cpu", "measure"
         by_id = {it.id: it for it in b.items}
-        # cores-2 (the owner, 10-18: use all cores while the GPU is idle), capped by memory: a
-        # worker peaks at ~2.7 GB on a six-minute track (stems, drum parts, tagger windows); 8
-        # of them took 21.6 GB of the box's 30 next to prod (2026-10-24), 4 stay near 11
+        # cores-2 (the owner, 10-18: use all cores while the GPU is idle), capped at 4, and by
+        # memory: a track takes as much as it is long. Four long ones at once overran the
+        # container's 16 GB, the kernel killed a worker and the whole pool went with it: 483
+        # songs failed for good that way by 2026-12-31
         cap = int(os.environ.get("SOUND_CPU_WORKERS", "4"))
         workers = max(1, min(cap, (os.cpu_count() or 4) - 2))
+        budget = G.ram_free_mb() or 11_000  # no margin: the workers do not all peak at once
+        queue = sorted(((_need_mb(it.work), it) for it in items), key=lambda j: -j[0])
+        log.info("batch %s measure: %d tracks, %d MB for the workers", b.id[:8], len(queue), budget)
+        killed = self._measure(b, by_id, queue, workers, budget)
+        if killed:  # which of them broke the pool is unknown: each again, alone
+            log.warning("batch %s: the pool died with %d tracks in it, one at a time now", b.id[:8], len(killed))
+            for job in killed:
+                for _, it in self._measure(b, by_id, [job], 1, budget):
+                    b.fail(it.id, "measure: the worker was killed (out of memory?)", retryable=False)
+
+    def _measure(
+        self, b: Batch, by_id: dict[str, BatchItem], queue: list[tuple[int, Item]], workers: int, budget: int
+    ) -> list[tuple[int, Item]]:
+        """Measure the queue, as many at once as [workers] and [budget] MB allow, the first that
+        fits next (a track over the budget runs alone). → the tracks left when a worker was killed."""
+        left = list(queue)
         ctx = multiprocessing.get_context("spawn")
-        with _one_thread(), ProcessPoolExecutor(workers, mp_context=ctx, initializer=_pool_init) as ex:
-            futs: dict[Future[Any], Item] = {}
-            for it in items:
-                self.guard.wait("cpu")
-                futs[ex.submit(_measure_one, it.src, it.work, by_id[it.id].lrc)] = it
-            for fut, it in futs.items():
-                try:
-                    m, frames, field_, cpu_ms = fut.result()
-                except Exception as e:
-                    log.exception("measure %s failed", it.id)
-                    b.fail(it.id, f"measure: {type(e).__name__}: {e}", retryable=False)
-                    continue
-                with b.lock:
-                    b.done.append(dict(
-                        id=it.id, measures=m, stage_frames_b64=base64.b64encode(frames).decode(),
-                        field_b64=base64.b64encode(field_).decode(),
-                        gpu_ms=b.gpu_ms.get(it.id, 0), cpu_ms=cpu_ms,
-                    ))  # fmt: skip
+        running: dict[Future[Any], tuple[int, Item]] = {}
+        # a fresh process per track: a worker keeps the heap of the longest track it has seen
+        with (
+            _one_thread(),
+            ProcessPoolExecutor(workers, mp_context=ctx, initializer=_pool_init, max_tasks_per_child=1) as ex,
+        ):
+            while left or running:
+                while left and len(running) < workers:
+                    room = budget - sum(mb for mb, _ in running.values())
+                    job = next((j for j in left if j[0] <= room), None if running else left[0])
+                    if job is None:
+                        break
+                    self.guard.wait("cpu")
+                    left.remove(job)
+                    try:
+                        fut = ex.submit(_measure_one, job[1].src, job[1].work, by_id[job[1].id].lrc)
+                    except BrokenProcessPool:
+                        return [*running.values(), job, *left]
+                    running[fut] = job
+                killed: list[tuple[int, Item]] = []
+                for fut in wait(running, return_when=FIRST_COMPLETED).done:
+                    job = running.pop(fut)
+                    it = job[1]
+                    try:
+                        m, frames, field_, cpu_ms = fut.result()
+                    except BrokenProcessPool:
+                        killed.append(job)
+                        continue
+                    except Exception as e:
+                        log.exception("measure %s failed", it.id)
+                        b.fail(it.id, f"measure: {type(e).__name__}: {e}", retryable=False)
+                        continue
+                    with b.lock:
+                        b.done.append(dict(
+                            id=it.id, measures=m, stage_frames_b64=base64.b64encode(frames).decode(),
+                            field_b64=base64.b64encode(field_).decode(),
+                            gpu_ms=b.gpu_ms.get(it.id, 0), cpu_ms=cpu_ms,
+                        ))  # fmt: skip
+                if killed:
+                    return [*killed, *running.values(), *left]
+        return []
 
     def _export(self, b: Batch, items: list[Item]) -> None:
         """The owner's one-off stems (spec §6.6): the 6 stems and the drum parts as FLAC."""

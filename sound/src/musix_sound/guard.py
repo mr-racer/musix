@@ -84,6 +84,25 @@ def gpu_free_mb() -> int | None:
         return None
 
 
+def ram_free_mb() -> int | None:
+    """What new processes may take: the host's available memory or what the container's limit
+    leaves, whichever is less. The page cache does not count: the kernel gives it back."""
+    try:
+        with open("/proc/meminfo") as f:
+            host = next(int(ln.split()[1]) // 1024 for ln in f if ln.startswith("MemAvailable:"))
+    except (OSError, StopIteration):
+        return None
+    try:
+        with open("/sys/fs/cgroup/memory.max") as f:
+            limit = int(f.read())  # "max" = no limit
+        with open("/sys/fs/cgroup/memory.stat") as f:
+            stat = dict(ln.split() for ln in f)
+        used = int(stat["anon"]) + int(stat.get("shmem", 0)) + int(stat.get("slab_unreclaimable", 0))
+        return min(host, (limit - used) // 2**20)
+    except (OSError, ValueError, KeyError):
+        return host
+
+
 class Guard:
     """A daemon thread samples the host CPU and the GPU once a second; `wait(kind)` returns as
     soon as the mean of the last WINDOW_S seconds allows `kind`. Counts its waits."""
