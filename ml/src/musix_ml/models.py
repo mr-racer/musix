@@ -46,9 +46,9 @@ _loaded: dict[str, Any] = {}
 # card comes back; bulk text indexing still waits. Only the executor touches this state.
 _lent = False
 GPU_LEGS = ("dense", "sparse", "cross_encoder")
-# what a leg needs free on the card to load and run (fp16 weights + activations): a restart
-# while ml-sound holds the card must not load into a full card
-NEED_MB = {"dense": 1600, "sparse": 1800, "cross_encoder": 1500}
+# what a leg needs free on the card to load and run (weights without the token table +
+# activations): a restart while ml-sound holds the card must not load into a full card
+NEED_MB = {"dense": 1300, "sparse": 1000, "cross_encoder": 800}
 
 
 # CLAP always runs on the CPU, as in v1 (the owner's rule). The interactive trio (dense,
@@ -185,6 +185,24 @@ def warm() -> None:
             log.warning("warm-up after the lease: a model would not load", exc_info=True)
 
 
+def _host_embedding(emb: Any) -> Any:
+    """The token table stays in RAM and only the looked-up rows go to the card. The tables
+    are 1.7 GB of the trio's weights, and a lookup gives the same bits on either side.
+
+    The weight is kept out of the module's parameters, so `.to(device)` can't move it."""
+    import torch
+
+    class HostEmbedding(torch.nn.Module):
+        def __init__(self, weight: Any) -> None:
+            super().__init__()
+            self._table = (weight,)  # a tuple: nn.Module would register a bare Parameter
+
+        def forward(self, ids: Any) -> Any:
+            return torch.nn.functional.embedding(ids.cpu(), self._table[0]).to(ids.device)
+
+    return HostEmbedding(emb.weight.detach().cpu())
+
+
 # ── dense text ────────────────────────────────────────────────────────────────
 
 
@@ -196,9 +214,13 @@ def _text_model() -> Any:
         kwargs: dict[str, Any] = {"tokenizer_kwargs": {"padding_side": "left"}}
         if device() == "cuda":
             kwargs["model_kwargs"] = {"torch_dtype": torch.float16}
-        m = SentenceTransformer(TEXT_MODEL, device=device(), **kwargs)
+        m = SentenceTransformer(TEXT_MODEL, device="cpu", **kwargs)
         m.max_seq_length = TEXT_MAX_SEQ
-        return m
+        hf = m[0].auto_model
+        # an embedding never generates: the KV cache only held 4/5 of the activations' peak
+        hf.config.use_cache = False
+        hf.embed_tokens = _host_embedding(hf.embed_tokens)
+        return m.to(device())
 
     return _load("dense", TEXT_MODEL, load)
 
@@ -227,29 +249,53 @@ def _sparse_model() -> Any:
         import torch
         from transformers import AutoModel
 
-        kwargs: dict[str, Any] = {"trust_remote_code": True}
-        if device() == "cuda":
-            kwargs["torch_dtype"] = torch.float16
-        return AutoModel.from_pretrained(SPARSE_MODEL, **kwargs).to(device()).eval()
+        # MILCO builds its sub-models from their own configs, which say float32, so a dtype
+        # passed here is ignored. It runs under bf16 autocast, which casts every Linear on
+        # each call: casting those once gives the same bits for half the memory. The rest
+        # (LayerNorm, embeddings) really computes in fp32 and stays so.
+        m = AutoModel.from_pretrained(
+            SPARSE_MODEL, trust_remote_code=True, torch_dtype=torch.float32
+        ).eval()
+        for mod in m.modules():
+            if isinstance(mod, torch.nn.Linear):
+                for p in mod.parameters(recurse=False):
+                    p.data = p.data.to(torch.bfloat16)
+        emb = m.m_model.embeddings
+        emb.word_embeddings = _host_embedding(emb.word_embeddings)
+        return m.to(device())
 
     return _load("sparse", SPARSE_MODEL, load)
 
 
 def embed_sparse(texts: list[str], is_query: bool) -> list[tuple[list[int], list[float]]]:
-    """One (indices, values) per text, in the caller's order."""
+    """One (indices, values) per text, in the caller's order. MILCO encodes queries and
+    documents alike, so [is_query] changes nothing."""
     m = _sparse_model()
-    encode = m.encode_query if is_query else m.encode_document
 
-    def run(bs: int = SPARSE_BATCH) -> list[tuple[list[int], list[float]]]:
+    def encode(batch: list[str]) -> Any:
+        # MILCO's `encode_text`, minus its `self.to("cuda")`: that one moved the model back
+        # to the card while the card was lent to ml-sound
         import torch
 
+        dev = device()
+        enc = m.m_tokenizer(
+            batch,
+            padding=True,
+            truncation=True,
+            pad_to_multiple_of=32,
+            max_length=SPARSE_MAX_LEN,
+            return_tensors="pt",
+        ).to(dev)
+        with torch.no_grad(), torch.autocast(device_type=dev, dtype=torch.bfloat16):
+            out = m._encode(enc["input_ids"], enc["attention_mask"], source_view=True)
+        return m._build_dual_view_sparse(out).cpu()
+
+    def run(bs: int = SPARSE_BATCH) -> list[tuple[list[int], list[float]]]:
         order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))  # MILCO pads per batch
         out: list[tuple[list[int], list[float]]] = [([], [])] * len(texts)
         for s in range(0, len(order), bs):
             idx = order[s : s + bs]
-            with torch.no_grad():
-                rep = encode([texts[i] for i in idx], max_length=SPARSE_MAX_LEN, source_view=True)
-            rep = rep.coalesce()
+            rep = encode([texts[i] for i in idx]).coalesce()
             ind = rep.indices().cpu().numpy()
             val = rep.values().float().cpu().numpy()
             for row, i in enumerate(idx):
@@ -273,6 +319,8 @@ def _reranker() -> Any:
         model = AutoModelForSequenceClassification.from_pretrained(
             RERANK_MODEL, trust_remote_code=True, torch_dtype=dtype
         )
+        emb = model.roberta.embeddings
+        emb.word_embeddings = _host_embedding(emb.word_embeddings)
         return tok, model.to(device()).eval()
 
     return _load("cross_encoder", RERANK_MODEL, load)
